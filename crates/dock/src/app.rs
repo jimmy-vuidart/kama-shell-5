@@ -1460,6 +1460,7 @@ impl Dock {
             | Command::ReloadConfig
             | Command::Screenshot { .. }
             | Command::SetGlass { .. }
+            | Command::StartFileDrag { .. }
             | Command::Quit => {}
         }
         self.rebuild_entries();

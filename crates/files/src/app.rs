@@ -114,6 +114,7 @@ pub enum Message {
     WindowMinimize,
     WindowClose,
     CursorMoved(Point),
+    CursorLeft,
     ModifiersChanged(Modifiers),
     KeyPressed(Key, Modifiers),
     MouseBack,
@@ -527,16 +528,35 @@ impl App {
             }
             Message::CursorMoved(pos) => {
                 self.cursor = pos;
-                if let Some(drag) = &mut self.drag
-                    && !drag.active
-                {
-                    let dx = pos.x - drag.origin.x;
-                    let dy = pos.y - drag.origin.y;
-                    if (dx * dx + dy * dy).sqrt() >= 8.0 {
-                        drag.active = true;
-                        self.context_menu = None;
-                        self.view_menu_open = false;
+                let mut handoff = false;
+                if let Some(drag) = &mut self.drag {
+                    if !drag.active {
+                        let dx = pos.x - drag.origin.x;
+                        let dy = pos.y - drag.origin.y;
+                        if (dx * dx + dy * dy).sqrt() >= 8.0 {
+                            drag.active = true;
+                            self.context_menu = None;
+                            self.view_menu_open = false;
+                        }
                     }
+                    if drag.active {
+                        let outside = pos.x <= 1.0
+                            || pos.y <= 1.0
+                            || pos.x >= self.window_size.width - 1.0
+                            || pos.y >= self.window_size.height - 1.0;
+                        if outside {
+                            handoff = true;
+                        }
+                    }
+                }
+                if handoff {
+                    self.handoff_external_drag();
+                }
+                Task::none()
+            }
+            Message::CursorLeft => {
+                if self.active_drag().is_some() {
+                    self.handoff_external_drag();
                 }
                 Task::none()
             }
@@ -1573,6 +1593,7 @@ impl App {
             iced::Event::Mouse(mouse::Event::CursorMoved { position }) => {
                 Some(Message::CursorMoved(position))
             }
+            iced::Event::Mouse(mouse::Event::CursorLeft) => Some(Message::CursorLeft),
             iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 Some(Message::MouseLeftReleased)
             }
@@ -1597,6 +1618,24 @@ impl App {
         }
 
         Subscription::batch(subs)
+    }
+
+    /// Hands an active internal drag off to the coquille compositor as a native
+    /// Wayland `wl_data_device` drag-and-drop so any application can receive it.
+    fn handoff_external_drag(&mut self) {
+        let Some(link) = &self.link else {
+            return;
+        };
+        let Some(drag) = self.drag.take() else {
+            return;
+        };
+        if !drag.active || drag.paths.is_empty() {
+            return;
+        }
+        let _ = link.send(Command::StartFileDrag {
+            paths: drag.paths,
+            copy: self.modifiers.control(),
+        });
     }
 
     /// Returns whether an internal drag operation is actively in flight.

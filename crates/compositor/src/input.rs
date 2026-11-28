@@ -783,6 +783,14 @@ impl State {
         self.refresh_constraint();
     }
 
+    /// Delivers the current pointer location to whichever grab or surface sits
+    /// under it right now (used when handing off into a `DnDGrab`).
+    pub(crate) fn notify_pointer_position(&mut self) {
+        if let Some(pointer) = self.seat.get_pointer() {
+            let _ = self.pointer_moved(pointer.current_location(), InputTime::now());
+        }
+    }
+
     /// Returns what is under the pointer for clients, when the shell does
     /// not hold it.
     fn pointer_moved(&mut self, location: Point<f64, Logical>, time: InputTime) -> Option<Hit> {

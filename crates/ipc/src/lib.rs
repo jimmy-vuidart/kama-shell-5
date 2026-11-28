@@ -174,6 +174,13 @@ pub enum Command {
     Minimize {
         window: u64,
     },
+    /// Starts a Wayland drag-and-drop session offering local files to other
+    /// applications (`text/uri-list`, `x-special/gnome-copied-files`, `text/plain`).
+    StartFileDrag {
+        paths: Vec<PathBuf>,
+        #[serde(default)]
+        copy: bool,
+    },
 }
 
 /// A rounded rectangle of liquid glass, in logical pixels, from the top-left
@@ -327,6 +334,10 @@ mod tests {
                 screen: OutputRole::Center,
             },
             Command::Minimize { window: 12 },
+            Command::StartFileDrag {
+                paths: vec![PathBuf::from("/home/jimmy/notes.md")],
+                copy: false,
+            },
         ];
 
         for command in commands {

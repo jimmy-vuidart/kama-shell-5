@@ -364,6 +364,7 @@ impl State {
                     self.apply_arrangement();
                 }
             }
+            Command::StartFileDrag { paths, copy } => self.start_file_drag(paths, copy),
         }
     }
 

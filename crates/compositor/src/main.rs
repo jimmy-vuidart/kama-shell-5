@@ -8,6 +8,7 @@ mod config;
 mod cursor;
 mod debug;
 mod decoration;
+mod dnd;
 mod focus;
 mod game;
 mod handlers;
