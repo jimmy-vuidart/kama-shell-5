@@ -462,6 +462,8 @@ pub struct Dock {
     pub toasts: Option<ToastSurface>,
 
     pub audio: Audio,
+    /// When the user last moved a volume slider, to ignore stale snapshots in flight.
+    audio_changed_at: Option<Instant>,
     pub levels: HashMap<u32, f32>,
     volumes: Volumes,
     pub network: Switch,
@@ -587,6 +589,7 @@ impl Dock {
             menu: None,
             drawer: None,
             toasts: None,
+            audio_changed_at: None,
             levels: HashMap::new(),
             volumes,
             do_not_disturb: false,
@@ -3116,6 +3119,7 @@ impl Dock {
                 self.follow_icon_style()
             }
             Message::Volume(volume) => {
+                self.audio_changed_at = Some(Instant::now());
                 self.request(Request::Volume(mixer::clamp(volume)));
                 if self.audio.muted && volume > 0.0 {
                     self.request(Request::Mute(false));
@@ -3143,6 +3147,7 @@ impl Dock {
                     .into_iter()
                     .find(|line| line.identity.key == key);
                 if let Some(line) = line {
+                    self.audio_changed_at = Some(Instant::now());
                     self.request(Request::StreamVolume(line.streams, volume));
                     if self.volumes.remember(&key, volume, line.muted) {
                         self.save_volumes();
@@ -3681,7 +3686,7 @@ impl Dock {
             backend::Update::Link(backend, link) => {
                 self.links.insert(backend, link);
             }
-            backend::Update::Audio(audio) => {
+            backend::Update::Audio(mut audio) => {
                 // An application that starts playing gets back the volume
                 // it had last time.
                 let known: Vec<u32> = self.audio.streams.iter().map(|stream| stream.id).collect();
@@ -3694,6 +3699,23 @@ impl Dock {
                     let key = self.identify(&stream.app).key;
                     if let Some(saved) = self.volumes.restore(&key, stream) {
                         restored.push((stream.id, saved));
+                    }
+                }
+                // While a volume slider is being dragged (or just released), keep
+                // the optimistic values so snapshots already in flight cannot snap
+                // the handle backwards.
+                if self
+                    .audio_changed_at
+                    .is_some_and(|at| at.elapsed() < Duration::from_millis(250))
+                {
+                    audio.volume = self.audio.volume;
+                    audio.muted = self.audio.muted;
+                    for stream in &mut audio.streams {
+                        if let Some(prev) =
+                            self.audio.streams.iter().find(|prev| prev.id == stream.id)
+                        {
+                            stream.volume = prev.volume;
+                        }
                     }
                 }
                 self.audio = audio;

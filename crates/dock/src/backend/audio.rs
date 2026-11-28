@@ -208,6 +208,41 @@ fn listen(id: u32, levels: UnboundedSender<(u32, f32)>) -> Option<Child> {
     Some(child)
 }
 
+/// Coalesces queued audio requests so dragging a slider only applies the latest
+/// value per target while preserving distinct actions.
+fn coalesce_requests(requests: impl IntoIterator<Item = Request>) -> Vec<Request> {
+    let mut coalesced: Vec<Request> = Vec::new();
+    for request in requests {
+        match &request {
+            Request::Volume(_) => {
+                coalesced.retain(|prev| !matches!(prev, Request::Volume(_)));
+            }
+            Request::Mute(_) => {
+                coalesced.retain(|prev| !matches!(prev, Request::Mute(_)));
+            }
+            Request::SelectOutput(_) => {
+                coalesced.retain(|prev| !matches!(prev, Request::SelectOutput(_)));
+            }
+            Request::StreamVolume(ids, _) => {
+                coalesced.retain(
+                    |prev| !matches!(prev, Request::StreamVolume(prev_ids, _) if prev_ids == ids),
+                );
+            }
+            Request::StreamMute(ids, _) => {
+                coalesced.retain(
+                    |prev| !matches!(prev, Request::StreamMute(prev_ids, _) if prev_ids == ids),
+                );
+            }
+            Request::Levels(_) => {
+                coalesced.retain(|prev| !matches!(prev, Request::Levels(_)));
+            }
+            _ => {}
+        }
+        coalesced.push(request);
+    }
+    coalesced
+}
+
 pub fn subscription() -> Subscription<Update> {
     Subscription::run(service)
 }
@@ -241,10 +276,16 @@ fn service() -> impl FutureStream<Item = Update> {
         let mut stale = true;
         let mut pace = tokio::time::interval(Duration::from_millis(80));
         loop {
-            if stale {
+            if stale && asked.is_empty() {
                 stale = false;
                 match read().await {
                     Some(audio) => {
+                        // A newer slider move arrived while `pactl` was reading:
+                        // skip publishing the stale snapshot and handle it first.
+                        if !asked.is_empty() {
+                            stale = true;
+                            continue;
+                        }
                         // One listener per stream while the mixer shows.
                         let ids: Vec<u32> = audio.streams.iter().map(|stream| stream.id).collect();
                         listeners.retain(|id, _| ids.contains(id));
@@ -265,6 +306,45 @@ fn service() -> impl FutureStream<Item = Update> {
                 }
             }
             tokio::select! {
+                biased;
+                request = asked.recv() => {
+                    let Some(first) = request else {
+                        return;
+                    };
+                    // While a slider moves, let a short batch gather so intermediate
+                    // steps collapse into the latest value before spawning `pactl`.
+                    if matches!(first, Request::Volume(_) | Request::StreamVolume(..)) {
+                        tokio::time::sleep(Duration::from_millis(30)).await;
+                    }
+                    let batch = coalesce_requests(
+                        std::iter::once(first).chain(std::iter::from_fn(|| asked.try_recv().ok())),
+                    );
+                    for request in batch {
+                        match request {
+                            Request::Levels(on) => {
+                                listening = on;
+                                if !on {
+                                    listeners.clear();
+                                    levels.clear();
+                                }
+                                stale = true;
+                            }
+                            other => {
+                                apply(other).await;
+                                stale = true;
+                            }
+                        }
+                    }
+                }
+                Some((id, level)) = heard.recv() => {
+                    // The loudest moment since the levels were last sent.
+                    let known = levels.entry(id).or_insert(0.0);
+                    *known = known.max(level);
+                }
+                _ = pace.tick(), if listening && !levels.is_empty() => {
+                    let now: Vec<(u32, f32)> = levels.drain().collect();
+                    let _ = output.send(Update::Levels(now)).await;
+                }
                 change = changes.next_line() => match change {
                     Ok(Some(line)) => {
                         let about = ["sink", "server", "card"];
@@ -275,30 +355,6 @@ fn service() -> impl FutureStream<Item = Update> {
                         return;
                     }
                 },
-                request = asked.recv() => match request {
-                    Some(Request::Levels(on)) => {
-                        listening = on;
-                        if !on {
-                            listeners.clear();
-                            levels.clear();
-                        }
-                        stale = true;
-                    }
-                    Some(request) => {
-                        apply(request).await;
-                        stale = true;
-                    }
-                    None => return,
-                },
-                Some((id, level)) = heard.recv() => {
-                    // The loudest moment since the levels were last sent.
-                    let known = levels.entry(id).or_insert(0.0);
-                    *known = known.max(level);
-                }
-                _ = pace.tick(), if listening && !levels.is_empty() => {
-                    let now: Vec<(u32, f32)> = levels.drain().collect();
-                    let _ = output.send(Update::Levels(now)).await;
-                }
             }
         }
     })
@@ -423,5 +479,32 @@ mod tests {
         assert_eq!(sinks[0].description, "Razer USB Sound Card");
         assert_eq!(sinks[1].name, "hdmi");
         assert_eq!(sinks[1].description, "Écran Dell");
+    }
+
+    #[test]
+    fn queued_volume_requests_collapse_to_the_latest_while_keeping_other_actions() {
+        let coalesced = coalesce_requests([
+            Request::Volume(0.9),
+            Request::Volume(0.7),
+            Request::Mute(false),
+            Request::StreamVolume(vec![12], 0.3),
+            Request::StreamVolume(vec![15], 0.8),
+            Request::StreamVolume(vec![12], 0.5),
+            Request::Volume(0.4),
+        ]);
+        assert_eq!(coalesced.len(), 4);
+        assert!(matches!(coalesced[0], Request::Mute(false)));
+        assert!(matches!(
+            &coalesced[1],
+            Request::StreamVolume(ids, v) if ids == &[15] && (*v - 0.8).abs() < f32::EPSILON
+        ));
+        assert!(matches!(
+            &coalesced[2],
+            Request::StreamVolume(ids, v) if ids == &[12] && (*v - 0.5).abs() < f32::EPSILON
+        ));
+        assert!(matches!(
+            coalesced[3],
+            Request::Volume(v) if (v - 0.4).abs() < f32::EPSILON
+        ));
     }
 }
