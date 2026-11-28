@@ -14,6 +14,7 @@ use iced::{Element, Subscription, Task};
 use tokio::sync::mpsc::UnboundedSender;
 use tracing::{info, warn};
 
+use crate::defaults::{DefaultApps, DefaultCategory};
 use crate::model::{self, Choice, Layouts, Page};
 use crate::view;
 
@@ -49,6 +50,8 @@ pub enum Message {
     Layout(Choice),
     Variant(Choice),
     Terminal(Choice),
+    /// Default application changed for a MIME category.
+    DefaultApp(DefaultCategory, Choice),
     /// Audio settings.
     AudioVisibility(String, bool),
     AudioNickChanged(String, String),
@@ -76,6 +79,8 @@ pub struct App {
     pub layouts: Layouts,
     /// The terminals found on the system.
     pub terminals: Vec<&'static str>,
+    /// Default applications per MIME category (`~/.config/mimeapps.list`).
+    pub default_apps: DefaultApps,
     /// The accent as typed, which may not be a color yet.
     pub accent_text: String,
     /// Where the slider of the sticky edges stands: the delay they have, or
@@ -131,6 +136,7 @@ impl App {
             link: None,
             layouts: Layouts::load(),
             terminals: model::installed_terminals(),
+            default_apps: DefaultApps::load(),
             options,
         };
         (app, Task::none())
@@ -267,6 +273,19 @@ impl App {
                 variant: choice.value,
             }),
             Message::Terminal(choice) => self.change(Change::Terminal(choice.value)),
+            Message::DefaultApp(category, choice) => {
+                if let Some(desktop_id) = choice.value {
+                    info!(?category, %desktop_id, "default application changed");
+                    match self.default_apps.set(category, &desktop_id) {
+                        Ok(()) => self.error = None,
+                        Err(err) => {
+                            warn!(%err, "cannot write mimeapps.list");
+                            self.error =
+                                Some(format!("Application par défaut non enregistrée : {err}"));
+                        }
+                    }
+                }
+            }
             Message::AudioVisibility(device, visible) => {
                 self.change(Change::AudioVisibility { device, visible });
             }

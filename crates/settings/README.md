@@ -32,7 +32,7 @@ Sans `--config`, les trois programmes lisent et écrivent le vrai fichier.
 | Option | Effet |
 |---|---|
 | `--config FICHIER` | Fichier de configuration (défaut : `~/.config/coquille/config.toml`). |
-| `--page PAGE` | Page d'ouverture : `appearance`, `wallpaper`, `screens`, `audio`, `game`, `mouse`, `shortcuts`, `system`. |
+| `--page PAGE` | Page d'ouverture : `appearance`, `wallpaper`, `screens`, `audio`, `game`, `mouse`, `shortcuts`, `default-apps`, `external-services`, `system`. |
 
 ## Les pages
 

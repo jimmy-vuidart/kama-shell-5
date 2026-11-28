@@ -3,6 +3,7 @@
 //! dock read it again.
 
 mod app;
+mod defaults;
 mod model;
 mod view;
 

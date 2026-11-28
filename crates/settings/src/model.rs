@@ -20,12 +20,13 @@ pub enum Page {
     Game,
     Mouse,
     Shortcuts,
+    DefaultApps,
     ExternalServices,
     System,
 }
 
 impl Page {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Appearance,
         Self::Wallpaper,
         Self::Screens,
@@ -33,6 +34,7 @@ impl Page {
         Self::Game,
         Self::Mouse,
         Self::Shortcuts,
+        Self::DefaultApps,
         Self::ExternalServices,
         Self::System,
     ];
@@ -46,6 +48,7 @@ impl Page {
             Self::Game => "Mode jeu",
             Self::Mouse => "Souris et pavé",
             Self::Shortcuts => "Raccourcis clavier",
+            Self::DefaultApps => "Applications par défaut",
             Self::ExternalServices => "Services externes",
             Self::System => "Système",
         }
@@ -68,6 +71,9 @@ impl Page {
                  tactile."
             }
             Self::Shortcuts => "Les raccourcis clavier et gestes du shell, en lecture seule.",
+            Self::DefaultApps => {
+                "Les applications ouvertes automatiquement pour les dossiers, liens et fichiers."
+            }
             Self::ExternalServices => {
                 "Les clés d'accès aux services externes utilisés par le bureau."
             }
@@ -142,7 +148,7 @@ pub struct Choice {
 }
 
 impl Choice {
-    fn new(value: &str, label: impl Into<String>) -> Self {
+    pub fn new(value: &str, label: impl Into<String>) -> Self {
         Self {
             value: Some(value.to_owned()),
             label: label.into(),

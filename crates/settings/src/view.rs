@@ -17,6 +17,7 @@ use iced::widget::{
 use iced::{Alignment, Border, Color, Element, Length, Padding};
 
 use crate::app::{App, Message};
+use crate::defaults::{self, DefaultCategory};
 use crate::model::{self, Choice, Page, ScreenCard};
 
 /// The width of the list of pages.
@@ -82,6 +83,7 @@ fn page_button<'a>(page: Page, current: bool, palette: Palette) -> Element<'a, M
         Page::Game => Glyph::Gamepad,
         Page::Mouse => Glyph::Mouse,
         Page::Shortcuts => Glyph::Keyboard,
+        Page::DefaultApps => Glyph::Launcher,
         Page::ExternalServices => Glyph::Network,
         Page::System => Glyph::Sliders,
     };
@@ -137,6 +139,7 @@ fn page<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
         Page::Game => game(app, palette),
         Page::Mouse => mouse(app, palette),
         Page::Shortcuts => shortcuts(palette),
+        Page::DefaultApps => default_apps(app, palette),
         Page::ExternalServices => external_services(app, palette),
         Page::System => system(app, palette),
     };
@@ -1363,6 +1366,61 @@ fn keycaps<'a>(keys: &'static [&'static str], palette: Palette) -> Element<'a, M
         line = line.push(cap);
     }
     line.into()
+}
+
+fn default_apps<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
+    let build_rows = |categories: &[DefaultCategory]| -> Vec<Element<'a, Message>> {
+        categories
+            .iter()
+            .map(|&cat| {
+                let choices = app.default_apps.choices(cat);
+                let chosen = app.default_apps.selected(cat);
+                let control: Element<'a, Message> = if choices.is_empty() {
+                    text("Aucune application détectée")
+                        .size(12.5)
+                        .color(palette.muted)
+                        .into()
+                } else {
+                    picker(
+                        choices,
+                        chosen,
+                        move |choice| Message::DefaultApp(cat, choice),
+                        280.0,
+                        palette,
+                    )
+                };
+                setting(cat.label(), cat.detail(), None, control, palette)
+            })
+            .collect()
+    };
+
+    let mut desktop_rows = build_rows(&DefaultCategory::DESKTOP);
+    let installed = |name: &str| app.terminals.contains(&name);
+    let terminals = model::terminals(installed, app.file.terminal.as_deref());
+    let terminal = model::chosen(&terminals, app.file.terminal.as_deref());
+    desktop_rows.push(setting(
+        "Terminal",
+        "Ouvert par Super+Entrée et depuis « Ouvrir dans le terminal ».",
+        None,
+        picker(terminals, terminal, Message::Terminal, 280.0, palette),
+        palette,
+    ));
+
+    let media_rows = build_rows(&DefaultCategory::MEDIA);
+    let mimeapps = defaults::short_mimeapps_path(&app.default_apps.mimeapps_path);
+    let note = text(format!(
+        "Les associations d'applications sont enregistrées aussitôt dans {mimeapps}."
+    ))
+    .size(12)
+    .color(palette.muted);
+
+    column![
+        section("Bureau et web", card(desktop_rows, palette), palette),
+        section("Médias et documents", card(media_rows, palette), palette),
+        note,
+    ]
+    .spacing(18)
+    .into()
 }
 
 fn system<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
