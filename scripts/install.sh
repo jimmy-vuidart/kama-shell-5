@@ -99,10 +99,12 @@ else
     config_note="conservée"
 fi
 
-# Sandboxed applications reach the keyring through this choice of portal;
-# one the user wrote is theirs.
+# Sandboxed applications reach the keyring and file chooser through this choice
+# of portal; if the user already has a file, only add FileChooser when absent.
 if [[ ! -e "$portals_config" ]]; then
     install -Dm644 config/coquille-portals.conf "$portals_config"
+elif ! grep -q '^org\.freedesktop\.impl\.portal\.FileChooser=' "$portals_config"; then
+    printf '\norg.freedesktop.impl.portal.FileChooser=coquille-files;gtk\n' >>"$portals_config"
 fi
 
 # The icons of the shell come from a package, never installed from here.
@@ -238,6 +240,11 @@ if [[ -e "$portal_entry" ]]; then
 else
     portal_note="portail de gnome-keyring en attendant (scripts/install.sh --session)"
 fi
+if [[ -e "$files_portal_entry" ]]; then
+    files_portal_note="portail $files_portal_entry"
+else
+    files_portal_note="portail gtk en attendant (scripts/install.sh --session)"
+fi
 
 cat <<DONE
 
@@ -245,7 +252,8 @@ coquille est installé :
   programme        $bin
   dock             $dock_bin
   paramètres       $settings_bin  (bouton du dock, à côté de la déconnexion)
-  session          $session_bin  (lance aussi le dock, le trousseau et l'agent polkit)
+  fichiers         $files_bin  ($files_portal_note)
+  session          $session_bin  (lance aussi le dock, le trousseau, l'agent polkit et le portail fichiers)
   trousseau        $keyring_bin  ($portal_note)
   agent polkit     $polkit_bin  (mots de passe administrateur)
   menu             $entry
