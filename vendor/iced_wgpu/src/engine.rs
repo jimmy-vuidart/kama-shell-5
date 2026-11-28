@@ -4,7 +4,7 @@ use crate::quad;
 use crate::text;
 use crate::triangle;
 
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 #[derive(Clone)]
 pub struct Engine {
@@ -18,6 +18,12 @@ pub struct Engine {
     #[cfg(any(feature = "image", feature = "svg"))]
     pub(crate) image_pipeline: crate::image::Pipeline,
     pub(crate) primitive_storage: Arc<RwLock<primitive::Storage>>,
+    // coquille: one image cache for every renderer of this engine (every
+    // surface of a program), instead of one each: its atlas texture (16 MiB
+    // and more), its upload thread and its copy of the system fonts (for
+    // SVG text) were duplicated per surface.
+    #[cfg(any(feature = "image", feature = "svg"))]
+    pub(crate) image_cache: Arc<Mutex<crate::image::Cache>>,
     _shell: Shell,
 }
 
@@ -30,6 +36,17 @@ impl Engine {
         antialiasing: Option<Antialiasing>, // TODO: Initialize AA pipelines lazily
         shell: Shell,
     ) -> Self {
+        #[cfg(any(feature = "image", feature = "svg"))]
+        let image_pipeline = {
+            let backend = _adapter.get_info().backend;
+
+            crate::image::Pipeline::new(&device, format, backend)
+        };
+        #[cfg(any(feature = "image", feature = "svg"))]
+        let image_cache = Arc::new(Mutex::new(
+            image_pipeline.create_cache(&device, &queue, &shell),
+        ));
+
         Self {
             format,
 
@@ -42,11 +59,9 @@ impl Engine {
             ),
 
             #[cfg(any(feature = "image", feature = "svg"))]
-            image_pipeline: {
-                let backend = _adapter.get_info().backend;
-
-                crate::image::Pipeline::new(&device, format, backend)
-            },
+            image_pipeline,
+            #[cfg(any(feature = "image", feature = "svg"))]
+            image_cache,
 
             primitive_storage: Arc::new(RwLock::new(
                 primitive::Storage::default(),
@@ -58,13 +73,10 @@ impl Engine {
         }
     }
 
+    /// coquille: the image cache shared by every renderer of this engine.
     #[cfg(any(feature = "image", feature = "svg"))]
-    pub fn create_image_cache(&self) -> crate::image::Cache {
-        self.image_pipeline.create_cache(
-            &self.device,
-            &self.queue,
-            &self._shell,
-        )
+    pub fn image_cache(&self) -> Arc<Mutex<crate::image::Cache>> {
+        self.image_cache.clone()
     }
 
     pub fn trim(&mut self) {

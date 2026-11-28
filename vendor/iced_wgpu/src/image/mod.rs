@@ -19,6 +19,12 @@ use bytemuck::{Pod, Zeroable};
 use std::mem;
 use std::sync::Arc;
 
+/// coquille: how long an image or a vector drawing unused stays in the
+/// cache. The cache is shared by every surface (see `Engine`), some of them
+/// drawn once a minute: evicting what the last frame did not use would empty
+/// it of the others' images.
+pub(crate) const KEEP: std::time::Duration = std::time::Duration::from_secs(90);
+
 pub use crate::graphics::Image;
 
 pub type Batch = Vec<Image>;

@@ -3,8 +3,9 @@ use crate::core::image;
 use crate::graphics;
 use crate::image::atlas::{self, Atlas};
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use std::sync::{Arc, Weak};
+use std::time::Instant;
 
 pub type Image = graphics::image::Buffer;
 
@@ -53,20 +54,23 @@ impl Memory {
 #[derive(Debug, Default)]
 pub struct Cache {
     map: FxHashMap<image::Id, Memory>,
-    hits: FxHashSet<image::Id>,
+    // coquille: when each image was last used. The cache is shared by every
+    // surface of the program (see `Engine`): an image is kept while any of
+    // them used it lately, not only the surface drawn last.
+    hits: FxHashMap<image::Id, Instant>,
     should_trim: bool,
 }
 
 impl Cache {
     pub fn get_mut(&mut self, handle: &image::Handle) -> Option<&mut Memory> {
-        let _ = self.hits.insert(handle.id());
+        let _ = self.hits.insert(handle.id(), Instant::now());
 
         self.map.get_mut(&handle.id())
     }
 
     pub fn insert(&mut self, handle: &image::Handle, memory: Memory) {
         let _ = self.map.insert(handle.id(), memory);
-        let _ = self.hits.insert(handle.id());
+        let _ = self.hits.insert(handle.id(), Instant::now());
 
         self.should_trim = true;
     }
@@ -97,7 +101,9 @@ impl Cache {
                 return true;
             }
 
-            let retain = hits.contains(id);
+            let retain = hits
+                .get(id)
+                .is_some_and(|used| used.elapsed() < crate::image::KEEP);
 
             if !retain {
                 log::debug!("Dropping image allocation: {id:?}");
@@ -117,7 +123,8 @@ impl Cache {
             retain
         });
 
-        self.hits.clear();
+        let map = &self.map;
+        self.hits.retain(|id, _| map.contains_key(id));
         self.should_trim = false;
     }
 }
