@@ -30,7 +30,7 @@ use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::shell::wlr_layer::Layer;
 use tracing::warn;
 
-use super::clipped::ClippedSurface;
+use super::clipped::{ClippedSurface, inscribed, needs_clip};
 use super::glass::{Blur, GlassCache, GlassElement, Mask};
 use super::per_view::PerView;
 use super::shaders::Shaders;
@@ -95,6 +95,26 @@ impl ShapeCache {
     }
 }
 
+/// The part of a shape that hides what is under it, relative to the area
+/// drawn: a filled shape of an opaque color, less its rounded corners and
+/// smoothed edges.
+fn opaque_part(shape: Shape, alpha: f32) -> Option<Vec<Rectangle<i32, Logical>>> {
+    if shape.border != 0 || shape.color.a != u8::MAX || alpha < 1.0 {
+        return None;
+    }
+    let (outline, area) = (shape.outline, shape.area);
+    let outline = Rectangle::new(
+        (outline.x - area.x, outline.y - area.y).into(),
+        (outline.w, outline.h).into(),
+    );
+    let drawn = Rectangle::from_size((area.w, area.h).into());
+    let regions: Vec<_> = inscribed(outline, shape.radii.map(|radius| radius as f32))
+        .into_iter()
+        .filter_map(|band| band.intersection(drawn))
+        .collect();
+    (!regions.is_empty()).then_some(regions)
+}
+
 fn shape_element(
     program: &GlesPixelProgram,
     shape: Shape,
@@ -105,7 +125,7 @@ fn shape_element(
     PixelShaderElement::new(
         program.clone(),
         rectangle(area),
-        None,
+        opaque_part(shape, alpha),
         alpha,
         vec![
             Uniform::new("shape_size", [outline.w as f32, outline.h as f32]),
@@ -452,7 +472,13 @@ fn window_elements(
         };
 
         if decorated {
+            let output_scale = smithay::utils::Scale::from(scale);
             windows.extend(surfaces.into_iter().map(|inner| {
+                // Square corners and nothing outside: the clip would change
+                // nothing, and costs a shader of its own.
+                if !needs_clip(inner.geometry(output_scale), client_rect, radii) {
+                    return SceneElement::Surface(inner);
+                }
                 SceneElement::Clipped(ClippedSurface::new(
                     inner,
                     shaders.clip.clone(),
@@ -1436,5 +1462,56 @@ fn push_cursor(
             }
         }
         None => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shape(color: Rgba, border: i32) -> Shape {
+        Shape {
+            outline: Rect::new(100, 100, 400, 300),
+            area: Rect::new(100, 100, 400, 300),
+            color,
+            radii: [0, 0, 12, 12],
+            border,
+        }
+    }
+
+    const OPAQUE: Rgba = Rgba {
+        r: 10,
+        g: 20,
+        b: 30,
+        a: 255,
+    };
+
+    #[test]
+    fn an_opaque_fill_hides_what_is_under_it_but_its_corners() {
+        let regions = opaque_part(shape(OPAQUE, 0), 1.0).unwrap();
+        let area: i32 = regions.iter().map(|r| r.size.w * r.size.h).sum();
+        assert_eq!(area, 398 * 298 - 2 * 11 * 11);
+        // Relative to the area drawn.
+        assert!(regions.iter().all(|r| r.loc.x >= 1 && r.loc.y >= 1));
+    }
+
+    #[test]
+    fn see_through_shapes_hide_nothing() {
+        let translucent = Rgba { a: 200, ..OPAQUE };
+        assert!(opaque_part(shape(translucent, 0), 1.0).is_none());
+        assert!(opaque_part(shape(OPAQUE, 2), 1.0).is_none());
+        assert!(opaque_part(shape(OPAQUE, 0), 0.5).is_none());
+    }
+
+    #[test]
+    fn only_the_part_drawn_counts() {
+        let mut part = shape(OPAQUE, 0);
+        part.area = Rect::new(100, 300, 400, 100);
+        let regions = opaque_part(part, 1.0).unwrap();
+        assert!(
+            regions
+                .iter()
+                .all(|r| r.loc.y >= 0 && r.loc.y + r.size.h <= 100)
+        );
     }
 }

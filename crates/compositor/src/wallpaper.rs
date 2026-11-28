@@ -96,17 +96,24 @@ impl WallpaperManager {
     }
 }
 
-/// Converts a tiny-skia Pixmap into a Smithay MemoryRenderBuffer.
+/// Converts a tiny-skia Pixmap into a Smithay MemoryRenderBuffer, opaque
+/// everywhere when it is ([`scale_pixmap`] makes it so).
 fn texture_from_pixmap(pixmap: &Pixmap) -> MemoryRenderBuffer {
     let size = (pixmap.width() as i32, pixmap.height() as i32);
+    let opaque = is_opaque(pixmap).then(|| vec![smithay::utils::Rectangle::from_size(size.into())]);
     MemoryRenderBuffer::from_slice(
         pixmap.data(),
         Fourcc::Abgr8888,
         size,
         1,
         smithay::utils::Transform::Normal,
-        None,
+        opaque,
     )
+}
+
+/// Every pixel of `pixmap` is fully opaque.
+fn is_opaque(pixmap: &Pixmap) -> bool {
+    pixmap.pixels().iter().all(|pixel| pixel.alpha() == u8::MAX)
 }
 
 /// Resolves the file path of the wallpaper to use for a given screen.
@@ -354,6 +361,10 @@ pub fn scale_pixmap(
 ) -> Option<Pixmap> {
     let mut target = Pixmap::new(tw, th)?;
     let bg_color = Color::from_rgba8(backdrop.r, backdrop.g, backdrop.b, 255);
+    // Every mode starts from the backdrop, so that the wallpaper is opaque
+    // everywhere (a see-through image, an edge the scaling misses): the
+    // compositor then never draws what is under it.
+    target.fill(bg_color);
     let (sw, sh) = (src.width(), src.height());
 
     let paint = PixmapPaint {
@@ -414,6 +425,22 @@ pub fn scale_pixmap(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_mode_gives_an_opaque_wallpaper() {
+        // A see-through image smaller than the screen.
+        let src = Pixmap::new(100, 50).unwrap();
+        for mode in [
+            WallpaperMode::Fill,
+            WallpaperMode::Fit,
+            WallpaperMode::Center,
+            WallpaperMode::Tile,
+        ] {
+            let scaled = scale_pixmap(&src, mode, 300, 200, Rgba::rgb(0x13_11_0d)).unwrap();
+            assert!(is_opaque(&scaled), "{mode:?}");
+        }
+        assert!(!is_opaque(&src));
+    }
 
     #[test]
     fn scaling_fill_covers_target() {
