@@ -50,17 +50,17 @@ if [ -n "$owns_services" ] && [ -x "$here/coquille-keyring" ]; then
         2>/dev/null
     "$here/coquille-keyring" --until $$ >>"$state/keyring.log" 2>&1 &
 fi
-# The file chooser portal serves org.freedesktop.impl.portal.FileChooser for
-# this session, stopping with the compositor.
-if [ -n "$owns_services" ] && [ -x "$here/coquille-files" ]; then
-    "$here/coquille-files" --portal --until $$ >>"$state/files.log" 2>&1 &
-fi
 # The polkit agent asks for the password of an administrator when an
 # application needs one, for this login session only: another graphical
 # session has its own. It draws on the screens, so the compositor starts it,
 # and it ends with the compositor.
 if [ -n "$owns_services" ] && [ -x "$here/coquille-polkit" ]; then
     set -- --spawn "exec \"$here/coquille-polkit\" >>\"$state/polkit.log\" 2>&1" "$@"
+fi
+# The file chooser portal opens picker windows on the Wayland screens, so the
+# compositor starts it with WAYLAND_DISPLAY and COQUILLE_SOCKET set.
+if [ -n "$owns_services" ] && [ -x "$here/coquille-files" ]; then
+    set -- --spawn "exec \"$here/coquille-files\" --portal >>\"$state/files.log\" 2>&1" "$@"
 fi
 exec "$here/coquille" --backend hardware --log-file "$state/session.log" \
     --spawn "exec \"$here/coquille-dock-watch\"" "$@"

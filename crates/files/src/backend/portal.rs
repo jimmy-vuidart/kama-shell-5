@@ -191,13 +191,7 @@ async fn spawn_picker_process(
     request: &PickerRequest,
     cancel_rx: oneshot::Receiver<()>,
 ) -> PickerResponse {
-    let exe = match std::env::current_exe() {
-        Ok(p) => p,
-        Err(error) => {
-            warn!(%error, "cannot find current executable for picker");
-            return PickerResponse::cancelled();
-        }
-    };
+    let exe = resolve_picker_exe();
 
     let nonce = format!(
         "{}-{}",
@@ -215,16 +209,28 @@ async fn spawn_picker_process(
         return PickerResponse::cancelled();
     }
 
-    let mut child = match tokio::process::Command::new(exe)
-        .arg("--pick-request")
+    let mut cmd = tokio::process::Command::new(&exe);
+    cmd.arg("--pick-request")
         .arg(&req_file)
         .arg("--pick-response")
-        .arg(&res_file)
-        .spawn()
+        .arg(&res_file);
+
+    // If the portal daemon started before the compositor exported WAYLAND_DISPLAY
+    // (or was D-Bus activated early), pull the live session variables from systemd.
+    if std::env::var_os("WAYLAND_DISPLAY").is_none()
+        || std::env::var_os("COQUILLE_SOCKET").is_none()
     {
+        for (key, val) in read_session_gui_env().await {
+            if std::env::var_os(&key).is_none() {
+                cmd.env(key, val);
+            }
+        }
+    }
+
+    let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(error) => {
-            warn!(%error, "failed to spawn picker UI");
+            warn!(exe = %exe.display(), %error, "failed to spawn picker UI");
             let _ = std::fs::remove_file(&req_file);
             return PickerResponse::cancelled();
         }
@@ -250,6 +256,54 @@ async fn spawn_picker_process(
     let _ = std::fs::remove_file(&req_file);
     let _ = std::fs::remove_file(&res_file);
     response
+}
+
+/// Resolves the `coquille-files` executable even if the running portal binary
+/// was replaced on disk by `scripts/install.sh` (`/proc/self/exe` -> `... (deleted)`).
+fn resolve_picker_exe() -> PathBuf {
+    if let Ok(exe) = std::env::current_exe() {
+        let cleaned = strip_deleted_suffix(&exe);
+        if cleaned.is_file() {
+            return cleaned;
+        }
+    }
+    if let Some(arg0) = std::env::args_os().next() {
+        let p = PathBuf::from(arg0);
+        if p.is_absolute() && p.is_file() {
+            return p;
+        }
+    }
+    PathBuf::from("coquille-files")
+}
+
+fn strip_deleted_suffix(path: &std::path::Path) -> PathBuf {
+    let raw = path.to_string_lossy();
+    if let Some(stripped) = raw.strip_suffix(" (deleted)") {
+        PathBuf::from(stripped)
+    } else {
+        path.to_path_buf()
+    }
+}
+
+async fn read_session_gui_env() -> Vec<(String, String)> {
+    let mut vars = Vec::new();
+    if let Ok(out) = tokio::process::Command::new("systemctl")
+        .args(["--user", "show-environment"])
+        .output()
+        .await
+        && out.status.success()
+    {
+        let text = String::from_utf8_lossy(&out.stdout);
+        for line in text.lines() {
+            if let Some((k, v)) = line.split_once('=')
+                && matches!(k, "WAYLAND_DISPLAY" | "COQUILLE_SOCKET" | "DISPLAY")
+                && !v.is_empty()
+            {
+                vars.push((k.to_owned(), v.to_owned()));
+            }
+        }
+    }
+    vars
 }
 
 fn build_request(
@@ -384,6 +438,17 @@ fn opt_filters(options: &HashMap<String, OwnedValue>) -> Vec<PickerFilter> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strip_deleted_suffix_recovers_replaced_binary_path() {
+        let deleted = PathBuf::from("/home/jimmy/.local/bin/coquille-files (deleted)");
+        assert_eq!(
+            strip_deleted_suffix(&deleted),
+            PathBuf::from("/home/jimmy/.local/bin/coquille-files")
+        );
+        let normal = PathBuf::from("/home/jimmy/.local/bin/coquille-files");
+        assert_eq!(strip_deleted_suffix(&normal), normal);
+    }
 
     #[test]
     fn dbus_result_encodes_file_uris_and_current_filter() {
