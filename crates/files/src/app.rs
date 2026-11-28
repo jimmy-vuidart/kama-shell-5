@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use chrono::Local;
 use coquille_config::Settings;
@@ -106,7 +107,12 @@ pub struct DragState {
 #[derive(Debug, Clone)]
 pub enum Message {
     Compositor(compositor::Update),
+    WindowOpened(window::Id),
     WindowResized(Size),
+    WindowDrag,
+    WindowToggleMaximize,
+    WindowMinimize,
+    WindowClose,
     CursorMoved(Point),
     ModifiersChanged(Modifiers),
     KeyPressed(Key, Modifiers),
@@ -204,7 +210,9 @@ pub enum Message {
     PickerCancel,
 
     // Feedback toast & periodic sync
-    DismissToast,
+    ToastTick,
+    ClearToast,
+    Noop,
     Tick,
 }
 
@@ -217,6 +225,7 @@ pub struct App {
     pub home: Option<PathBuf>,
     pub icon_theme: String,
 
+    pub window_id: Option<window::Id>,
     pub window_size: Size,
     pub cursor: Point,
     pub modifiers: Modifiers,
@@ -248,7 +257,7 @@ pub struct App {
     pub context_menu: Option<ContextMenu>,
     pub dialog: Option<Dialog>,
     pub busy_task: Option<String>,
-    pub toast: Option<String>,
+    pub toast: Option<(String, Instant)>,
     pub cut_paths: HashSet<PathBuf>,
     pub drag: Option<DragState>,
     pub external_drop_hover: bool,
@@ -311,6 +320,7 @@ impl App {
             connected: false,
             home,
             icon_theme,
+            window_id: None,
             window_size: Size::new(1120.0, 700.0),
             cursor: Point::ORIGIN,
             modifiers: Modifiers::empty(),
@@ -456,7 +466,18 @@ impl App {
     }
 
     fn show_toast(&mut self, message: impl Into<String>) {
-        self.toast = Some(message.into());
+        self.toast = Some((message.into(), Instant::now() + Duration::from_millis(2800)));
+    }
+
+    fn with_window_id(
+        &self,
+        action: impl Fn(window::Id) -> Task<Message> + Send + 'static,
+    ) -> Task<Message> {
+        if let Some(id) = self.window_id {
+            action(id)
+        } else {
+            window::latest().and_then(action)
+        }
     }
 
     fn reload_settings(&mut self) {
@@ -487,9 +508,22 @@ impl App {
                 }
                 Task::none()
             }
+            Message::WindowOpened(id) => {
+                self.window_id = Some(id);
+                Task::none()
+            }
             Message::WindowResized(size) => {
                 self.window_size = size;
                 Task::none()
+            }
+            Message::WindowDrag => self.with_window_id(window::drag),
+            Message::WindowToggleMaximize => self.with_window_id(window::toggle_maximize),
+            Message::WindowMinimize => self.with_window_id(|id| window::minimize(id, true)),
+            Message::WindowClose => {
+                if self.picker.is_some() {
+                    return self.finish_picker(false);
+                }
+                self.with_window_id(window::close)
             }
             Message::CursorMoved(pos) => {
                 self.cursor = pos;
@@ -649,6 +683,8 @@ impl App {
                 Task::none()
             }
             Message::Refresh => {
+                self.context_menu = None;
+                self.view_menu_open = false;
                 let load_dir = self.trigger_load();
                 let load_sb = Task::perform(volumes::load_sidebar(), Message::SidebarLoaded);
                 Task::batch([load_dir, load_sb])
@@ -1052,7 +1088,7 @@ impl App {
                     if let Err(err) = res {
                         warn!(%err, "clipboard copy failed");
                     }
-                    Message::DismissToast
+                    Message::Noop
                 })
             }
             Message::CutSelected => {
@@ -1068,7 +1104,7 @@ impl App {
                     if let Err(err) = res {
                         warn!(%err, "clipboard cut failed");
                     }
-                    Message::DismissToast
+                    Message::Noop
                 })
             }
             Message::Paste => {
@@ -1279,7 +1315,19 @@ impl App {
             Message::PickerAccept => self.finish_picker(true),
             Message::PickerCancel => self.finish_picker(false),
 
-            Message::DismissToast => Task::none(),
+            Message::ToastTick => {
+                if let Some((_, expires)) = &self.toast
+                    && Instant::now() >= *expires
+                {
+                    self.toast = None;
+                }
+                Task::none()
+            }
+            Message::ClearToast => {
+                self.toast = None;
+                Task::none()
+            }
+            Message::Noop => Task::none(),
             Message::Tick => {
                 // Keep directory contents fresh without external watcher overhead.
                 if self.dialog.is_none()
@@ -1510,7 +1558,8 @@ impl App {
             subs.push(compositor::subscription(socket).map(Message::Compositor));
         }
 
-        subs.push(iced::event::listen_with(|event, _, _| match event {
+        subs.push(iced::event::listen_with(|event, _, id| match event {
+            iced::Event::Window(window::Event::Opened { .. }) => Some(Message::WindowOpened(id)),
             iced::Event::Window(window::Event::Resized(size)) => Some(Message::WindowResized(size)),
             iced::Event::Window(window::Event::FileHovered(_)) => {
                 Some(Message::ExternalFileHovered)
@@ -1542,7 +1591,10 @@ impl App {
             _ => None,
         }));
 
-        subs.push(iced::time::every(std::time::Duration::from_secs(5)).map(|_| Message::Tick));
+        subs.push(iced::time::every(Duration::from_secs(5)).map(|_| Message::Tick));
+        if self.toast.is_some() {
+            subs.push(iced::time::every(Duration::from_millis(300)).map(|_| Message::ToastTick));
+        }
 
         Subscription::batch(subs)
     }

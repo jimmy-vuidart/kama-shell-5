@@ -15,6 +15,14 @@ use crate::model::grouping::GroupBy;
 use crate::model::tab::Location;
 use crate::view::pad;
 
+fn popup_bg(palette: Palette) -> Color {
+    if palette.dark {
+        Color::from_rgba8(24, 21, 38, 0.98)
+    } else {
+        Color::from_rgba8(250, 249, 255, 0.98)
+    }
+}
+
 pub fn view_menu<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
     let fv = app.current_folder_view();
     let mut items: Column<'_, Message> = column![].spacing(2);
@@ -56,9 +64,10 @@ pub fn view_menu<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
         Message::SaveViewAsDefault,
     ));
 
-    let card = container(items).width(250).padding(8).style(move |_| {
-        style::outlined(style::alpha(palette.glass_strong, 0.96), palette.rim, 12.0)
-    });
+    let card = container(items)
+        .width(250)
+        .padding(8)
+        .style(move |_| style::outlined(popup_bg(palette), palette.rim, 12.0));
 
     // Anchor near top-right under the toolbar.
     let positioned = container(card)
@@ -237,9 +246,10 @@ pub fn context_menu<'a>(
         }
     }
 
-    let card = container(items).width(236).padding(6).style(move |_| {
-        style::outlined(style::alpha(palette.glass_strong, 0.97), palette.rim, 11.0)
-    });
+    let card = container(items)
+        .width(236)
+        .padding(6)
+        .style(move |_| style::outlined(popup_bg(palette), palette.rim, 11.0));
 
     let max_x = (app.window_size.width - 252.0).max(8.0);
     let max_y = (app.window_size.height - 340.0).max(8.0);
@@ -505,14 +515,17 @@ pub fn external_drop_banner<'a>(app: &'a App, palette: Palette) -> Element<'a, M
 }
 
 pub fn toast_banner<'a>(msg: &'a str, palette: Palette) -> Element<'a, Message> {
-    let pill = container(text(msg).size(12).font(style::MEDIUM).color(palette.text))
+    let pill = button(text(msg).size(12).font(style::MEDIUM).color(palette.text))
         .padding(Padding::from([7.0, 14.0]))
-        .style(move |_| {
-            style::outlined(
-                style::alpha(palette.glass_strong, 0.95),
-                palette.rim_bright,
-                99.0,
-            )
+        .on_press(Message::ClearToast)
+        .style(move |_, _| iced::widget::button::Style {
+            background: Some(iced::Background::Color(popup_bg(palette))),
+            border: iced::Border {
+                color: palette.rim_bright,
+                width: 1.0,
+                radius: 99.0.into(),
+            },
+            ..iced::widget::button::Style::default()
         });
 
     container(pill)

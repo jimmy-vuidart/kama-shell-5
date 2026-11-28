@@ -119,6 +119,7 @@ fn main() -> iced::Result {
             .window(window::Settings {
                 size: initial_size,
                 min_size: Some(iced::Size::new(720.0, 480.0)),
+                decorations: false,
                 transparent: true,
                 platform_specific: window::settings::PlatformSpecific {
                     application_id: APP_ID.to_owned(),

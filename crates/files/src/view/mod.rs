@@ -61,7 +61,7 @@ pub fn window(app: &App) -> Element<'_, Message> {
     if app.external_drop_hover {
         layers.push(overlays::external_drop_banner(app, palette));
     }
-    if let Some(toast) = &app.toast {
+    if let Some((toast, _)) = &app.toast {
         layers.push(overlays::toast_banner(toast, palette));
     }
 

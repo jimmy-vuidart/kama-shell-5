@@ -12,6 +12,21 @@ use crate::model::tab::Location;
 use crate::view::{SIDEBAR_WIDTH, pad};
 
 pub fn view<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
+    let title_drag = mouse_area(
+        container(
+            text("Fichiers")
+                .size(15)
+                .font(style::BOLD)
+                .color(palette.text),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Alignment::Center)
+        .align_y(Alignment::Center),
+    )
+    .on_press(Message::WindowDrag)
+    .on_double_click(Message::WindowToggleMaximize);
+
     let header = row![
         icon_button(
             Glyph::Search,
@@ -19,12 +34,7 @@ pub fn view<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
             palette,
             Message::ToggleSearch
         ),
-        space().width(Length::Fill),
-        text("Fichiers")
-            .size(15)
-            .font(style::BOLD)
-            .color(palette.text),
-        space().width(Length::Fill),
+        title_drag,
         icon_button(
             Glyph::Plus,
             false,

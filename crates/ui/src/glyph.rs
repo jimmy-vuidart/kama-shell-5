@@ -79,6 +79,7 @@ pub enum Glyph {
     Refresh,
     Info,
     Layers,
+    Minimize,
 }
 
 impl Glyph {
@@ -249,6 +250,7 @@ impl Glyph {
                 r#"<circle cx="12" cy="12" r="9"/><path d="M12 16v-4"/><circle cx="12" cy="8" r=".8" fill="black" stroke="none"/>"#
             }
             Self::Layers => r#"<path d="M3 6h18M3 12h12M3 18h8"/>"#,
+            Self::Minimize => r#"<path d="M5 12h14"/>"#,
         }
     }
 
@@ -344,6 +346,7 @@ mod tests {
             Glyph::Refresh,
             Glyph::Info,
             Glyph::Layers,
+            Glyph::Minimize,
         ];
         for glyph in glyphs {
             let shapes = glyph.shapes();

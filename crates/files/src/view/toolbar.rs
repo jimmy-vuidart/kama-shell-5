@@ -115,9 +115,15 @@ pub fn view<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
     .align_y(Alignment::Center)
     .style(move |_| style::outlined(palette.card, palette.separator, 9.0));
 
-    let centered_pill = container(pill)
-        .width(Length::Fill)
-        .align_x(Alignment::Center);
+    let centered_pill = mouse_area(
+        container(pill)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center),
+    )
+    .on_press(Message::WindowDrag)
+    .on_double_click(Message::WindowToggleMaximize);
 
     // Grouping quick chip (Windows Explorer / Dolphin highlight)
     let group_chip = button(
@@ -153,14 +159,39 @@ pub fn view<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
         Message::ToggleViewMenu,
     );
 
+    let win_sep =
+        container(space().width(1).height(18)).style(move |_| style::fill(palette.separator, 0.0));
+    let minimize_btn = tool_icon(Glyph::Minimize, false, palette, Message::WindowMinimize);
+    let close_btn = button(
+        container(glyph(Glyph::Close, 14.0, palette.muted))
+            .width(30)
+            .height(30)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center),
+    )
+    .padding(0)
+    .on_press(Message::WindowClose)
+    .style(style::tinted(
+        Color::TRANSPARENT,
+        style::alpha(style::DANGER, 0.85),
+        8.0,
+    ));
+
     let bar = row![
         row![back, forward].spacing(2),
         space().width(6),
         centered_pill,
         space().width(6),
-        row![group_chip, toggle_view, view_menu]
-            .spacing(4)
-            .align_y(Alignment::Center),
+        row![
+            group_chip,
+            toggle_view,
+            view_menu,
+            container(win_sep).padding(Padding::from([0.0, 4.0])),
+            minimize_btn,
+            close_btn,
+        ]
+        .spacing(4)
+        .align_y(Alignment::Center),
     ]
     .align_y(Alignment::Center);
 
