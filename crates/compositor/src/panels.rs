@@ -116,6 +116,22 @@ fn comes_over_game(output: &smithay::output::Output) -> bool {
         .any(|layer| OVER_GAME.contains(&layer.namespace()))
 }
 
+/// Every layer, topmost first.
+pub const ALL_LAYERS: [Layer; 4] = [Layer::Overlay, Layer::Top, Layer::Bottom, Layer::Background];
+
+/// A panel shown, as [`State::find_panel`] goes through them.
+pub struct ShownPanel<'a> {
+    pub surface: &'a LayerSurface,
+    pub map: &'a LayerMap,
+    pub layer: Layer,
+    pub output: OutputId,
+    pub role: OutputRole,
+    /// Its screen, in the global space.
+    pub screen: Rect,
+    /// Where it is, in the global space.
+    pub origin: Point<i32, Logical>,
+}
+
 /// The panels that come over a game when games hold every screen: the
 /// launcher of the dock, the controls popover, the password asked by polkit.
 const OVER_GAME: [&str; 3] = ["coquille-drawer", "coquille-controls", "coquille-polkit"];
@@ -126,38 +142,67 @@ impl State {
     /// password asked by polkit) is open on it: with nowhere else to go, it
     /// comes over the game.
     pub fn panels(&self) -> Vec<Panel> {
+        let mut panels = Vec::new();
+        self.find_panel(&ALL_LAYERS, |shown| {
+            let bar = bar_of(shown.map);
+            panels.push(Panel {
+                surface: shown.surface.clone(),
+                layer: shown.layer,
+                output: shown.output,
+                origin: shown.origin,
+                liquid: self.liquid_of(shown.surface, shown.role),
+                arrival: arrival_of(shown.surface, bar, shown.screen.size()),
+            });
+            None::<()>
+        });
+        panels
+    }
+
+    /// Goes through the panels shown on `layers`, topmost first, in the
+    /// order of [`Self::panels`], until `found` finds what it looks for.
+    /// Nothing is copied: the pointer asks this at every move.
+    pub fn find_panel<T>(
+        &self,
+        layers: &[Layer],
+        mut found: impl FnMut(ShownPanel<'_>) -> Option<T>,
+    ) -> Option<T> {
         let elsewhere = self
             .outputs
             .iter()
             .any(|screen| !self.is_anchored(screen.id));
-        let mut panels = Vec::new();
-        for layer in [Layer::Overlay, Layer::Top, Layer::Bottom, Layer::Background] {
+        for layer in ALL_LAYERS
+            .into_iter()
+            .filter(|layer| layers.contains(layer))
+        {
             for screen in &self.outputs {
                 let Some(info) = self.shell.screen(screen.id) else {
                     continue;
                 };
-                let over_game = !elsewhere && comes_over_game(&screen.output);
-                if self.is_anchored(screen.id) && !over_game {
+                if self.is_anchored(screen.id) && (elsewhere || !comes_over_game(&screen.output)) {
                     continue;
                 }
                 let corner = Point::from((info.rect.x, info.rect.y));
                 let map = layer_map_for_output(&screen.output);
-                let bar = bar_of(&map);
                 for surface in map.layers_on(layer).rev() {
-                    if let Some(geometry) = map.layer_geometry(surface) {
-                        panels.push(Panel {
-                            surface: surface.clone(),
-                            layer,
-                            output: screen.id,
-                            origin: corner + geometry.loc,
-                            liquid: self.liquid_of(surface, info.role),
-                            arrival: arrival_of(surface, bar, info.rect.size()),
-                        });
+                    let Some(geometry) = map.layer_geometry(surface) else {
+                        continue;
+                    };
+                    let shown = ShownPanel {
+                        surface,
+                        map: &map,
+                        layer,
+                        output: screen.id,
+                        role: info.role,
+                        screen: info.rect,
+                        origin: corner + geometry.loc,
+                    };
+                    if let Some(result) = found(shown) {
+                        return Some(result);
                     }
                 }
             }
         }
-        panels
+        None
     }
 
     /// The liquid glass of a panel of the shell on the screen `role`.

@@ -487,14 +487,21 @@ impl State {
             return;
         };
         let from = pointer.current_location();
-        let hit = self.hit_test(from);
-        let hold = self.hold_at(&hit, from);
         // Games read the distances, whether the pointer moves or not.
         let event = RelativeMotionEvent {
             delta,
             delta_unaccel,
             time,
         };
+        // A game that locked the pointer (most shooters): it stays where it
+        // is, under the same surface; nothing to look for.
+        if self.locked(&pointer) {
+            pointer.relative_motion(self, self.pointer_on.clone(), &event);
+            pointer.frame(self);
+            return;
+        }
+        let hit = self.hit_test(from);
+        let hold = self.hold_at(&hit, from);
         pointer.relative_motion(self, hit.surface.clone(), &event);
 
         let mut wanted = from + delta;
@@ -504,16 +511,49 @@ impl State {
                 return;
             }
             Some(Hold::Confined(region)) => {
-                let inside = |point| self.is_inside(&hit, region.as_ref(), point);
+                let inside = |point| is_inside(&hit, region.as_ref(), point);
                 wanted = confine((from.x, from.y), (wanted.x, wanted.y), inside).into();
             }
             None => {}
         }
         let wanted = self.hold_at_sticky_edge((from.x, from.y), (wanted.x, wanted.y), time);
-        let screens: Vec<_> = self.shell.screens.iter().map(|s| s.rect).collect();
-        let location = cross((from.x, from.y), wanted, &screens);
-        self.pointer_moved(location.into(), time);
-        self.refresh_constraint();
+        let (screens, count) = self.screen_rects();
+        let location = cross((from.x, from.y), wanted, &screens[..count]);
+        let hit = self.pointer_moved(location.into(), time);
+        self.refresh_constraint_with(hit);
+    }
+
+    /// The screens, without allocating: there are never more than a few.
+    fn screen_rects(&self) -> ([Rect; MAX_SCREENS], usize) {
+        let mut rects = [Rect::default(); MAX_SCREENS];
+        let mut count = 0;
+        for (slot, screen) in rects.iter_mut().zip(&self.shell.screens) {
+            *slot = screen.rect;
+            count += 1;
+        }
+        (rects, count)
+    }
+
+    /// The surface under the pointer locked it, and the shell lets it.
+    fn locked(&self, pointer: &smithay::input::pointer::PointerHandle<State>) -> bool {
+        if self.gesture.is_some() || self.screenshot_mode.is_some() {
+            return false;
+        }
+        let Some(focus) = pointer.current_focus() else {
+            return false;
+        };
+        if self
+            .pointer_on
+            .as_ref()
+            .is_none_or(|(surface, _)| *surface != focus)
+        {
+            return false;
+        }
+        with_pointer_constraint(&focus, pointer, |constraint| {
+            constraint.is_some_and(|constraint| {
+                constraint.is_active() && matches!(&*constraint, PointerConstraint::Locked(_))
+            })
+        })
     }
 
     /// Sticky edges: while a game is played, the pointer leaves its screen
@@ -575,7 +615,7 @@ impl State {
         let held = match hold {
             Some(Hold::Locked) => true,
             Some(Hold::Confined(region)) => {
-                !self.is_inside(&hit, region.as_ref(), (location.x, location.y))
+                !is_inside(&hit, region.as_ref(), (location.x, location.y))
             }
             None => false,
         };
@@ -583,8 +623,8 @@ impl State {
             pointer.frame(self);
             return;
         }
-        self.pointer_moved(location, time);
-        self.refresh_constraint();
+        let hit = self.pointer_moved(location, time);
+        self.refresh_constraint_with(hit);
     }
 
     /// How the client under the pointer holds it, if it does. A shell
@@ -612,25 +652,20 @@ impl State {
         })
     }
 
-    /// `point` is still on the surface that confines the pointer, and in
-    /// the region it confines it to.
-    fn is_inside(&self, hit: &Hit, region: Option<&RegionAttributes>, point: (f64, f64)) -> bool {
-        let Some((surface, origin)) = hit.surface.as_ref() else {
-            return false;
-        };
-        let point = Point::<f64, Logical>::from(point);
-        let same_surface = self
-            .hit_test(point)
-            .surface
-            .is_some_and(|(under, _)| under == *surface);
-        let local = (point - *origin).to_i32_round::<i32>();
-        same_surface && region.is_none_or(|region| region.contains(local))
-    }
-
     /// Lets the client under the pointer hold it, if it asked to: its
     /// window has the focus, the pointer is on its surface, and the user did
     /// not free the pointer from it.
     pub fn refresh_constraint(&mut self) {
+        if self.pointer_freed.is_some() || self.gesture.is_some() {
+            return;
+        }
+        let hit = self.hit_test(self.pointer_location());
+        self.refresh_constraint_with(Some(hit));
+    }
+
+    /// [`Self::refresh_constraint`], with what is under the pointer already
+    /// known (`None`: nothing for a client, during a shell drag).
+    fn refresh_constraint_with(&mut self, hit: Option<Hit>) {
         let Some(pointer) = self.seat.get_pointer() else {
             return;
         };
@@ -638,8 +673,12 @@ impl State {
             return;
         }
         let location = pointer.current_location();
-        let hit = self.hit_test(location);
-        let (Some(window), Some((surface, origin))) = (hit.window, hit.surface) else {
+        let Some(Hit {
+            window: Some(window),
+            surface: Some((surface, origin)),
+            ..
+        }) = hit
+        else {
             return;
         };
         if self.shell.desk.focused() != Some(window)
@@ -744,10 +783,10 @@ impl State {
         self.refresh_constraint();
     }
 
-    fn pointer_moved(&mut self, location: Point<f64, Logical>, time: InputTime) {
-        let Some(pointer) = self.seat.get_pointer() else {
-            return;
-        };
+    /// Returns what is under the pointer for clients, when the shell does
+    /// not hold it.
+    fn pointer_moved(&mut self, location: Point<f64, Logical>, time: InputTime) -> Option<Hit> {
+        let pointer = self.seat.get_pointer()?;
         if let Some(ScreenshotMode::DraggingRegion { start, .. }) = self.screenshot_mode {
             self.screenshot_mode = Some(ScreenshotMode::DraggingRegion {
                 start,
@@ -765,7 +804,8 @@ impl State {
             );
             pointer.frame(self);
             self.queue_redraw();
-            return;
+            self.pointer_on = None;
+            return None;
         } else if self.screenshot_mode == Some(ScreenshotMode::SelectingRegion) {
             self.set_cursor(CursorImageStatus::Named(CursorIcon::Crosshair));
             pointer.motion(
@@ -779,7 +819,8 @@ impl State {
             );
             pointer.frame(self);
             self.queue_redraw();
-            return;
+            self.pointer_on = None;
+            return None;
         }
         let from = pointer.current_location();
         self.advance_gesture(location);
@@ -815,18 +856,22 @@ impl State {
                 Some(Gesture::Splitting { .. }) => CursorIcon::ColResize,
                 Some(Gesture::MovingScreen { .. }) => CursorIcon::Grabbing,
                 Some(_) => CursorIcon::Default,
-                None => match (hit.resize, self.separator_at(location)) {
-                    (Some(edges), _) => edges.cursor(),
-                    (None, Some(_)) if self.mod_held() => CursorIcon::ColResize,
-                    _ => CursorIcon::Default,
+                // A separation is only looked for with the modifier held.
+                None => match hit.resize {
+                    Some(edges) => edges.cursor(),
+                    None if self.mod_held() && self.separator_at(location).is_some() => {
+                        CursorIcon::ColResize
+                    }
+                    None => CursorIcon::Default,
                 },
             };
             self.set_cursor(CursorImageStatus::Named(shape));
         }
 
+        self.pointer_on.clone_from(&hit.surface);
         pointer.motion(
             self,
-            hit.surface,
+            hit.surface.clone(),
             &MotionEvent {
                 location,
                 serial: SERIAL_COUNTER.next_serial(),
@@ -858,6 +903,7 @@ impl State {
                 }
             }
         }
+        (!dragging).then_some(hit)
     }
 
     /// Lets the gesture in progress react to the pointer moving.
@@ -1647,16 +1693,16 @@ impl State {
     /// the windows, the windows from the top one down, the capsules, then
     /// the panels under them.
     fn hit_test(&self, location: Point<f64, Logical>) -> Hit {
-        let panels = self.panels();
+        // Asked at every move of the pointer: the panels are looked at
+        // where they are, nothing is copied but the one found.
         let panel_at = |layers: &[Layer]| {
-            let mut on_layers = panels.iter().filter(|panel| layers.contains(&panel.layer));
-            on_layers.find_map(|panel| {
-                let origin = panel.origin.to_f64();
+            self.find_panel(layers, |shown| {
+                let origin = shown.origin.to_f64();
                 let kind = WindowSurfaceType::ALL;
-                let (surface, offset) = panel.surface.surface_under(location - origin, kind)?;
+                let (surface, offset) = shown.surface.surface_under(location - origin, kind)?;
                 Some(Hit {
                     surface: Some((surface, offset.to_f64() + origin)),
-                    panel: Some(panel.surface.clone()),
+                    panel: Some(shown.surface.clone()),
                     ..Hit::default()
                 })
             })
@@ -1767,6 +1813,34 @@ fn held_at(grab: f64, was: i32, now: i32) -> f64 {
     grab * f64::from(now) / f64::from(was)
 }
 
+/// More than any desk has: the screens are copied without allocating.
+const MAX_SCREENS: usize = 8;
+
+/// `point` is still on the surface that confines the pointer, and in the
+/// region it confines it to. Asked a few dozen times per move of the mouse
+/// along an edge: only the surface's own size is looked at.
+fn is_inside(hit: &Hit, region: Option<&RegionAttributes>, point: (f64, f64)) -> bool {
+    let Some((surface, origin)) = hit.surface.as_ref() else {
+        return false;
+    };
+    let size = smithay::backend::renderer::utils::with_renderer_surface_state(surface, |state| {
+        state.surface_size()
+    })
+    .flatten();
+    let local = Point::<f64, Logical>::from(point) - *origin;
+    inside_surface(size, local) && region.is_none_or(|region| region.contains(local.to_i32_round()))
+}
+
+/// `local` (from the surface's corner) is on a surface of `size`.
+fn inside_surface(
+    size: Option<smithay::utils::Size<i32, Logical>>,
+    local: Point<f64, Logical>,
+) -> bool {
+    size.is_some_and(|size| {
+        (0.0..f64::from(size.w)).contains(&local.x) && (0.0..f64::from(size.h)).contains(&local.y)
+    })
+}
+
 /// The pixel a position falls in.
 fn model_point(location: Point<f64, Logical>) -> ModelPoint {
     ModelPoint::new(location.x.floor() as i32, location.y.floor() as i32)
@@ -1775,6 +1849,26 @@ fn model_point(location: Point<f64, Logical>) -> ModelPoint {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_confined_pointer_stays_on_its_surface() {
+        let size = Some((800, 600).into());
+        assert!(inside_surface(size, (0.0, 0.0).into()));
+        assert!(inside_surface(size, (799.5, 599.5).into()));
+        assert!(!inside_surface(size, (800.0, 10.0).into()));
+        assert!(!inside_surface(size, (-0.5, 10.0).into()));
+        // A surface that has not drawn holds nothing.
+        assert!(!inside_surface(None, (1.0, 1.0).into()));
+    }
+
+    #[test]
+    fn confining_along_an_edge_stays_inside() {
+        let size = Some((800, 600).into());
+        let inside = |(x, y): (f64, f64)| inside_surface(size, (x, y).into());
+        let (x, y) = confine((790.0, 300.0), (850.0, 320.0), inside);
+        assert!(inside((x, y)));
+        assert!(x >= 790.0 && y > 300.0);
+    }
 
     #[test]
     fn a_window_that_keeps_its_width_is_held_where_it_was_taken() {

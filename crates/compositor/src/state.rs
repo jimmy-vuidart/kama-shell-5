@@ -203,6 +203,12 @@ pub struct State {
     /// The widths of the columns as written last.
     pub saved_proportions: Proportions,
 
+    /// The client surface under the pointer, with its corner, as of the
+    /// last move: a locked pointer does not look for it again.
+    pub pointer_on: Option<(
+        smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
+        Point<f64, Logical>,
+    )>,
     /// The screens due a frame, and those to draw whole.
     pub redraw: crate::redraw::Pending,
     /// Sizes asked of clients while the pointer drags, sent once a frame.
@@ -399,6 +405,7 @@ impl State {
             screenshot_mode: None,
             screenshot_freeze: None,
             swallowed_press: false,
+            pointer_on: None,
             redraw: crate::redraw::Pending::everything(),
             configures: crate::shell::ConfigurePacing::default(),
             glass: options.glass,
