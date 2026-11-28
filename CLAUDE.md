@@ -52,7 +52,7 @@ Et parfois des choses inhabituelles (un logiciel de retouche une seule fois, une
 
 ### Dispositions par écran
 
-Chaque écran a une disposition parmi quatre, choisie dans « Paramètres » (page Écrans et dock), écrite dans `config.toml` (section `[layout]`) et appliquée à chaud. Une disposition donne le **nombre maximal de colonnes** :
+Chaque écran a une disposition parmi quatre, choisie dans « Paramètres » (page Écrans), écrite dans `config.toml` (section `[layout]`) et appliquée à chaud. Une disposition donne le **nombre maximal de colonnes** :
 
 - `full` (« Plein écran ») : une colonne ; les fenêtres rangées sont les onglets d'une même pile.
 - `two-columns` (« 2 colonnes ») : jusqu'à deux colonnes, 50/50 par défaut. **Par défaut sur les écrans latéraux.**
@@ -412,7 +412,7 @@ Limites connues :
 Fait, **vérifié en imbriqué** (essais scriptés, captures relues) et par tests unitaires :
 
 - mise à l'échelle à 125, 150, 175 et 200 % : décorations, capsules, anneau, verre, curseur et texte nets, aux mêmes proportions qu'à 100 % ; kitty et le dock nets (échelle fractionnaire côté client) ; 100 % inchangé sur les trois écrans simulés ;
-- échelle changée à chaud depuis le fichier (et la page « Écrans et dock », qui ne montre que les écrans présents, un seul s'appelant « Écran ») ;
+- échelle changée à chaud depuis le fichier (et la page « Écrans », qui ne montre que les écrans présents, un seul s'appelant « Écran ») ;
 - écran unique : dock automatique, lanceur, centre de contrôle ; en jeu, tiroir par-dessus le jeu et fenêtre amenée par-dessus depuis le tiroir ;
 - batterie simulée (`--mock`) : barre, centre de contrôle ; règles d'alerte et lecture d'`upower` par tests ; réglages du pavé tactile écrits et relus (page « Souris et pavé », visible hors de coquille ou avec un pavé).
 

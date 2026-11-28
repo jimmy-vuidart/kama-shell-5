@@ -43,7 +43,7 @@ impl Page {
         match self {
             Self::Appearance => "Apparence",
             Self::Wallpaper => "Fond d'écran",
-            Self::Screens => "Écrans et dock",
+            Self::Screens => "Écrans",
             Self::Audio => "Son",
             Self::Game => "Mode jeu",
             Self::Mouse => "Souris et pavé",

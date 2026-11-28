@@ -40,7 +40,7 @@ Sans `--config`, les trois programmes lisent et écrivent le vrai fichier.
 |---|---|---|
 | Apparence | thème clair ou sombre, couleur d'accent (celle du thème, huit pastilles, ou `#rrggbb` saisi) | aussitôt |
 | Fond d'écran | définition du fond « verre » des écrans 16:9 (automatique, 1080p, 4K), mode d'affichage, image personnalisée (rétablir le fond par défaut) | aussitôt |
-| Écrans et dock | connecteur de chaque écran | aussitôt |
+| Écrans | connecteur de chaque écran | aussitôt |
 | | disposition de chaque écran : plein écran, 2 colonnes, 3 colonnes, maître / esclave | aussitôt |
 | | dock de chaque écran : à gauche, à droite, en bas, aucun (un écran seul a le sien tant que le fichier ne dit rien) | aussitôt |
 | | mise à l'échelle de chaque écran, de 100 % à 300 % par pas de 25 % | aussitôt (applis X11 : **au prochain démarrage**) |
@@ -51,7 +51,7 @@ Sans `--config`, les trois programmes lisent et écrivent le vrai fichier.
 | Système | disposition et variante du clavier, terminal | aussitôt |
 | | applications X11 (XWayland) | **au prochain démarrage** |
 
-- Dans coquille, la page « Écrans et dock » ne montre que les écrans
+- Dans coquille, la page « Écrans » ne montre que les écrans
   présents (un seul s'appelle « Écran ») ; hors de coquille, les trois.
 - Donner à un écran le connecteur d'un autre **échange** les deux : deux
   écrans ne partagent jamais un connecteur.
