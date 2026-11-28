@@ -895,10 +895,12 @@ impl State {
         // The pointer itself may have to be redrawn, and so may a hover:
         // on the screens it left and reached. The drop zones show on every
         // screen.
-        if matches!(
-            self.gesture,
-            Some(Gesture::Placing { .. } | Gesture::MovingScreen { .. })
-        ) {
+        if self.dnd_visual.is_some()
+            || matches!(
+                self.gesture,
+                Some(Gesture::Placing { .. } | Gesture::MovingScreen { .. })
+            )
+        {
             self.queue_redraw();
         } else {
             for point in [from, location] {

@@ -168,13 +168,17 @@ impl DndGrabHandler for State {
         _seat: Seat<Self>,
         _location: Point<f64, Logical>,
     ) {
+        self.dnd_visual = None;
         self.set_cursor(CursorImageStatus::Named(CursorIcon::Default));
+        self.queue_redraw();
         self.loop_handle
             .insert_idle(|state| state.refresh_pointer_focus());
     }
 
     fn cancelled(&mut self, _seat: Seat<Self>, _location: Point<f64, Logical>) {
+        self.dnd_visual = None;
         self.set_cursor(CursorImageStatus::Named(CursorIcon::Default));
+        self.queue_redraw();
         self.loop_handle
             .insert_idle(|state| state.refresh_pointer_focus());
     }
@@ -184,7 +188,7 @@ impl WaylandDndGrabHandler for State {
     fn dnd_requested<S: Source>(
         &mut self,
         source: S,
-        _icon: Option<WlSurface>,
+        icon: Option<WlSurface>,
         seat: Seat<Self>,
         serial: Serial,
         type_: GrabType,
@@ -199,8 +203,10 @@ impl WaylandDndGrabHandler for State {
             source.cancel();
             return;
         };
+        self.dnd_visual = icon.map(crate::dnd::DragVisual::Surface);
         let grab = DnDGrab::new_pointer(&self.display_handle, start_data, source, seat);
         pointer.set_grab(self, grab, serial, Focus::Keep);
+        self.queue_redraw();
     }
 }
 

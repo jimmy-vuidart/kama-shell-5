@@ -139,6 +139,8 @@ pub struct State {
     pub seat: Seat<State>,
     pub cursor_status: CursorImageStatus,
     pub cursor_images: CursorImages,
+    /// Visual indicator following the pointer during an inter-app drag-and-drop.
+    pub dnd_visual: Option<crate::dnd::DragVisual>,
     /// Keys whose press triggered a shortcut: their release is swallowed too.
     pub suppressed_keys: Vec<u32>,
     pub mod_key: ModKey,
@@ -365,6 +367,7 @@ impl State {
             seat,
             cursor_status: CursorImageStatus::default_named(),
             cursor_images: CursorImages::load(),
+            dnd_visual: None,
             suppressed_keys: Vec::new(),
             mod_key: options.mod_key,
             mod_tap: ModTap::default(),

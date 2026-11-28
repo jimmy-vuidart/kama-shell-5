@@ -8,20 +8,66 @@
 //! and `text/plain` to any Wayland application (browsers, Discord, editors,
 //! terminals, other file managers).
 
+use std::collections::HashMap;
 use std::io::Write;
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
+use coquille_model::{Scale, Size};
+use smithay::backend::allocator::Fourcc;
+use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::input::dnd::{DnDGrab, DndAction, Source, SourceMetadata};
 use smithay::input::pointer::{CursorIcon, CursorImageStatus, Focus};
-use smithay::utils::{IsAlive, SERIAL_COUNTER};
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+use smithay::utils::{IsAlive, Logical, Point, SERIAL_COUNTER, Transform};
 use tracing::{debug, warn};
 
+use crate::render::scene::Cursor;
 use crate::state::State;
 
 const ACTION_COPY: u8 = 0;
 const ACTION_MOVE: u8 = 1;
+
+/// Visual feedback attached to the pointer during an active Wayland DnD grab.
+pub enum DragVisual {
+    /// Icon surface provided by an external Wayland client.
+    Surface(WlSurface),
+    /// Shell-painted glass pill for `coquille-files` drags, cached per scale.
+    FileBadge {
+        title: String,
+        subtitle: String,
+        is_dir: bool,
+        cached: HashMap<Scale, (MemoryRenderBuffer, Size, (i32, i32))>,
+    },
+}
+
+impl DragVisual {
+    pub fn from_files(paths: &[PathBuf], copy: bool) -> Self {
+        let count = paths.len();
+        let title = if count == 1 {
+            paths[0]
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("1 élément")
+                .to_owned()
+        } else {
+            format!("{count} éléments")
+        };
+        let subtitle = if copy {
+            "Copier dans la cible".to_owned()
+        } else {
+            "Déposer dans une application".to_owned()
+        };
+        let is_dir = count == 1 && paths[0].is_dir();
+        Self::FileBadge {
+            title,
+            subtitle,
+            is_dir,
+            cached: HashMap::new(),
+        }
+    }
+}
 
 /// Compositor-owned drag-and-drop source carrying local file paths.
 pub struct FileDragSource {
@@ -148,6 +194,7 @@ impl State {
             count = paths.len(),
             copy, "starting inter-app Wayland file drag"
         );
+        self.dnd_visual = Some(DragVisual::from_files(&paths, copy));
         let source = FileDragSource::new(paths, copy);
         let grab =
             DnDGrab::new_pointer(&self.display_handle, start_data, source, self.seat.clone());
@@ -163,6 +210,65 @@ impl State {
 
         // Immediately notify whichever surface is already under the pointer.
         self.notify_pointer_position();
+        self.queue_redraw();
+    }
+
+    /// Floating drag-and-drop badge or client icon following the pointer on a
+    /// screen of `scale`, if a Wayland DnD grab is active.
+    pub fn dnd_cursor(&mut self, scale: Scale) -> Option<Cursor> {
+        const BADGE_OFFSET: (f64, f64) = (16.0, 20.0);
+        const SURFACE_OFFSET: (i32, i32) = (14, 18);
+
+        let pointer_loc = self.pointer_location();
+        let visual = self.dnd_visual.as_mut()?;
+        match visual {
+            DragVisual::Surface(surface) => {
+                if !surface.alive() {
+                    self.dnd_visual = None;
+                    return None;
+                }
+                let loc = pointer_loc.to_i32_round() + Point::<i32, Logical>::from(SURFACE_OFFSET);
+                Some(Cursor::Surface {
+                    surface: surface.clone(),
+                    location: loc,
+                })
+            }
+            DragVisual::FileBadge {
+                title,
+                subtitle,
+                is_dir,
+                cached,
+            } => {
+                let (buffer, size, pixels) = match cached.entry(scale) {
+                    std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        let (pixmap, size) = self.painter.drag_badge(
+                            title,
+                            subtitle,
+                            *is_dir,
+                            &self.theme,
+                            scale,
+                        )?;
+                        let pixels = (pixmap.width() as i32, pixmap.height() as i32);
+                        let buffer = MemoryRenderBuffer::from_slice(
+                            pixmap.data(),
+                            Fourcc::Abgr8888,
+                            pixels,
+                            1,
+                            Transform::Normal,
+                            None,
+                        );
+                        entry.insert((buffer, size, pixels))
+                    }
+                };
+                Some(Cursor::Image {
+                    buffer: buffer.clone(),
+                    location: pointer_loc + Point::<f64, Logical>::from(BADGE_OFFSET),
+                    pixels: (*pixels).into(),
+                    size: (size.w, size.h).into(),
+                })
+            }
+        }
     }
 }
 
@@ -237,5 +343,71 @@ mod tests {
             String::from_utf8(src.payload("text/plain;charset=utf-8").unwrap()).unwrap(),
             "/tmp/a b.txt"
         );
+    }
+
+    #[test]
+    fn drag_visual_summarizes_single_and_multiple_files() {
+        let single = DragVisual::from_files(&[PathBuf::from("/tmp/rapport.pdf")], false);
+        match single {
+            DragVisual::FileBadge {
+                title, subtitle, ..
+            } => {
+                assert_eq!(title, "rapport.pdf");
+                assert_eq!(subtitle, "Déposer dans une application");
+            }
+            DragVisual::Surface(_) => panic!("expected file badge"),
+        }
+
+        let multi = DragVisual::from_files(
+            &[PathBuf::from("/tmp/a.png"), PathBuf::from("/tmp/b.png")],
+            true,
+        );
+        match multi {
+            DragVisual::FileBadge {
+                title,
+                subtitle,
+                is_dir,
+                ..
+            } => {
+                assert_eq!(title, "2 éléments");
+                assert_eq!(subtitle, "Copier dans la cible");
+                assert!(!is_dir);
+            }
+            DragVisual::Surface(_) => panic!("expected file badge"),
+        }
+    }
+
+    #[test]
+    fn drag_badge_paints_visible_pixmap_at_any_scale() {
+        let mut painter = crate::decoration::paint::Painter::new();
+        let theme = crate::theme::Theme::new(crate::theme::ThemeKind::Dark);
+        let (pixmap_1x, size_1x) = painter
+            .drag_badge(
+                "document-très-long-pour-tester-la-troncature.pdf",
+                "Déposer dans une application",
+                false,
+                &theme,
+                Scale::ONE,
+            )
+            .unwrap();
+        let (pixmap_2x, size_2x) = painter
+            .drag_badge(
+                "document-très-long-pour-tester-la-troncature.pdf",
+                "Déposer dans une application",
+                true,
+                &theme,
+                Scale::new(2.0),
+            )
+            .unwrap();
+
+        assert_eq!(size_1x, size_2x);
+        assert!(size_1x.w >= 140 && size_1x.w <= 280);
+        assert_eq!(size_1x.h, 44);
+        assert_eq!(pixmap_2x.width(), pixmap_1x.width() * 2);
+        assert_eq!(pixmap_2x.height(), pixmap_1x.height() * 2);
+        // Center pixel should be opaque enough to be visible.
+        let cx = pixmap_1x.width() / 2;
+        let cy = pixmap_1x.height() / 2;
+        assert!(pixmap_1x.pixel(cx, cy).unwrap().alpha() > 150);
     }
 }

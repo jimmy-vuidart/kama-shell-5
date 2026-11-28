@@ -611,6 +611,8 @@ pub struct Layers<'a> {
     /// Panels of other programs (the dock, its drawer), topmost first.
     pub panels: &'a [Panel],
     pub cursor: Option<Cursor>,
+    /// Floating drag-and-drop badge or client icon shown under the cursor.
+    pub dnd_icon: Option<Cursor>,
     /// Screen wallpapers in the global space, shown under every window and panel.
     pub wallpapers: &'a [(MemoryRenderBuffer, Rect)],
     /// Pre-captured frozen screens for interactive region screenshot.
@@ -1073,6 +1075,7 @@ pub fn build(
         panel_shapes,
         panels,
         cursor,
+        dnd_icon,
         wallpapers,
         freeze,
         glass,
@@ -1226,6 +1229,15 @@ pub fn build(
     );
     let cursor = cursor.filter(|cursor| near_view.contains(cursor.point()));
     push_cursor(&mut elements, renderer, cursor, to_view, scale);
+    let dnd_reach = 320;
+    let dnd_view = Rect::new(
+        view.x - dnd_reach,
+        view.y - dnd_reach,
+        view.w + 2 * dnd_reach,
+        view.h + 2 * dnd_reach,
+    );
+    let dnd_icon = dnd_icon.filter(|icon| dnd_view.contains(icon.point()));
+    push_dnd_icon(&mut elements, renderer, dnd_icon, to_view, scale);
     elements.extend(panel_elements(
         renderer,
         shaders,
@@ -1505,6 +1517,50 @@ fn push_cursor(
             ) {
                 Ok(element) => elements.push(SceneElement::Texture(element)),
                 Err(error) => warn!(?error, "cannot upload the cursor"),
+            }
+        }
+        None => {}
+    }
+}
+
+/// Floating drag-and-drop badge or client icon, rendered with `Kind::Unspecified`
+/// so it is never clipped to the hardware cursor plane size.
+fn push_dnd_icon(
+    elements: &mut Vec<SceneElement>,
+    renderer: &mut GlesRenderer,
+    dnd_icon: Option<Cursor>,
+    to_view: Point<i32, Logical>,
+    scale: f64,
+) {
+    match dnd_icon {
+        Some(Cursor::Surface { surface, location }) => {
+            elements.extend(render_elements_from_surface_tree::<_, SceneElement>(
+                renderer,
+                &surface,
+                physical(location + to_view, scale),
+                scale,
+                1.0,
+                Kind::Unspecified,
+            ));
+        }
+        Some(Cursor::Image {
+            buffer,
+            location,
+            pixels,
+            size,
+        }) => {
+            let location = (location + to_view.to_f64()).to_physical(scale);
+            match image(
+                renderer,
+                &buffer,
+                location,
+                pixels,
+                size,
+                Kind::Unspecified,
+                None,
+            ) {
+                Ok(element) => elements.push(SceneElement::Texture(element)),
+                Err(error) => warn!(?error, "cannot upload the drag-and-drop badge"),
             }
         }
         None => {}

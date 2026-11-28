@@ -116,6 +116,7 @@ pub fn capture_output(state: &mut State, output_id: OutputId) -> anyhow::Result<
         panel_shapes: &mut Default::default(),
         panels: &panels,
         cursor: None,
+        dnd_icon: None,
         wallpapers: &wallpapers,
         freeze: &[],
         glass: &state.glass,

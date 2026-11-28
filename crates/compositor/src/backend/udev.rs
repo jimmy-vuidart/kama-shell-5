@@ -776,6 +776,7 @@ impl State {
         }
         .map_or(Scale::ONE, |id| self.shell.scale_of(id));
         let cursor = self.cursor(true, scale);
+        let dnd_icon = self.dnd_cursor(scale);
         self.refresh_switcher();
         let overlay = self.overlay();
         let overlay_alpha = self.overlay_alpha(!overlay.is_empty());
@@ -813,6 +814,7 @@ impl State {
                 panel_shapes: &mut self.switcher_shapes,
                 panels: &panels,
                 cursor,
+                dnd_icon,
                 wallpapers: &wallpapers,
                 freeze: &freeze,
                 glass: &self.glass,
