@@ -205,7 +205,7 @@ pub fn daily_tasks_card<'a>(
 
     let body: Element<'a, Message> = match status {
         DailyTasksStatus::MissingToken if tasks.is_empty() => container(
-            text("Configurez votre token d'API dans Paramètres → Écrans et dock.")
+            text("Configurez votre token d'API dans Paramètres → Services externes.")
                 .size(12.5)
                 .color(palette.muted),
         )
@@ -355,7 +355,7 @@ pub fn project_tasks_card<'a>(
 
     let body: Element<'a, Message> = match status {
         ProjectTasksStatus::MissingToken if tasks.is_empty() => container(
-            text("Configurez votre clé API Kama-Foundry dans Paramètres → Écrans et dock.")
+            text("Configurez votre clé API Kama-Foundry dans Paramètres → Services externes.")
                 .size(12.5)
                 .color(palette.muted),
         )
