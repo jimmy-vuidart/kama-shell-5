@@ -129,14 +129,14 @@ impl State {
             Err(error) => warn!(%error, "cannot show the window chosen"),
         }
         self.refresh_constraint();
-        self.full_redraw = true;
+        self.redraw_whole();
         self.queue_redraw();
     }
 
     /// Escape: nothing changes.
     pub fn cancel_switch(&mut self) {
         if self.switcher.take().is_some() {
-            self.full_redraw = true;
+            self.redraw_whole();
             self.queue_redraw();
         }
     }
@@ -151,7 +151,7 @@ impl State {
         let screen = self.shell.screen(switcher.output).copied();
         let screen = screen.or_else(|| self.shell.screens.first().copied());
         let (true, Some(screen)) = (switcher.choice.keep(alive), screen) else {
-            self.full_redraw = true;
+            self.redraw_whole();
             return;
         };
         let tile = |id: &WindowId| {

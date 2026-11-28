@@ -207,7 +207,8 @@ impl State {
     /// Frames are paced by this tick rather than by the host's redraw
     /// requests, which stop coming once a frame brought no change.
     pub fn frame_tick(&mut self) {
-        if std::mem::take(&mut self.redraw_needed) {
+        // One pass draws every simulated screen.
+        if self.redraw.any() {
             self.render_window();
         }
     }
@@ -215,6 +216,7 @@ impl State {
     /// Draws every simulated screen into the host window, then tells visible
     /// clients they may draw their next frame.
     pub fn render_window(&mut self) {
+        self.flush_configures();
         self.shell.refresh_chrome(
             &mut self.painter,
             &self.theme,
@@ -232,7 +234,7 @@ impl State {
         let panels = self.panels();
         let wallpapers = self.active_wallpapers();
         let freeze = self.active_freeze();
-        let full_redraw = std::mem::take(&mut self.full_redraw);
+        let full_redraw = self.redraw.take_everything().unwrap_or(false);
         let Backend::Winit(winit) = &mut self.backend else {
             return;
         };

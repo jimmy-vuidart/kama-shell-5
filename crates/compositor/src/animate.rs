@@ -212,14 +212,23 @@ impl State {
     /// another frame while any goes on.
     pub fn keep_animating(&mut self) {
         let now = Instant::now();
-        let mut busy = false;
+        // Windows and ghosts move on their own screens only: a game on
+        // another screen keeps its pace.
+        let mut moving: Vec<Rect> = Vec::new();
         for managed in &mut self.shell.windows {
-            busy |= managed.motion.settle(now);
+            if managed.motion.settle(now) {
+                moving.push(managed.motion.reach(managed.frame()));
+            }
         }
         self.shell.ghosts.retain(|ghost| !ghost.exit.done(now));
+        moving.extend(self.shell.ghosts.iter().map(|ghost| ghost.frame));
+        for frame in moving {
+            self.queue_redraw_in(crate::shell::around(frame));
+        }
+        let mut busy = false;
         self.panel_ghosts.retain(|ghost| !ghost.exit.done(now));
         self.panel_motions.retain(|surface, _| surface.alive());
-        busy |= !self.shell.ghosts.is_empty() || !self.panel_ghosts.is_empty();
+        busy |= !self.panel_ghosts.is_empty();
         busy |= self.panel_motions.values().any(|motion| motion.busy(now));
         busy |= self.overlay_since.is_some_and(|since| {
             self.pace

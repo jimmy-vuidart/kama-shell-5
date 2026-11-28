@@ -878,7 +878,33 @@ impl State {
             .map(|managed| (managed.id, managed.geometry, managed.frame()))
             .collect();
         self.shell.sync();
+        // The pointer drags a window or a separation: this runs at the rate
+        // of the mouse, often for nothing (less than a pixel).
+        let live = self.live_gesture();
+        let changed: Vec<(Rect, Rect)> = self
+            .shell
+            .windows
+            .iter()
+            .filter_map(|managed| {
+                let old = before.iter().find(|(id, ..)| *id == managed.id);
+                match old {
+                    Some((_, geometry, frame))
+                        if *geometry == managed.geometry && *frame == managed.frame() =>
+                    {
+                        None
+                    }
+                    Some((_, _, frame)) => Some((*frame, managed.frame())),
+                    None => Some((managed.frame(), managed.frame())),
+                }
+            })
+            .collect();
+        if live && changed.is_empty() && before.len() == self.shell.windows.len() {
+            return;
+        }
         self.animate_changes(&before);
+        // While the pointer drags, clients hear of their new size once a
+        // frame, not at each move of the mouse.
+        let send_now = self.configures.may_send(live);
 
         for managed in &self.shell.windows {
             let geometry = managed.geometry;
@@ -893,7 +919,9 @@ impl State {
                 }
             }
             if let Some(window) = managed.window.x11_surface() {
-                configure_x11(window, managed);
+                if send_now {
+                    configure_x11(window, managed);
+                }
             }
             let Some(toplevel) = managed.window.toplevel() else {
                 continue;
@@ -936,19 +964,70 @@ impl State {
                     set(edge, tiled);
                 }
             });
-            if toplevel.is_initial_configure_sent() {
-                toplevel.send_pending_configure();
-            } else {
+            if !toplevel.is_initial_configure_sent() {
                 toplevel.send_configure();
+            } else if send_now {
+                toplevel.send_pending_configure();
             }
         }
 
         self.sync_keyboard_focus();
+        if live {
+            // Only what the pointer moves: the screens it was and is on are
+            // drawn again, and the shell hears only of what it shows (the
+            // screen of a window, its focus).
+            let told = |a: &WindowGeometry, b: &WindowGeometry| {
+                a.output == b.output && a.focused == b.focused && a.minimized == b.minimized
+            };
+            let ipc_changed = before.len() != self.shell.windows.len()
+                || self.shell.windows.iter().any(|managed| {
+                    before
+                        .iter()
+                        .find(|(id, ..)| *id == managed.id)
+                        .is_none_or(|(_, old, _)| !told(old, &managed.geometry))
+                });
+            if ipc_changed {
+                self.shell_changed();
+            }
+            for (old, new) in changed {
+                self.queue_redraw_in(around(old));
+                self.queue_redraw_in(around(new));
+            }
+            return;
+        }
+        // Habits and widths are written once the drag is over.
         self.save_habits();
         self.save_proportions();
         self.shell_changed();
-        self.full_redraw = true;
+        // Damage tracking sees what moved: nothing is drawn whole.
         self.queue_redraw();
+    }
+
+    /// The pointer drags a window or a separation, and the model follows
+    /// each of its moves.
+    fn live_gesture(&self) -> bool {
+        matches!(
+            self.gesture,
+            Some(Gesture::Moving { .. } | Gesture::Resizing { .. } | Gesture::Splitting { .. })
+        )
+    }
+
+    /// Sends the sizes held back while the pointer drags: called as a frame
+    /// starts.
+    pub fn flush_configures(&mut self) {
+        if !self.configures.frame() {
+            return;
+        }
+        for managed in &self.shell.windows {
+            if let Some(window) = managed.window.x11_surface() {
+                configure_x11(window, managed);
+            }
+            if let Some(toplevel) = managed.window.toplevel() {
+                if toplevel.is_initial_configure_sent() {
+                    toplevel.send_pending_configure();
+                }
+            }
+        }
     }
 
     /// Writes the widths of the columns to disk when the user changed them.
@@ -1127,6 +1206,53 @@ impl State {
 /// Tells an X11 window where it is and in what state. X11 clients place
 /// their menus from where they believe their window is, so the position is
 /// the real one, in the global space.
+/// How far around a window its shadow, ring and capsules reach, for the
+/// screens to draw again when it moves.
+const AROUND: i32 = 64;
+
+pub fn around(frame: Rect) -> Rect {
+    Rect::new(
+        frame.x - AROUND,
+        frame.y - AROUND,
+        frame.w + 2 * AROUND,
+        frame.h + 2 * AROUND,
+    )
+}
+
+/// While the pointer drags, at most one round of sizes goes to clients per
+/// frame: a mouse moves a thousand times a second or more, which a client
+/// cannot draw anyway.
+#[derive(Debug, Default)]
+pub struct ConfigurePacing {
+    /// Sizes went out since the last frame started.
+    sent: bool,
+    /// Some were held back since.
+    held: bool,
+}
+
+impl ConfigurePacing {
+    /// Whether the sizes decided now may go out at once.
+    pub fn may_send(&mut self, live: bool) -> bool {
+        if !live {
+            // Everything goes now, including what was held back.
+            self.held = false;
+            return true;
+        }
+        if std::mem::replace(&mut self.sent, true) {
+            self.held = true;
+            false
+        } else {
+            true
+        }
+    }
+
+    /// A frame starts: whether sizes were held back, to send now.
+    pub fn frame(&mut self) -> bool {
+        self.sent = false;
+        std::mem::take(&mut self.held)
+    }
+}
+
 fn configure_x11(window: &X11Surface, managed: &ManagedWindow) {
     if !window.alive() {
         return;
@@ -1165,6 +1291,22 @@ fn configure_x11(window: &X11Surface, managed: &ManagedWindow) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sizes_go_out_once_a_frame_while_the_pointer_drags() {
+        let mut pacing = ConfigurePacing::default();
+        assert!(pacing.may_send(true));
+        assert!(!pacing.may_send(true));
+        assert!(!pacing.may_send(true));
+        // The frame sends what was held back, and the next move goes out.
+        assert!(pacing.frame());
+        assert!(!pacing.frame());
+        assert!(pacing.may_send(true));
+        assert!(!pacing.may_send(true));
+        // Out of the drag, everything goes at once, held back or not.
+        assert!(pacing.may_send(false));
+        assert!(!pacing.frame());
+    }
 
     #[test]
     fn an_x11_window_without_shadows_gets_the_client_area() {

@@ -229,7 +229,7 @@ impl State {
                 let closed = event.state() == SwitchState::On;
                 info!(closed, "lid");
                 if !closed {
-                    self.full_redraw = true;
+                    self.redraw_whole();
                     self.queue_redraw();
                 }
             }
@@ -311,7 +311,7 @@ impl State {
                     if is_escape && key_state == KeyState::Pressed {
                         state.screenshot_mode = None;
                         state.screenshot_freeze = None;
-                        state.full_redraw = true;
+                        state.redraw_whole();
                         state.refresh_pointer_focus();
                         state.queue_redraw();
                     }
@@ -781,6 +781,7 @@ impl State {
             self.queue_redraw();
             return;
         }
+        let from = pointer.current_location();
         self.advance_gesture(location);
         // While the shell drags a window, clients see no pointer at all.
         let dragging = matches!(
@@ -838,8 +839,25 @@ impl State {
         if let Some(screen) = self.pointer_screen() {
             self.shell.desk.note_output_used(screen.id);
         }
-        // The pointer itself may have to be redrawn, and so may a hover.
-        self.queue_redraw();
+        // The pointer itself may have to be redrawn, and so may a hover:
+        // on the screens it left and reached. The drop zones show on every
+        // screen.
+        if matches!(
+            self.gesture,
+            Some(Gesture::Placing { .. } | Gesture::MovingScreen { .. })
+        ) {
+            self.queue_redraw();
+        } else {
+            for point in [from, location] {
+                match self.shell.screen_at(model_point(point)) {
+                    Some(screen) => {
+                        let id = screen.id;
+                        self.queue_redraw_on(id);
+                    }
+                    None => self.queue_redraw(),
+                }
+            }
+        }
     }
 
     /// Lets the gesture in progress react to the pointer moving.
@@ -951,6 +969,10 @@ impl State {
         let Some(managed) = self.shell.windows.iter_mut().find(|m| m.id == window) else {
             return;
         };
+        // Less than a pixel: nothing to do.
+        if managed.user_sized && managed.geometry.floating && managed.frame() == wanted {
+            return;
+        }
         managed.user_sized = true;
         managed.oversized = false;
         let output = managed.geometry.output;
@@ -1049,6 +1071,11 @@ impl State {
             size.w,
             size.h,
         );
+        // Less than a pixel: nothing to do.
+        let geometry = managed.geometry;
+        if geometry.floating && geometry.output == screen.id && geometry.frame == rect {
+            return;
+        }
         // Refused on a screen held by a fullscreen window: the window then
         // simply stays where it was.
         if self
@@ -1328,7 +1355,7 @@ impl State {
                 (ButtonState::Pressed, BTN_RIGHT) => {
                     self.screenshot_mode = None;
                     self.screenshot_freeze = None;
-                    self.full_redraw = true;
+                    self.redraw_whole();
                     self.refresh_pointer_focus();
                     self.queue_redraw();
                 }
@@ -1350,7 +1377,7 @@ impl State {
                         if w >= 4 && h >= 4 {
                             self.screenshot_mode = None;
                             let freeze = self.screenshot_freeze.take();
-                            self.full_redraw = true;
+                            self.redraw_whole();
                             self.refresh_pointer_focus();
                             self.queue_redraw();
                             let rect = Rect::new(x, y, w, h);
@@ -1431,10 +1458,15 @@ impl State {
                         if let Some(surface) = surface {
                             self.follow_client_size(&surface);
                         }
+                        // What the drag held back (sizes, habits, the
+                        // shell's state) goes out now.
+                        self.apply_arrangement();
                     }
                     // Its widths are kept once the separation is let go.
-                    Some(Gesture::Splitting { .. }) => self.save_proportions(),
-                    Some(Gesture::Pressed { .. } | Gesture::Moving { .. }) | None => {}
+                    Some(Gesture::Splitting { .. } | Gesture::Moving { .. }) => {
+                        self.apply_arrangement()
+                    }
+                    Some(Gesture::Pressed { .. }) | None => {}
                 }
                 for_clients = !std::mem::take(&mut self.swallowed_press);
                 self.queue_redraw();

@@ -203,10 +203,10 @@ pub struct State {
     /// The widths of the columns as written last.
     pub saved_proportions: Proportions,
 
-    /// Something changed: a frame is due.
-    pub redraw_needed: bool,
-    /// The next frame must be drawn whole, whatever the damage.
-    pub full_redraw: bool,
+    /// The screens due a frame, and those to draw whole.
+    pub redraw: crate::redraw::Pending,
+    /// Sizes asked of clients while the pointer drags, sent once a frame.
+    pub configures: crate::shell::ConfigurePacing,
     pub glass: GlassConfig,
     pub panel_glass: crate::render::scene::PanelGlass,
     /// The liquid glass the panels of the shell asked for, by namespace and
@@ -399,8 +399,8 @@ impl State {
             screenshot_mode: None,
             screenshot_freeze: None,
             swallowed_press: false,
-            redraw_needed: true,
-            full_redraw: true,
+            redraw: crate::redraw::Pending::everything(),
+            configures: crate::shell::ConfigurePacing::default(),
             glass: options.glass,
             panel_glass: HashMap::new(),
             liquid: HashMap::new(),
@@ -470,7 +470,7 @@ impl State {
         let freeze = crate::screenshot::freeze_screens(self);
         self.screenshot_freeze = Some(freeze);
         self.screenshot_mode = Some(ScreenshotMode::SelectingRegion);
-        self.full_redraw = true;
+        self.redraw.whole_all();
         self.set_cursor(CursorImageStatus::Named(
             smithay::input::pointer::CursorIcon::Crosshair,
         ));
@@ -486,7 +486,33 @@ impl State {
 
     /// Asks for a frame on every screen.
     pub fn queue_redraw(&mut self) {
-        self.redraw_needed = true;
+        self.redraw.all();
+    }
+
+    /// Asks for a frame on one screen only.
+    pub fn queue_redraw_on(&mut self, id: OutputId) {
+        self.redraw.screen(id);
+    }
+
+    /// Asks for a frame on the screens `rect` (global space) touches, or on
+    /// every screen when it touches none.
+    pub fn queue_redraw_in(&mut self, rect: Rect) {
+        let mut touched = false;
+        for screen in &self.shell.screens {
+            if screen.rect.intersects(rect) {
+                self.redraw.screen(screen.id);
+                touched = true;
+            }
+        }
+        if !touched {
+            self.redraw.all();
+        }
+    }
+
+    /// Every screen is drawn whole at its next frame: after what damage
+    /// tracking cannot see (a new theme, a screen woken from sleep).
+    pub fn redraw_whole(&mut self) {
+        self.redraw.whole_all();
     }
 
     pub fn pointer_location(&self) -> Point<f64, Logical> {

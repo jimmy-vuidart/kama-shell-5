@@ -70,9 +70,9 @@ enum Pacing {
     /// Nothing pending: a redraw may start at once.
     Idle,
     /// A frame is on its way to the screen, or one brought no change and a
-    /// timer stands in for the screen's refresh. `redraw` asks for another
-    /// frame as soon as this one is done.
-    Waiting { redraw: bool },
+    /// timer stands in for the screen's refresh. A redraw asked for in the
+    /// meantime (see [`crate::redraw::Pending`]) starts as soon as it is done.
+    Waiting,
 }
 
 /// A lit screen.
@@ -81,6 +81,9 @@ struct Screen {
     crtc: crtc::Handle,
     surface: ScreenSurface,
     pacing: Pacing,
+    /// A timer will tell clients a frame went by, after a frame that brought
+    /// no change on a game's screen (which does not wait for it).
+    callbacks_armed: bool,
     /// Duration of one refresh.
     frame: Duration,
     /// Frames that failed in a row, to keep the log readable.
@@ -518,6 +521,7 @@ fn light(
         crtc: found.crtc,
         surface,
         pacing: Pacing::Idle,
+        callbacks_armed: false,
         frame: Duration::from_secs_f64(1000.0 / f64::from(mode.refresh.max(1))),
         failures: 0,
         boost: Boost::new(game.direct_scanout(), game.vrr() && vrr_usable),
@@ -643,26 +647,24 @@ impl Udev {
 impl State {
     /// Draws the screens that are due. Called after each batch of events.
     pub fn redraw_screens(&mut self) {
-        let Backend::Udev(udev) = &mut self.backend else {
+        let Backend::Udev(udev) = &self.backend else {
             return;
         };
-        if !udev.active || !std::mem::take(&mut self.redraw_needed) {
+        if !udev.active || !self.redraw.any() {
             return;
         }
-        if std::mem::take(&mut self.full_redraw) {
-            for screen in &udev.screens {
-                screen.surface.reset_buffers();
-            }
-        }
-
-        let mut due = Vec::new();
-        for (index, screen) in udev.screens.iter_mut().enumerate() {
-            match &mut screen.pacing {
-                Pacing::Idle => due.push(index),
-                Pacing::Waiting { redraw } => *redraw = true,
-            }
-        }
-        for index in due {
+        // Only the screens asked for, and among them the screens of games
+        // first: their frame must not wait for the blur of another screen.
+        // A screen still showing its last frame draws once it is done.
+        let mut due: Vec<(bool, usize)> = udev
+            .screens
+            .iter()
+            .enumerate()
+            .filter(|(_, screen)| screen.pacing == Pacing::Idle && self.redraw.is_due(screen.id))
+            .map(|(index, screen)| (!self.is_anchored(screen.id), index))
+            .collect();
+        due.sort_by_key(|(not_a_game, _)| *not_a_game);
+        for (_, index) in due {
             self.render_screen(index);
         }
         self.popups.cleanup();
@@ -670,6 +672,23 @@ impl State {
 
     /// Draws one screen and sends the frame on its way.
     fn render_screen(&mut self, index: usize) {
+        let Backend::Udev(udev) = &self.backend else {
+            return;
+        };
+        let known: Vec<OutputId> = udev.screens.iter().map(|screen| screen.id).collect();
+        let Some(id) = known.get(index).copied() else {
+            return;
+        };
+        if let Some(true) = self.redraw.take(id, &known) {
+            // What damage tracking cannot see: the next frame is drawn
+            // whole. Forgetting the buffers' ages is enough; they stay.
+            if let Backend::Udev(udev) = &self.backend {
+                udev.screens[index]
+                    .surface
+                    .with_compositor(|compositor| compositor.reset_buffer_ages());
+            }
+        }
+        self.flush_configures();
         self.shell.refresh_chrome(
             &mut self.painter,
             &self.theme,
@@ -744,6 +763,7 @@ impl State {
             .desk
             .screen(screen.id)
             .is_some_and(|model| model.anchored().is_some());
+        let id = screen.id;
         let wants_vrr = screen.boost.vrr(anchored);
         if wants_vrr != screen.vrr_on {
             let switched = screen
@@ -844,8 +864,8 @@ impl State {
         }
         if gave_up {
             // Start again from clean buffers, with the next frame.
-            self.full_redraw = true;
-            self.redraw_needed = true;
+            screen.surface.reset_buffers();
+            self.redraw.whole(id);
         }
 
         let (sent, failed) = match queued {
@@ -864,7 +884,31 @@ impl State {
             }
         };
         // After a failure, another try follows this frame's time.
-        screen.pacing = Pacing::Waiting { redraw: failed };
+        if failed {
+            self.redraw.screen(id);
+        }
+        if !sent && !failed && anchored {
+            // Nothing changed on a game's screen: it stays ready, so that
+            // the game's next frame goes out at once instead of waiting for
+            // a refresh that never came (with a variable refresh rate, it
+            // would wait for nothing). Clients still hear, a refresh later,
+            // that a frame went by.
+            screen.pacing = Pacing::Idle;
+            if !std::mem::replace(&mut screen.callbacks_armed, true) {
+                let timer = Timer::from_duration(screen.frame);
+                let armed = self.loop_handle.insert_source(timer, move |_, _, state| {
+                    state.frame_went_by(crtc);
+                    TimeoutAction::Drop
+                });
+                if let Err(error) = armed {
+                    error!(%error, "cannot arm a frame timer");
+                    screen.callbacks_armed = false;
+                }
+            }
+            self.keep_animating();
+            return;
+        }
+        screen.pacing = Pacing::Waiting;
         if !sent {
             // Nothing went to the screen, so nothing will come back from it:
             // a timer ends this frame instead.
@@ -892,6 +936,20 @@ impl State {
         self.frame_done(crtc);
     }
 
+    /// A refresh went by on a game's screen that drew nothing new: clients
+    /// may draw again. The screen did not wait for it.
+    fn frame_went_by(&mut self, crtc: crtc::Handle) {
+        let Backend::Udev(udev) = &mut self.backend else {
+            return;
+        };
+        let Some(screen) = udev.screens.iter_mut().find(|screen| screen.crtc == crtc) else {
+            return;
+        };
+        screen.callbacks_armed = false;
+        let id = screen.id;
+        self.send_frame_callbacks(Some(id));
+    }
+
     /// A frame cycle ended: clients may draw again, and a redraw asked in
     /// the meantime starts now.
     fn frame_done(&mut self, crtc: crtc::Handle) {
@@ -902,13 +960,12 @@ impl State {
             return;
         };
         let screen = &mut udev.screens[index];
-        let redraw = screen.pacing == Pacing::Waiting { redraw: true };
         screen.pacing = Pacing::Idle;
         let id = screen.id;
         let active = udev.active;
 
         self.send_frame_callbacks(Some(id));
-        if redraw && active {
+        if self.redraw.is_due(id) && active {
             self.render_screen(index);
         }
     }
@@ -939,8 +996,9 @@ impl State {
                     // Asked again with the next frame of a game.
                     screen.vrr_on = false;
                 }
-                self.full_redraw = true;
-                self.queue_redraw();
+                // `activate` reset the state of each screen (`reset_state`);
+                // what they show is drawn whole again.
+                self.redraw_whole();
             }
         }
     }

@@ -438,7 +438,7 @@ impl State {
         };
         // The default wallpaper has a night version.
         self.refresh_wallpapers();
-        self.full_redraw = true;
+        self.redraw_whole();
         self.shell_changed();
         self.queue_redraw();
     }

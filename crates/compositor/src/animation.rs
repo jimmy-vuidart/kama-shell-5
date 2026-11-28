@@ -389,6 +389,34 @@ impl Motion {
         lit as f32
     }
 
+    /// Everything it may show over while it moves towards `target`: from
+    /// where it comes, where it goes. The screens it covers are drawn again
+    /// at each step, and only those.
+    pub fn reach(&self, target: Rect) -> Rect {
+        let mut areas = vec![Area::from(target)];
+        if let Some((from, _)) = &self.moving {
+            areas.push(*from);
+        }
+        if let Some((Entrance::Restore { from }, _)) = &self.entering {
+            areas.push(*from);
+        }
+        if let Some((to, _)) = &self.minimizing {
+            areas.push(*to);
+        }
+        let left = areas.iter().map(|a| a.x).fold(f64::INFINITY, f64::min);
+        let top = areas.iter().map(|a| a.y).fold(f64::INFINITY, f64::min);
+        let right = areas
+            .iter()
+            .map(|a| a.x + a.w)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let bottom = areas
+            .iter()
+            .map(|a| a.y + a.h)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let (x, y) = (left.floor() as i32, top.floor() as i32);
+        Rect::new(x, y, right.ceil() as i32 - x, bottom.ceil() as i32 - y)
+    }
+
     /// Forgets what is over, and says whether anything is still going on.
     pub fn settle(&mut self, now: Instant) -> bool {
         let over = |tween: &Tween| tween.done(now);
@@ -581,6 +609,24 @@ mod tests {
     use super::*;
 
     const MS: Duration = Duration::from_millis(1);
+
+    #[test]
+    fn a_motion_reaches_from_where_it_comes_to_where_it_goes() {
+        let start = Instant::now();
+        let target = Rect::new(2000, 100, 400, 300);
+        let mut motion = Motion::default();
+        assert_eq!(motion.reach(target), target);
+        motion.move_from(
+            Rect::new(100, 50, 400, 300),
+            start,
+            tween(start, 300 * MS, Curve::Linear),
+        );
+        assert_eq!(motion.reach(target), Rect::new(100, 50, 2300, 350));
+        let dock = Area::from(target).shrunk_to(2200.0, 1000.5, DOCK_SCALE);
+        motion.minimize(dock, tween(start, 300 * MS, Curve::Linear));
+        let reach = motion.reach(target);
+        assert!(reach.bottom() >= 1001 && reach.x == 100);
+    }
 
     fn tween(start: Instant, duration: Duration, curve: Curve) -> Option<Tween> {
         Pace::default().tween(start, duration, curve)

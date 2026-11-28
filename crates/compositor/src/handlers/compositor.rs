@@ -1,5 +1,6 @@
 use smithay::backend::renderer::utils::on_commit_buffer_handler;
-use smithay::desktop::PopupKind;
+use smithay::desktop::{PopupKind, WindowSurfaceType, layer_map_for_output};
+use smithay::input::pointer::CursorImageStatus;
 use smithay::reexports::wayland_server::protocol::{wl_buffer, wl_surface::WlSurface};
 use smithay::reexports::wayland_server::{Client, Resource};
 use smithay::wayland::buffer::BufferHandler;
@@ -113,7 +114,50 @@ impl CompositorHandler for State {
             }
         }
 
-        self.queue_redraw();
+        self.queue_redraw_for(surface);
+    }
+}
+
+impl State {
+    /// A surface drew: only the screens it shows on are drawn again, so
+    /// that a video on one screen does not wake the game on another. What
+    /// cannot be placed for sure (a menu, an X11 window of its own) asks
+    /// for every screen.
+    fn queue_redraw_for(&mut self, surface: &WlSurface) {
+        let mut root = surface.clone();
+        while let Some(parent) = get_parent(&root) {
+            root = parent;
+        }
+        // The pointer's own image.
+        if let CursorImageStatus::Surface(cursor) = &self.cursor_status {
+            if *cursor == root {
+                match self.pointer_screen() {
+                    Some(screen) => self.queue_redraw_on(screen.id),
+                    None => self.queue_redraw(),
+                }
+                return;
+            }
+        }
+        if let Some(managed) = self.shell.by_surface(&root) {
+            let geometry = managed.geometry;
+            // A hidden window (another tab, minimized, under a game) shows
+            // nothing of what it draws.
+            if geometry.visible && !geometry.minimized {
+                let frame = managed.frame();
+                self.queue_redraw_in(crate::shell::around(frame));
+            }
+            return;
+        }
+        let panel_output = self.outputs.iter().find_map(|screen| {
+            let map = layer_map_for_output(&screen.output);
+            map.layer_for_surface(&root, WindowSurfaceType::TOPLEVEL)
+                .is_some()
+                .then_some(screen.id)
+        });
+        match panel_output {
+            Some(id) => self.queue_redraw_on(id),
+            None => self.queue_redraw(),
+        }
     }
 }
 

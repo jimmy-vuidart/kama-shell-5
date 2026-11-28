@@ -17,6 +17,7 @@ mod keyboard_layout;
 mod outputs;
 mod panels;
 mod persist;
+mod redraw;
 mod reload;
 mod render;
 mod resize;
