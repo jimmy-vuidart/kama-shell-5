@@ -105,10 +105,10 @@ pub struct PaintedGroup {
 /// it changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SwitcherSpec {
-    /// The windows, in the order they were used, the latest first.
+    /// The windows, in the order they were used, the latest first. The one
+    /// chosen is not painted: its highlight is drawn by the GPU over the
+    /// background ([`switcher_selection`]), so that Tab repaints nothing.
     pub tiles: Vec<SwitcherTile>,
-    /// The one that shows when the switch ends.
-    pub selected: usize,
     /// How wide the screen it shows on is: its rows are no wider.
     pub screen_width: i32,
     pub theme: ThemeKind,
@@ -130,10 +130,25 @@ pub struct SwitcherTile {
     pub minimized: bool,
 }
 
-/// The switcher painted to pixels, with its logical size.
+/// The switcher painted to pixels, with its logical size: its background,
+/// and what goes over the highlight of the chosen window (icons, names).
 pub struct PaintedSwitcher {
-    pub pixmap: Pixmap,
+    pub background: Pixmap,
+    pub foreground: Pixmap,
     pub size: Size,
+}
+
+/// The corners of a tile of the switcher.
+pub const SWITCHER_TILE_RADIUS: i32 = 10;
+
+/// The highlight of the chosen tile `cell` (switcher coordinates): a tint of
+/// the accent and a ring of it, drawn between the background and the
+/// foreground, as they were painted before.
+pub fn switcher_selection(cell: Rect, accent: Rgba) -> [(Rect, Rgba, i32); 2] {
+    [
+        (cell, accent.with_alpha(40), 0),
+        (cell, accent, RING_WIDTH as i32),
+    ]
 }
 
 pub struct Painter {
@@ -141,7 +156,13 @@ pub struct Painter {
     glyphs: SwashCache,
     has_ui_font: bool,
     icons: IconCache,
+    /// Texts cut to fit, with their width: the switcher asks for the same
+    /// ones each time it opens.
+    fitted: std::collections::HashMap<(String, u16, u32), (String, f32)>,
 }
+
+/// More cut texts than this, and they are forgotten.
+const FITTED_CACHE: usize = 512;
 
 impl Painter {
     /// Loads the system fonts, which takes a moment: create once.
@@ -159,6 +180,7 @@ impl Painter {
             glyphs: SwashCache::new(),
             has_ui_font,
             icons: IconCache::default(),
+            fitted: std::collections::HashMap::new(),
         }
     }
 
@@ -395,7 +417,6 @@ impl Painter {
     /// window, the chosen one ringed with the accent. `None` without window.
     pub fn switcher(&mut self, spec: &SwitcherSpec) -> Option<PaintedSwitcher> {
         const RADIUS: f32 = 14.0;
-        const TILE_RADIUS: f32 = 10.0;
         if spec.tiles.is_empty() {
             return None;
         }
@@ -403,34 +424,17 @@ impl Painter {
         self.icons.follow(spec.theme, spec.accent);
         let layout = SwitcherLayout::new(spec.tiles.len(), spec.screen_width);
         let s = spec.scale.get() as f32;
+        let mut background = canvas(layout.size, spec.scale)?;
         let mut pixmap = canvas(layout.size, spec.scale)?;
 
         let (w, h) = (layout.size.w as f32, layout.size.h as f32);
         if let Some(bg) = rounded_rect(0.0, 0.0, w, h, [RADIUS; 4]) {
-            fill(&mut pixmap, &bg, theme.glass_strong, s);
+            fill(&mut background, &bg, theme.glass_strong, s);
         }
         if let Some(rim) = rounded_rect(0.5, 0.5, w - 1.0, h - 1.0, [RADIUS - 0.5; 4]) {
-            outline(&mut pixmap, &rim, theme.rim, 1.0, s);
+            outline(&mut background, &rim, theme.rim, 1.0, s);
         }
-        for (index, (tile, cell)) in spec.tiles.iter().zip(&layout.tiles).enumerate() {
-            let (x, y) = (cell.x as f32, cell.y as f32);
-            let (cw, ch) = (cell.w as f32, cell.h as f32);
-            if index == spec.selected {
-                if let Some(path) = rounded_rect(x, y, cw, ch, [TILE_RADIUS; 4]) {
-                    fill(&mut pixmap, &path, theme.accent.with_alpha(40), s);
-                }
-                let inset = RING_WIDTH / 2.0;
-                let ring = rounded_rect(
-                    x + inset,
-                    y + inset,
-                    cw - RING_WIDTH,
-                    ch - RING_WIDTH,
-                    [TILE_RADIUS - inset; 4],
-                );
-                if let Some(ring) = ring {
-                    outline(&mut pixmap, &ring, theme.accent, RING_WIDTH, s);
-                }
-            }
+        for (tile, cell) in spec.tiles.iter().zip(&layout.tiles) {
             let icon = Rect::new(
                 cell.x + (cell.w - switcher::ICON_SIZE) / 2,
                 cell.y + switcher::ICON_TOP,
@@ -462,33 +466,64 @@ impl Painter {
             ];
             for (line, top, weight, color) in lines {
                 let room = (cell.w - 2 * switcher::TEXT_INSET) as f32;
-                let line = self.fitted(line, weight, room);
-                let width = self.shaped(&line, weight, 1.0).1.min(room);
+                let (line, width) = self.fitted(line, weight, room);
+                let width = width.min(room);
                 let left = cell.x as f32 + (cell.w as f32 - width) / 2.0;
                 let area = Rect::new(cell.x, cell.y + top, cell.w, LINE_HEIGHT as i32);
                 self.text(&mut pixmap, &line, left, room, area, weight, color, s);
             }
         }
         Some(PaintedSwitcher {
-            pixmap,
+            background,
+            foreground: pixmap,
             size: layout.size,
         })
     }
 
-    /// `text`, cut with an ellipsis so that it holds in `room` pixels.
-    fn fitted(&mut self, text: &str, weight: Weight, room: f32) -> String {
-        if self.shaped(text, weight, 1.0).1 <= room {
-            return text.to_owned();
+    /// `text`, cut with an ellipsis so that it holds in `room` pixels, and
+    /// its width. The cut is found by halves (a few shapings, not one per
+    /// character), and remembered.
+    fn fitted(&mut self, text: &str, weight: Weight, room: f32) -> (String, f32) {
+        let key = (text.to_owned(), weight.0, room.to_bits());
+        if let Some(known) = self.fitted.get(&key) {
+            return known.clone();
         }
-        let mut kept: Vec<char> = text.chars().collect();
-        while !kept.is_empty() {
-            kept.pop();
-            let candidate = format!("{}…", kept.iter().collect::<String>().trim_end());
-            if self.shaped(&candidate, weight, 1.0).1 <= room {
-                return candidate;
+        let found = self.fit(text, weight, room);
+        if self.fitted.len() >= FITTED_CACHE {
+            self.fitted.clear();
+        }
+        self.fitted.insert(key, found.clone());
+        found
+    }
+
+    fn fit(&mut self, text: &str, weight: Weight, room: f32) -> (String, f32) {
+        let whole = self.shaped(text, weight, 1.0).1;
+        if whole <= room {
+            return (text.to_owned(), whole);
+        }
+        let chars: Vec<char> = text.chars().collect();
+        let candidate = |painter: &mut Self, kept: usize| {
+            let line = format!("{}…", chars[..kept].iter().collect::<String>().trim_end());
+            let width = painter.shaped(&line, weight, 1.0).1;
+            (line, width)
+        };
+        // The longest start that fits: wider with each character kept.
+        let (mut fits, mut too_long) = (0, chars.len());
+        let mut best = candidate(self, 0);
+        if best.1 > room {
+            return (String::new(), 0.0);
+        }
+        while too_long - fits > 1 {
+            let middle = fits + (too_long - fits) / 2;
+            let tried = candidate(self, middle);
+            if tried.1 <= room {
+                fits = middle;
+                best = tried;
+            } else {
+                too_long = middle;
             }
         }
-        String::new()
+        best
     }
 
     fn texts(
@@ -962,7 +997,7 @@ mod tests {
         assert_eq!(pixel(&double.pixmap, 4, 32), [0, 0, 0, 0]);
     }
 
-    fn switcher_spec(count: usize, selected: usize, scale: Scale) -> SwitcherSpec {
+    fn switcher_spec(count: usize, scale: Scale) -> SwitcherSpec {
         let tile = |index: usize| SwitcherTile {
             label: format!("Appli {index}"),
             title: "Une fenêtre au titre bien trop long pour sa tuile".into(),
@@ -972,7 +1007,6 @@ mod tests {
         };
         SwitcherSpec {
             tiles: (0..count).map(tile).collect(),
-            selected,
             screen_width: 3440,
             theme: ThemeKind::Light,
             accent: Theme::new(ThemeKind::Light).accent,
@@ -984,52 +1018,89 @@ mod tests {
     fn the_switcher_is_as_large_as_its_layout_at_any_scale() {
         let mut painter = Painter::new();
 
-        let single = painter.switcher(&switcher_spec(3, 1, Scale::ONE)).unwrap();
+        let single = painter.switcher(&switcher_spec(3, Scale::ONE)).unwrap();
         let double = painter
-            .switcher(&switcher_spec(3, 1, Scale::new(2.0)))
+            .switcher(&switcher_spec(3, Scale::new(2.0)))
             .unwrap();
 
         assert_eq!(single.size, SwitcherLayout::new(3, 3440).size);
         assert_eq!(double.size, single.size);
-        assert_eq!(double.pixmap.width(), 2 * single.pixmap.width());
+        assert_eq!(double.foreground.width(), 2 * single.foreground.width());
+        assert_eq!(double.background.width(), double.foreground.width());
     }
 
     #[test]
-    fn the_chosen_window_is_ringed_with_the_accent() {
-        let spec = switcher_spec(3, 1, Scale::ONE);
+    fn no_tile_is_ringed_in_the_painting() {
+        let spec = switcher_spec(3, Scale::ONE);
         let painted = Painter::new().switcher(&spec).unwrap();
         let layout = SwitcherLayout::new(3, 3440);
         let accent = spec.accent;
         // On the left edge of a tile, half way down.
-        let ring_of = |tile: Rect| {
-            let at = pixel(
-                &painted.pixmap,
-                tile.x as u32 + 1,
-                (tile.y + tile.h / 2) as u32,
-            );
+        let ring_of = |pixmap: &Pixmap, tile: Rect| {
+            let at = pixel(pixmap, tile.x as u32 + 1, (tile.y + tile.h / 2) as u32);
             at[2].abs_diff(accent.b) < 40 && at[0].abs_diff(accent.r) < 40
         };
+        for tile in &layout.tiles {
+            assert!(!ring_of(&painted.foreground, *tile));
+            assert!(!ring_of(&painted.background, *tile));
+        }
+        // The background is under the tiles, the foreground clear there.
+        let middle = |pixmap: &Pixmap| pixel(pixmap, 4, (layout.size.h / 2) as u32)[3];
+        assert_ne!(middle(&painted.background), 0);
+        assert_eq!(middle(&painted.foreground), 0);
+    }
 
-        assert!(ring_of(layout.tiles[1]));
-        assert!(!ring_of(layout.tiles[0]));
+    #[test]
+    fn the_chosen_window_is_tinted_and_ringed_with_the_accent() {
+        let accent = Theme::new(ThemeKind::Light).accent;
+        let cell = Rect::new(16, 16, 160, 120);
+        let [(tint_cell, tint, fill), (ring_cell, ring, border)] = switcher_selection(cell, accent);
+        assert_eq!((tint_cell, ring_cell), (cell, cell));
+        assert_eq!((tint, fill), (accent.with_alpha(40), 0));
+        assert_eq!((ring, border), (accent, 2));
     }
 
     #[test]
     fn a_long_title_is_cut_with_an_ellipsis() {
         let mut painter = Painter::new();
 
-        let fitted = painter.fitted("Une fenêtre au titre bien trop long", Weight::NORMAL, 80.0);
+        let (fitted, width) =
+            painter.fitted("Une fenêtre au titre bien trop long", Weight::NORMAL, 80.0);
 
         assert!(fitted.ends_with('…'), "{fitted}");
-        assert!(painter.shaped(&fitted, Weight::NORMAL, 1.0).1 <= 80.0);
-        assert_eq!(painter.fitted("Kitty", Weight::NORMAL, 80.0), "Kitty");
+        assert!(width <= 80.0);
+        assert_eq!(painter.shaped(&fitted, Weight::NORMAL, 1.0).1, width);
+        assert_eq!(painter.fitted("Kitty", Weight::NORMAL, 80.0).0, "Kitty");
+    }
+
+    #[test]
+    fn the_cut_found_by_halves_is_the_longest_that_fits() {
+        let mut painter = Painter::new();
+        let text = "Une fenêtre au titre bien trop long pour sa tuile, vraiment";
+        for room in [12.0, 40.0, 80.0, 133.0, 200.0] {
+            let (found, _) = painter.fitted(text, Weight::NORMAL, room);
+            // One character at a time, as it was done before.
+            let mut kept: Vec<char> = text.chars().collect();
+            let mut expected = String::new();
+            while !kept.is_empty() {
+                kept.pop();
+                let candidate = format!("{}…", kept.iter().collect::<String>().trim_end());
+                if painter.shaped(&candidate, Weight::NORMAL, 1.0).1 <= room {
+                    expected = candidate;
+                    break;
+                }
+            }
+            assert_eq!(found, expected, "room {room}");
+        }
+        // Not even the ellipsis holds.
+        assert_eq!(painter.fitted(text, Weight::NORMAL, 2.0).0, "");
     }
 
     #[test]
     fn a_switcher_without_window_is_not_painted() {
         assert!(
             Painter::new()
-                .switcher(&switcher_spec(0, 0, Scale::ONE))
+                .switcher(&switcher_spec(0, Scale::ONE))
                 .is_none()
         );
     }

@@ -10,9 +10,13 @@ use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::utils::Transform;
 use tracing::warn;
 
+use crate::animation::Look;
 use crate::decoration::naming::badge_color;
-use crate::decoration::paint::{SwitcherSpec, SwitcherTile};
+use crate::decoration::paint::{SwitcherSpec, SwitcherTile, switcher_selection};
+use crate::decoration::switcher::SwitcherLayout;
+use crate::render::scene::SwitcherPanel;
 use crate::state::State;
+use crate::theme::Rgba;
 
 /// The windows to go through, and the one chosen. Pure.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,7 +86,10 @@ pub struct Switcher {
     pub output: OutputId,
     /// In the global space.
     pub rect: Rect,
-    pub buffer: Option<MemoryRenderBuffer>,
+    /// Its background, and what goes over the highlight of the chosen tile.
+    pub buffers: Option<(MemoryRenderBuffer, MemoryRenderBuffer)>,
+    /// Where its tiles are, in its own space.
+    tiles: Vec<Rect>,
     /// What it was painted from.
     spec: Option<SwitcherSpec>,
     /// When it showed: it grows in.
@@ -109,7 +116,8 @@ impl State {
                 choice,
                 output,
                 rect: Rect::default(),
-                buffer: None,
+                buffers: None,
+                tiles: Vec::new(),
                 spec: None,
                 opened: Instant::now(),
             });
@@ -166,7 +174,6 @@ impl State {
         };
         let spec = SwitcherSpec {
             tiles: switcher.choice.windows().iter().filter_map(tile).collect(),
-            selected: switcher.choice.selected_index(),
             screen_width: screen.rect.w,
             theme: self.theme.kind,
             accent: self.theme.accent,
@@ -177,19 +184,11 @@ impl State {
                 Some(painted) => {
                     let size = painted.size;
                     switcher.rect = Rect::centered(size, screen.rect);
-                    switcher.buffer = Some(MemoryRenderBuffer::from_slice(
-                        painted.pixmap.data(),
-                        Fourcc::Abgr8888,
-                        (
-                            painted.pixmap.width() as i32,
-                            painted.pixmap.height() as i32,
-                        ),
-                        1,
-                        Transform::Normal,
-                        None,
-                    ));
+                    switcher.tiles = SwitcherLayout::new(spec.tiles.len(), spec.screen_width).tiles;
+                    switcher.buffers =
+                        Some((buffer(&painted.background), buffer(&painted.foreground)));
                 }
-                None => switcher.buffer = None,
+                None => switcher.buffers = None,
             }
             switcher.spec = Some(spec);
         }
@@ -197,10 +196,31 @@ impl State {
     }
 }
 
+fn buffer(pixmap: &tiny_skia::Pixmap) -> MemoryRenderBuffer {
+    MemoryRenderBuffer::from_slice(
+        pixmap.data(),
+        Fourcc::Abgr8888,
+        (pixmap.width() as i32, pixmap.height() as i32),
+        1,
+        Transform::Normal,
+        None,
+    )
+}
+
 impl Switcher {
-    /// What the frame draws, and where.
-    pub fn panel(&self) -> Option<(&MemoryRenderBuffer, Rect)> {
-        Some((self.buffer.as_ref()?, self.rect))
+    /// What the frame draws, and where: Tab only moves the highlight, which
+    /// the GPU draws, and repaints nothing.
+    pub fn panel(&self, look: Look, accent: Rgba) -> Option<SwitcherPanel> {
+        let (background, foreground) = self.buffers.clone()?;
+        let cell = self.tiles.get(self.choice.selected_index())?;
+        let cell = cell.translated(self.rect.origin());
+        Some(SwitcherPanel {
+            background,
+            foreground,
+            place: self.rect,
+            look,
+            selection: switcher_selection(cell, accent),
+        })
     }
 }
 

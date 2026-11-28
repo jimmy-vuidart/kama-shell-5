@@ -113,6 +113,7 @@ pub fn capture_output(state: &mut State, output_id: OutputId) -> anyhow::Result<
         scale: screen_info.scale.get(),
         overlay: &[],
         panel: None,
+        panel_shapes: &mut Default::default(),
         panels: &panels,
         cursor: None,
         wallpapers: &wallpapers,

@@ -37,7 +37,7 @@ use super::shaders::Shaders;
 use super::shadow::{Shadow, ShadowCache};
 use crate::animation::{Area, Arrival, Curve, Entry, Exit, Look, Pace, durations::PANEL};
 use crate::config::GlassConfig;
-use crate::decoration::paint::TitlebarSpec;
+use crate::decoration::paint::{SWITCHER_TILE_RADIUS, TitlebarSpec};
 use crate::panels::Panel;
 use crate::shell::Shell;
 use crate::theme::{Rgba, Theme};
@@ -605,7 +605,9 @@ pub struct Layers<'a> {
     pub overlay_alpha: f32,
     /// A panel of the compositor above everything but the cursor, with its
     /// place in the global space and how it shows there.
-    pub panel: Option<(&'a MemoryRenderBuffer, Rect, Look)>,
+    pub panel: Option<&'a SwitcherPanel>,
+    /// The highlight of the chosen tile of the switcher.
+    pub panel_shapes: &'a mut [PerView<ShapeCache>; 2],
     /// Panels of other programs (the dock, its drawer), topmost first.
     pub panels: &'a [Panel],
     pub cursor: Option<Cursor>,
@@ -708,6 +710,19 @@ fn image(
 
 fn overlaps(a: Rect, b: Rect) -> bool {
     a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+}
+
+/// The window switcher, as the compositor shows it over everything.
+#[derive(Debug, Clone)]
+pub struct SwitcherPanel {
+    pub background: MemoryRenderBuffer,
+    pub foreground: MemoryRenderBuffer,
+    /// In the global space.
+    pub place: Rect,
+    pub look: Look,
+    /// The tint and the ring of the chosen tile, in the global space:
+    /// outline, color, ring width (0 fills).
+    pub selection: [(Rect, Rgba, i32); 2],
 }
 
 /// The glass caches of the shell's panels: one per element of each surface
@@ -1055,6 +1070,7 @@ pub fn build(
         scale,
         overlay,
         panel,
+        panel_shapes,
         panels,
         cursor,
         wallpapers,
@@ -1222,17 +1238,46 @@ pub fn build(
         scale,
         specular,
     ));
-    if let Some((buffer, place, look)) = panel.filter(|(_, place, _)| overlaps(*place, view)) {
-        let look = look.translated(shift);
-        let place_rect = place.translated(shift);
+    if let Some(panel) = panel.filter(|panel| overlaps(panel.place, view)) {
+        let look = panel.look.translated(shift);
+        let place_rect = panel.place.translated(shift);
         let shown = look.rect(place_rect);
         let at = Scale::new(scale);
         let alpha = look.alpha;
         let (sx, sy) = look.scale();
         let radius = 14.0 * sx.min(sy).min(1.0);
-        match painted_as(renderer, buffer, place_rect.size(), shown, scale, at, alpha) {
-            Ok(element) => {
-                elements.push(SceneElement::Texture(element));
+        let size = place_rect.size();
+        let foreground = painted_as(renderer, &panel.foreground, size, shown, scale, at, alpha);
+        let background = painted_as(renderer, &panel.background, size, shown, scale, at, alpha);
+        match foreground.and_then(|foreground| Ok((foreground, background?))) {
+            Ok((foreground, background)) => {
+                // Front to back: icons and names, the highlight of the
+                // chosen tile (its ring over its tint), the background.
+                elements.push(SceneElement::Texture(foreground));
+                let (tile_sx, tile_sy) = (sx.min(1.0), sy.min(1.0));
+                for ((outline, color, border), cache) in panel
+                    .selection
+                    .iter()
+                    .rev()
+                    .zip(panel_shapes.iter_mut().rev())
+                {
+                    let outline = look.rect(outline.translated(shift));
+                    let radius = (f64::from(SWITCHER_TILE_RADIUS) * tile_sx.min(tile_sy)).round();
+                    let shape = Shape {
+                        outline,
+                        area: outline,
+                        color: *color,
+                        radii: [radius as i32; 4],
+                        border: *border,
+                    };
+                    elements.push(SceneElement::Shape(cache.get(view).element(
+                        &shaders.rounded,
+                        shape,
+                        scale,
+                        alpha,
+                    )));
+                }
+                elements.push(SceneElement::Texture(background));
                 if glass.blur {
                     let shape = physical_rect(shown, scale);
                     let radii = [(radius * scale) as f32; 4];
@@ -1259,7 +1304,7 @@ pub fn build(
                     ));
                 }
             }
-            Err(error) => warn!(?error, "cannot upload the panel of the compositor"),
+            Err(error) => warn!(?error, "cannot upload the window switcher"),
         }
     }
     // Shell hints (drop zones) sit above every window, in the global space.

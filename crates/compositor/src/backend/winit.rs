@@ -30,7 +30,6 @@ use crate::render::scene::{self, Layers, PanelAnimation};
 use crate::render::shaders::Shaders;
 use crate::shell::ScreenInfo;
 use crate::state::State;
-use crate::switcher::Switcher;
 
 const TITLE: &str = "coquille";
 const INITIAL_SIZE: (f64, f64) = (1600.0, 900.0);
@@ -228,9 +227,11 @@ impl State {
         self.refresh_switcher();
         let overlay = self.overlay();
         let overlay_alpha = self.overlay_alpha(!overlay.is_empty());
-        let switcher = self.switcher.as_ref().and_then(Switcher::panel);
-        let switcher =
-            switcher.map(|(buffer, rect)| (buffer.clone(), rect, self.switcher_look(rect)));
+        let accent = self.theme.accent;
+        let switcher = self
+            .switcher
+            .as_ref()
+            .and_then(|switcher| switcher.panel(self.switcher_look(switcher.rect), accent));
         let panels = self.panels();
         let wallpapers = self.active_wallpapers();
         let freeze = self.active_freeze();
@@ -279,9 +280,8 @@ impl State {
                         view,
                         scale: scale.get(),
                         overlay: &overlay,
-                        panel: switcher
-                            .as_ref()
-                            .map(|(buffer, rect, look)| (buffer, *rect, *look)),
+                        panel: switcher.as_ref(),
+                        panel_shapes: &mut self.switcher_shapes,
                         panels: &panels,
                         cursor,
                         wallpapers: &wallpapers,

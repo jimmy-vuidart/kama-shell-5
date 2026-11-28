@@ -221,6 +221,8 @@ pub struct State {
     pub bar_glass: crate::render::per_view::PerView<GlassCache>,
     pub drop_glass: HashMap<coquille_model::Rect, GlassCache>,
     pub bar_shadow: crate::render::per_view::PerView<crate::render::ShadowCache>,
+    /// The highlight of the chosen tile of the window switcher.
+    pub switcher_shapes: [crate::render::per_view::PerView<crate::render::scene::ShapeCache>; 2],
     pub overlay_shapes: crate::render::scene::OverlayShapes,
     /// Whether animations run, and how fast.
     pub pace: Pace,
@@ -414,6 +416,7 @@ impl State {
             bar_glass: Default::default(),
             drop_glass: HashMap::new(),
             bar_shadow: Default::default(),
+            switcher_shapes: Default::default(),
             overlay_shapes: HashMap::new(),
             pace: options.pace,
             panel_motions: HashMap::new(),
