@@ -36,6 +36,7 @@ use crate::model::notify::{
     CloseReason, Icon as NoticeIcon, Notice, NotifyState, ToastAnchor, ToastGeometry,
     ToastSurfacePlan, toast_geometry, toast_surface_plan, toasts_that_fit,
 };
+use crate::model::syncthing::Syncthing;
 use crate::model::tray::TrayItem;
 use crate::model::widgets::{
     DailyTask, DailyTasksStatus, GameNotes, ProjectTask, ProjectTasksStatus, WidgetsState,
@@ -384,6 +385,8 @@ pub enum Message {
     OpenProjectTask(String),
     /// Open an external URL in the default browser.
     OpenExternalUrl(String),
+    /// Open the local Syncthing Web UI in the default browser.
+    OpenSyncthing,
 }
 
 /// An audio output sink choice displayed in the launcher selector.
@@ -471,6 +474,8 @@ pub struct Dock {
     pub brightness: Option<f32>,
     /// A laptop's battery; `None` on a desktop.
     pub battery: Option<Battery>,
+    /// Local Syncthing status (indicator in spatial pill + card in control center).
+    pub syncthing: Syncthing,
     pub do_not_disturb: bool,
     pub night_light: bool,
     pub notify: NotifyState,
@@ -553,6 +558,11 @@ impl Dock {
                 charge: Charge::Discharging,
                 time: Some(Duration::from_secs(3 * 3600 + 12 * 60)),
             }),
+            syncthing: if simulated(Backend::Syncthing) {
+                mock::syncthing()
+            } else {
+                Syncthing::disconnected()
+            },
             unread: if simulated(Backend::Compositor) {
                 mock::unread(&config.favorites)
             } else {
@@ -3605,6 +3615,12 @@ impl Dock {
                 let close_pop = self.close_spatial_popover();
                 close_pop.chain(self.update(Message::CloseDrawer))
             }
+            Message::OpenSyncthing => {
+                if let Some(url) = self.syncthing.web_url.clone() {
+                    return self.update(Message::OpenExternalUrl(url));
+                }
+                Task::none()
+            }
             // The messages added for the layer shell are handled by it.
             _ => Task::none(),
         }
@@ -3738,6 +3754,7 @@ impl Dock {
                 }
                 return Task::batch(tasks);
             }
+            backend::Update::Syncthing(syncthing) => self.syncthing = syncthing,
             backend::Update::Installed(installed) => return self.read_installed(installed),
             backend::Update::Tray(items) => {
                 self.tray = items;
@@ -3873,6 +3890,9 @@ impl Dock {
         }
         if self.options.is_real(Backend::Battery) {
             subscriptions.push(backend::battery::subscription().map(Message::Backend));
+        }
+        if self.options.is_real(Backend::Syncthing) {
+            subscriptions.push(backend::syncthing::subscription().map(Message::Backend));
         }
         if self.options.is_real(Backend::Notifications) {
             subscriptions.push(backend::notify::subscription().map(Message::Backend));

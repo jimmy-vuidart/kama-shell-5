@@ -198,6 +198,13 @@ pub fn bluetooth() -> Switch {
     }
 }
 
+pub fn syncthing() -> crate::model::syncthing::Syncthing {
+    crate::model::syncthing::Syncthing {
+        state: crate::model::syncthing::SyncthingState::Idle,
+        web_url: Some("http://127.0.0.1:8384".to_owned()),
+    }
+}
+
 /// Unread messages: only the simulation has some for now.
 pub fn unread(favorites: &[String]) -> Vec<(String, u32)> {
     let messenger = favorites

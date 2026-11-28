@@ -12,6 +12,7 @@ pub mod installed;
 pub mod mock;
 pub mod notify;
 pub mod services;
+pub mod syncthing;
 pub mod tasks;
 pub mod tray;
 pub mod xembed;
@@ -43,12 +44,14 @@ pub enum Backend {
     Notifications,
     /// A laptop's battery, through UPower.
     Battery,
+    /// Local Syncthing synchronization status.
+    Syncthing,
 }
 
 impl Backend {
     /// The backends that are real unless the dock is told otherwise: all
     /// of them.
-    pub const DEFAULT: [Self; 9] = [
+    pub const DEFAULT: [Self; 10] = [
         Self::Compositor,
         Self::Audio,
         Self::Network,
@@ -58,6 +61,7 @@ impl Backend {
         Self::Tray,
         Self::Notifications,
         Self::Battery,
+        Self::Syncthing,
     ];
 }
 
@@ -107,6 +111,8 @@ pub enum Update {
     Tray(Vec<TrayItem>),
     /// A laptop's battery; `None` when it has none, or it is gone.
     Battery(Option<crate::model::battery::Battery>),
+    /// Local Syncthing status.
+    Syncthing(crate::model::syncthing::Syncthing),
     Notify(Notice),
     /// What is installed, summed up: when it changes, the applications and
     /// the games are read again.
@@ -224,7 +230,8 @@ mod tests {
         assert!(Backend::DEFAULT.contains(&Backend::Tray));
         assert!(Backend::DEFAULT.contains(&Backend::Notifications));
         assert!(Backend::DEFAULT.contains(&Backend::Battery));
-        assert_eq!(Backend::DEFAULT.len(), 9);
+        assert!(Backend::DEFAULT.contains(&Backend::Syncthing));
+        assert_eq!(Backend::DEFAULT.len(), 10);
     }
 
     #[test]

@@ -80,6 +80,11 @@ pub enum Glyph {
     Info,
     Layers,
     Minimize,
+    /// Syncthing status indicator (symbolic SVGs from gnome-shell-extension-syncthing-indicator).
+    SyncthingIdle,
+    SyncthingWorking,
+    SyncthingPaused,
+    SyncthingDisconnected,
 }
 
 impl Glyph {
@@ -251,10 +256,36 @@ impl Glyph {
             }
             Self::Layers => r#"<path d="M3 6h18M3 12h12M3 18h8"/>"#,
             Self::Minimize => r#"<path d="M5 12h14"/>"#,
+            Self::SyncthingIdle
+            | Self::SyncthingWorking
+            | Self::SyncthingPaused
+            | Self::SyncthingDisconnected => "",
+        }
+    }
+
+    /// Raw standalone SVG document for symbolic icons embedded as assets.
+    fn raw_svg(self) -> Option<&'static [u8]> {
+        match self {
+            Self::SyncthingIdle => Some(include_bytes!(
+                "../assets/icons/syncthing-idle-symbolic.svg"
+            )),
+            Self::SyncthingWorking => Some(include_bytes!(
+                "../assets/icons/syncthing-working-symbolic.svg"
+            )),
+            Self::SyncthingPaused => Some(include_bytes!(
+                "../assets/icons/syncthing-paused-symbolic.svg"
+            )),
+            Self::SyncthingDisconnected => Some(include_bytes!(
+                "../assets/icons/syncthing-disconnected-symbolic.svg"
+            )),
+            _ => None,
         }
     }
 
     fn handle(self) -> svg::Handle {
+        if let Some(bytes) = self.raw_svg() {
+            return svg::Handle::from_memory(bytes);
+        }
         let document = format!(
             r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{}</svg>"#,
             self.shapes()
@@ -347,15 +378,23 @@ mod tests {
             Glyph::Info,
             Glyph::Layers,
             Glyph::Minimize,
+            Glyph::SyncthingIdle,
+            Glyph::SyncthingWorking,
+            Glyph::SyncthingPaused,
+            Glyph::SyncthingDisconnected,
         ];
         for glyph in glyphs {
-            let shapes = glyph.shapes();
+            let source = match glyph.raw_svg() {
+                Some(bytes) => std::str::from_utf8(bytes).expect("embedded SVG must be UTF-8"),
+                None => glyph.shapes(),
+            };
+            assert!(!source.is_empty(), "{glyph:?}");
             assert_eq!(
-                shapes.matches('<').count(),
-                shapes.matches('>').count(),
+                source.matches('<').count(),
+                source.matches('>').count(),
                 "{glyph:?}"
             );
-            assert_eq!(shapes.matches('"').count() % 2, 0, "{glyph:?}");
+            assert_eq!(source.matches('"').count() % 2, 0, "{glyph:?}");
         }
     }
 }

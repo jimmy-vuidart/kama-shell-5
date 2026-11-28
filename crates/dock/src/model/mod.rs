@@ -9,6 +9,7 @@ pub mod motion;
 pub mod notify;
 #[allow(dead_code)]
 pub mod spatial;
+pub mod syncthing;
 pub mod tray;
 #[allow(dead_code)]
 pub mod widgets;

@@ -12,6 +12,7 @@ use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 use crate::app::{BarState, Dock, Message, SpatialPopoverKind};
 use crate::model::bar::{Entry, SpatialIndicator, spatial_indicator};
 use crate::model::battery::Charge;
+use crate::model::syncthing::SyncthingState;
 use crate::model::{Orientation, Side};
 use crate::ui::bar::{MAX_ICON_SIZE, MIN_ICON_SIZE, tray_icon_element};
 use crate::ui::icons::{self, Glyph};
@@ -92,7 +93,7 @@ impl Metrics {
             tray_pad: (5.0 * scale).round(),
             pill_radius: (btn_size * (14.0 / 38.0)).round(),
             pill_top_height: (34.0 * scale).round(),
-            pill_base_height: (92.0 * scale).round(),
+            pill_base_height: (116.0 * scale).round(),
             bell_size: (16.0 * scale).round(),
             sys_icon: (15.0 * scale).round(),
             sys_gap: (9.0 * scale).round(),
@@ -703,9 +704,18 @@ fn split_pill<'a>(
         palette.text
     };
 
+    let syncthing_color = if ctrl_open {
+        palette.accent
+    } else if dock.syncthing.state == SyncthingState::Disconnected {
+        palette.muted
+    } else {
+        palette.text
+    };
+
     let mut sys_icons = column![
         icons::glyph(Glyph::Wifi, metrics.sys_icon, wifi_color),
         icons::glyph(audio_glyph, metrics.sys_icon, audio_color),
+        icons::glyph(dock.syncthing.glyph(), metrics.sys_icon, syncthing_color),
     ]
     .spacing(metrics.sys_gap)
     .align_x(Alignment::Center);

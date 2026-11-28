@@ -99,18 +99,21 @@ fn level<'a>(
         .into()
 }
 
-fn switch<'a>(
+fn tile_button<'a>(
     glyph: Glyph,
     name: &'a str,
     detail: String,
     on: bool,
     available: bool,
-    toggle: Toggle,
+    on_press: Message,
     palette: Palette,
 ) -> Element<'a, Message> {
     let (idle, color) = match (on, available) {
         (true, true) => (palette.accent, palette.on_accent()),
-        (_, false) => (style::alpha(palette.card, 0.5), palette.muted),
+        (_, false) => (
+            style::alpha(palette.card, palette.card.a * 0.5),
+            palette.muted,
+        ),
         (false, true) => (palette.glass_strong, palette.text),
     };
     let hover = style::mix(idle, palette.text, 0.08);
@@ -158,10 +161,30 @@ fn switch<'a>(
             }
         });
     if available {
-        tile.on_press(Message::Toggle(toggle)).into()
+        tile.on_press(on_press).into()
     } else {
         tile.into()
     }
+}
+
+fn switch<'a>(
+    glyph: Glyph,
+    name: &'a str,
+    detail: String,
+    on: bool,
+    available: bool,
+    toggle: Toggle,
+    palette: Palette,
+) -> Element<'a, Message> {
+    tile_button(
+        glyph,
+        name,
+        detail,
+        on,
+        available,
+        Message::Toggle(toggle),
+        palette,
+    )
 }
 
 /// The control center: switches two by two, the sliders one under the other,
@@ -197,6 +220,15 @@ pub fn control_center_body<'a>(
     let tile = |glyph, name, (detail, on, available): (String, bool, bool), toggle| {
         switch(glyph, name, detail, on, available, toggle, palette)
     };
+    let syncthing_tile = tile_button(
+        dock.syncthing.glyph(),
+        "Syncthing",
+        dock.syncthing.detail().to_owned(),
+        dock.syncthing.is_active(),
+        dock.syncthing.is_available(),
+        Message::OpenSyncthing,
+        palette,
+    );
     let mut tiles = vec![
         tile(Glyph::Network, "Réseau", network, Toggle::Network),
         tile(Glyph::Bluetooth, "Bluetooth", bluetooth, Toggle::Bluetooth),
@@ -208,6 +240,7 @@ pub fn control_center_body<'a>(
         ),
         tile(Glyph::Moon, "Éclairage nocturne", night, Toggle::NightLight),
         tile(Glyph::Contrast, "Thème sombre", dark, Toggle::DarkTheme),
+        syncthing_tile,
     ]
     .into_iter();
     let mut switches: Column<'_, Message> = column![].spacing(6);
