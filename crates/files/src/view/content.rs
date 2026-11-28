@@ -1,0 +1,405 @@
+//! Main file area: column sort headers, collapsible Windows/Dolphin group
+//! headers (shared across List and Grid modes), file rows, responsive grid
+//! tiles, and system theme MIME icons.
+
+use chrono::Local;
+use coquille_ui::glyph::{Glyph, glyph};
+use coquille_ui::style::{self, Palette};
+use iced::widget::{
+    Column, Row, button, column, container, image, mouse_area, row, scrollable, space, svg, text,
+};
+use iced::{Alignment, Color, ContentFit, Element, Length, Padding};
+
+use crate::app::{App, Message};
+use crate::model::entry::{
+    FileCategory, FileEntry, SortBy, ViewMode, format_date, format_entry_size, tilde_path,
+};
+use crate::model::grouping::FileGroup;
+use crate::view::{SIDEBAR_WIDTH, pad};
+
+const COL_SIZE_W: f32 = 96.0;
+const COL_DATE_W: f32 = 156.0;
+const COL_STAR_W: f32 = 34.0;
+
+pub fn view<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
+    let fv = app.current_folder_view();
+    let groups = app.groups();
+    let today = Local::now().date_naive();
+
+    let mut outer: Column<'_, Message> = column![];
+
+    if fv.view == ViewMode::List {
+        outer = outer.push(column_header(fv.sort_by, fv.sort_ascending, palette));
+        outer = outer.push(
+            container(space().width(Length::Fill).height(1))
+                .style(move |_| style::fill(palette.separator, 0.0)),
+        );
+    }
+
+    let body: Element<'_, Message> = if let Some(err) = &app.load_error {
+        centered_notice(Glyph::Warning, err, palette)
+    } else if app.loading && app.entries.is_empty() {
+        centered_notice(Glyph::Refresh, "Chargement…", palette)
+    } else if groups.iter().all(|g| g.entries.is_empty()) {
+        centered_notice(Glyph::Folder, "Aucun élément à afficher", palette)
+    } else {
+        let mut stack_groups: Column<'_, Message> = column![].spacing(10);
+        for group in groups {
+            stack_groups = stack_groups.push(group_section(app, group, fv.view, today, palette));
+        }
+        let inner = container(stack_groups)
+            .width(Length::Fill)
+            .padding(pad(8.0, 12.0, 18.0, 12.0));
+        scrollable(inner)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+    };
+
+    let clickable_area = mouse_area(container(body).width(Length::Fill).height(Length::Fill))
+        .on_right_press(Message::RightClickBackground);
+
+    outer = outer.push(clickable_area);
+    outer.width(Length::Fill).height(Length::Fill).into()
+}
+
+fn centered_notice<'a>(icon: Glyph, label: &'a str, palette: Palette) -> Element<'a, Message> {
+    container(
+        column![
+            glyph(icon, 34.0, style::alpha(palette.muted, 0.55)),
+            text(label).size(13.5).color(palette.muted),
+        ]
+        .spacing(10)
+        .align_x(Alignment::Center),
+    )
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .align_x(Alignment::Center)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+fn column_header<'a>(sort_by: SortBy, ascending: bool, palette: Palette) -> Element<'a, Message> {
+    let sort_btn = |col: SortBy, align_right: bool| {
+        let active = sort_by == col;
+        let arrow = if active {
+            if ascending { " ▲" } else { " ▼" }
+        } else {
+            ""
+        };
+        let color = if active { palette.text } else { palette.muted };
+        let txt = text(format!("{}{arrow}", col.label()))
+            .size(11.5)
+            .font(style::SEMIBOLD)
+            .color(color);
+        let btn = button(txt)
+            .padding(Padding::from([2.0, 6.0]))
+            .on_press(Message::SetSortBy(col))
+            .style(style::flat(palette.hover, 5.0));
+        if align_right {
+            container(btn).align_x(Alignment::End)
+        } else {
+            container(btn).align_x(Alignment::Start)
+        }
+    };
+
+    let header = row![
+        sort_btn(SortBy::Name, false).width(Length::Fill),
+        sort_btn(SortBy::Size, true).width(COL_SIZE_W),
+        sort_btn(SortBy::Modified, true).width(COL_DATE_W),
+        space().width(COL_STAR_W),
+    ]
+    .align_y(Alignment::Center);
+
+    container(header)
+        .width(Length::Fill)
+        .padding(Padding::from([6.0, 18.0]))
+        .into()
+}
+
+fn group_section<'a>(
+    app: &'a App,
+    group: FileGroup,
+    mode: ViewMode,
+    today: chrono::NaiveDate,
+    palette: Palette,
+) -> Element<'a, Message> {
+    let collapsed =
+        group.label.is_some() && app.tabs.active().collapsed_groups.contains(&group.key);
+    let mut section: Column<'_, Message> = column![].spacing(4);
+
+    if let Some(label) = group.label {
+        let chevron = if collapsed {
+            Glyph::ChevronRight
+        } else {
+            Glyph::ChevronDown
+        };
+        let count = group.entries.len();
+        let count_btn = button(
+            text(count.to_string())
+                .size(11)
+                .font(style::SEMIBOLD)
+                .color(palette.muted),
+        )
+        .padding(Padding::from([1.0, 7.0]))
+        .on_press(Message::SelectGroup(group.key.clone()))
+        .style(style::tinted(
+            palette.hover,
+            style::alpha(palette.accent, 0.22),
+            99.0,
+        ));
+
+        let rule = container(space().width(Length::Fill).height(1))
+            .style(move |_| style::fill(palette.separator, 0.0));
+
+        let header_line = row![
+            glyph(chevron, 13.0, palette.muted),
+            text(label).size(12.5).font(style::BOLD).color(palette.text),
+            count_btn,
+            rule,
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+
+        let toggle = button(header_line)
+            .width(Length::Fill)
+            .padding(Padding::from([5.0, 8.0]))
+            .on_press(Message::ToggleGroupCollapse(group.key))
+            .style(style::flat(palette.hover, 8.0));
+
+        section = section.push(toggle);
+    }
+
+    if !collapsed {
+        match mode {
+            ViewMode::List => {
+                let mut rows: Column<'_, Message> = column![].spacing(2);
+                for entry in group.entries {
+                    rows = rows.push(list_row(app, entry, today, palette));
+                }
+                section = section.push(rows);
+            }
+            ViewMode::Grid => {
+                let avail_w = (app.window_size.width - SIDEBAR_WIDTH - 48.0).max(260.0);
+                let cols = ((avail_w / 122.0).floor() as usize).clamp(2, 10);
+                let mut grid: Column<'_, Message> = column![].spacing(8);
+                for chunk in group.entries.chunks(cols) {
+                    let mut r: Row<'_, Message> = row![].spacing(8);
+                    for entry in chunk {
+                        r = r.push(grid_tile(app, entry.clone(), palette));
+                    }
+                    for _ in chunk.len()..cols {
+                        r = r.push(space().width(Length::Fill));
+                    }
+                    grid = grid.push(r);
+                }
+                section = section.push(grid);
+            }
+        }
+    }
+
+    section.into()
+}
+
+fn list_row<'a>(
+    app: &'a App,
+    entry: FileEntry,
+    today: chrono::NaiveDate,
+    palette: Palette,
+) -> Element<'a, Message> {
+    let selected = app.tabs.active().selected.contains(&entry.path);
+    let is_cut = app.cut_paths.contains(&entry.path);
+    let starred = app.prefs.is_starred(&entry.path);
+
+    let icon = file_icon(&entry, 22.0, &app.icon_theme, palette);
+    let name_color = if is_cut {
+        style::alpha(palette.text, 0.45)
+    } else {
+        palette.text
+    };
+
+    let mut name_col: Row<'_, Message> = row![
+        icon,
+        text(entry.name.clone())
+            .size(13)
+            .font(style::MEDIUM)
+            .color(name_color),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center);
+
+    if let Some(origin) = &entry.trash_origin {
+        name_col = name_col.push(
+            text(tilde_path(origin, app.home.as_deref()))
+                .size(11)
+                .color(palette.muted),
+        );
+    }
+
+    let size_text = text(format_entry_size(&entry))
+        .size(12)
+        .color(palette.muted);
+    let date_text = text(format_date(entry.modified, today))
+        .size(12)
+        .color(palette.muted);
+
+    let star_color = if starred {
+        Color::from_rgb8(0xf6, 0xc4, 0x53)
+    } else {
+        style::alpha(palette.muted, 0.35)
+    };
+    let star_glyph = if starred {
+        Glyph::StarFilled
+    } else {
+        Glyph::Star
+    };
+    let star_btn = button(
+        container(glyph(star_glyph, 13.5, star_color))
+            .width(26)
+            .height(26)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center),
+    )
+    .padding(0)
+    .on_press(Message::ToggleStar(entry.path.clone()))
+    .style(style::flat(palette.hover, 6.0));
+
+    let content = row![
+        container(name_col).width(Length::Fill).clip(true),
+        container(size_text)
+            .width(COL_SIZE_W)
+            .padding(pad(0.0, 10.0, 0.0, 0.0))
+            .align_x(Alignment::End),
+        container(date_text)
+            .width(COL_DATE_W)
+            .padding(pad(0.0, 6.0, 0.0, 0.0))
+            .align_x(Alignment::End),
+        container(star_btn)
+            .width(COL_STAR_W)
+            .align_x(Alignment::End),
+    ]
+    .align_y(Alignment::Center);
+
+    let bg = if selected {
+        style::alpha(palette.accent, 0.20)
+    } else {
+        Color::TRANSPARENT
+    };
+    let border = if selected {
+        style::alpha(palette.accent, 0.48)
+    } else {
+        Color::TRANSPARENT
+    };
+
+    let row_box = container(content)
+        .width(Length::Fill)
+        .padding(Padding::from([5.0, 8.0]))
+        .style(move |_| style::outlined(bg, border, 8.0));
+
+    mouse_area(row_box)
+        .on_press(Message::ClickEntry(entry.path.clone()))
+        .on_double_click(Message::DoubleClickEntry(entry.clone()))
+        .on_middle_press(Message::MiddleClickEntry(entry.clone()))
+        .on_right_press(Message::RightClickEntry(entry))
+        .into()
+}
+
+fn grid_tile<'a>(app: &'a App, entry: FileEntry, palette: Palette) -> Element<'a, Message> {
+    let selected = app.tabs.active().selected.contains(&entry.path);
+    let is_cut = app.cut_paths.contains(&entry.path);
+
+    let icon = file_icon(&entry, 44.0, &app.icon_theme, palette);
+    let name_color = if is_cut {
+        style::alpha(palette.text, 0.45)
+    } else {
+        palette.text
+    };
+
+    let short_name = truncate_chars(&entry.name, 26);
+
+    let inner = column![
+        icon,
+        text(short_name)
+            .size(12)
+            .font(style::MEDIUM)
+            .color(name_color)
+            .align_x(Alignment::Center),
+        text(format_entry_size(&entry))
+            .size(10.5)
+            .color(palette.muted),
+    ]
+    .spacing(6)
+    .align_x(Alignment::Center);
+
+    let bg = if selected {
+        style::alpha(palette.accent, 0.20)
+    } else {
+        Color::TRANSPARENT
+    };
+    let border = if selected {
+        style::alpha(palette.accent, 0.48)
+    } else {
+        Color::TRANSPARENT
+    };
+
+    let tile = container(inner)
+        .width(Length::Fill)
+        .padding(Padding::from([10.0, 6.0]))
+        .align_x(Alignment::Center)
+        .style(move |_| style::outlined(bg, border, 10.0));
+
+    mouse_area(tile)
+        .on_press(Message::ClickEntry(entry.path.clone()))
+        .on_double_click(Message::DoubleClickEntry(entry.clone()))
+        .on_middle_press(Message::MiddleClickEntry(entry.clone()))
+        .on_right_press(Message::RightClickEntry(entry))
+        .into()
+}
+
+fn truncate_chars(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_owned();
+    }
+    let mut out: String = s.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+/// Resolves an icon from the system icon theme (`Reversal` -> `Adwaita` ->
+/// `hicolor`) with a crisp `coquille-ui` glyph fallback.
+fn file_icon<'a>(
+    entry: &FileEntry,
+    size: f32,
+    theme: &str,
+    palette: Palette,
+) -> Element<'a, Message> {
+    let primary = entry.icon_name();
+    let fallback = entry.category.fallback_icon();
+    let found = coquille_apps::find_icon(&primary, theme)
+        .or_else(|| coquille_apps::find_icon(fallback, theme));
+
+    if let Some(path) = found {
+        let is_svg = path.extension().is_some_and(|e| e == "svg");
+        if is_svg {
+            return svg(svg::Handle::from_path(path))
+                .width(size)
+                .height(size)
+                .into();
+        }
+        return image(image::Handle::from_path(path))
+            .width(size)
+            .height(size)
+            .content_fit(ContentFit::Contain)
+            .into();
+    }
+
+    let (g, color) = match entry.category {
+        FileCategory::Folder => (Glyph::Folder, palette.accent),
+        FileCategory::Image => (Glyph::Picture, Color::from_rgb8(0x10, 0xb9, 0x81)),
+        FileCategory::Video => (Glyph::Video, Color::from_rgb8(0xec, 0x48, 0x99)),
+        FileCategory::Audio => (Glyph::Music, Color::from_rgb8(0x06, 0xb6, 0xd4)),
+        FileCategory::Archive => (Glyph::Archive, Color::from_rgb8(0xf5, 0x9e, 0x0b)),
+        _ => (Glyph::FileText, palette.muted),
+    };
+    glyph(g, size * 0.82, color)
+}

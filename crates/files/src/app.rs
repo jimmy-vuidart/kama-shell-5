@@ -1,0 +1,1387 @@
+//! Elm application state, messages, keyboard/mouse shortcuts, and async task
+//! orchestration for `coquille-files`.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+use chrono::Local;
+use coquille_config::Settings;
+use coquille_ipc::{Command, Event, Snapshot, ThemeName};
+use coquille_ui::compositor;
+use coquille_ui::style::{Palette, parse_color};
+use iced::keyboard::key::Named;
+use iced::keyboard::{self, Key, Modifiers};
+use iced::{Element, Point, Size, Subscription, Task, mouse, window};
+use tokio::sync::mpsc::UnboundedSender;
+use tracing::{debug, warn};
+
+use crate::backend::clipboard::{self, FileClipboard};
+use crate::backend::fs::{self, PropertiesInfo};
+use crate::backend::open;
+use crate::backend::ops::{self, ArchiveFormat};
+use crate::backend::volumes::{self, SidebarData};
+use crate::model::entry::{FileEntry, SortBy, ViewMode};
+use crate::model::grouping::{FileGroup, GroupBy, GroupKey, build_groups};
+use crate::model::picker::{PickerMode, PickerRequest, PickerResponse};
+use crate::model::places::Volume;
+use crate::model::state::{FilesState, FolderView};
+use crate::model::tab::{Location, TabSet};
+use crate::view;
+
+/// Launch parameters from CLI.
+#[derive(Debug, Clone)]
+pub struct LaunchOptions {
+    pub initial_path: Option<PathBuf>,
+    pub config_path: PathBuf,
+    pub picker: Option<(PickerRequest, PathBuf)>,
+}
+
+/// Active modal dialog, if any.
+#[derive(Debug, Clone)]
+pub enum Dialog {
+    NewFolder {
+        input: String,
+    },
+    Rename {
+        path: PathBuf,
+        input: String,
+    },
+    ConfirmDelete {
+        paths: Vec<PathBuf>,
+    },
+    Properties {
+        entry: FileEntry,
+        info: Option<PropertiesInfo>,
+    },
+}
+
+/// Active right-click context menu.
+#[derive(Debug, Clone)]
+pub struct ContextMenu {
+    pub position: Point,
+    pub target: ContextTarget,
+}
+
+#[derive(Debug, Clone)]
+pub enum ContextTarget {
+    Entry(FileEntry),
+    Background,
+    Bookmark(PathBuf),
+}
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    Compositor(compositor::Update),
+    WindowResized(Size),
+    CursorMoved(Point),
+    ModifiersChanged(Modifiers),
+    KeyPressed(Key, Modifiers),
+    MouseBack,
+    MouseForward,
+    FileDropped(PathBuf),
+
+    // Navigation & tabs
+    Navigate(Location),
+    Back,
+    Forward,
+    Refresh,
+    OpenTab(Location),
+    SelectTab(u64),
+    CloseTab(u64),
+    TogglePathEdit,
+    PathInputChanged(String),
+    PathInputSubmit,
+
+    // Sidebar & volumes
+    SidebarLoaded(SidebarData),
+    ClickVolume(Volume),
+    VolumeMounted(Result<PathBuf, String>),
+    EjectVolume(Volume),
+    VolumeUnmounted(String, Result<(), String>),
+    AddBookmark(PathBuf),
+    RemoveBookmark(PathBuf),
+
+    // Directory content & search
+    DirectoryLoaded(u64, Location, Result<Vec<FileEntry>, String>),
+    FreeSpaceLoaded(Option<u64>),
+    ToggleSearch,
+    SearchChanged(String),
+    SearchRecursiveSubmit,
+    SearchLoaded(u64, Result<Vec<FileEntry>, String>),
+
+    // View, sorting & grouping
+    ToggleViewMode,
+    ToggleViewMenu,
+    CloseOverlays,
+    SetGroupBy(GroupBy),
+    SetSortBy(SortBy),
+    ToggleDirsFirst,
+    ToggleShowHidden,
+    SaveViewAsDefault,
+    ToggleGroupCollapse(GroupKey),
+    SelectGroup(GroupKey),
+    ExpandAllGroups,
+
+    // Entry interactions
+    ClickEntry(PathBuf),
+    DoubleClickEntry(FileEntry),
+    MiddleClickEntry(FileEntry),
+    RightClickEntry(FileEntry),
+    RightClickBackground,
+    RightClickBookmark(PathBuf),
+    ToggleStar(PathBuf),
+
+    // File operations
+    OpenEntry(FileEntry),
+    OpenTerminal(PathBuf),
+    CopyPath(PathBuf),
+    CopySelected,
+    CutSelected,
+    Paste,
+    ClipboardReadForPaste(Option<FileClipboard>),
+    OpFinished(String, Result<(), String>),
+    TrashSelected,
+    RestoreSelected,
+    EmptyTrash,
+    AskDeletePermanent,
+    ConfirmDeletePermanent,
+    ExtractArchive(PathBuf, bool),
+    CompressSelected(ArchiveFormat),
+
+    // Dialogs
+    OpenNewFolderDialog,
+    OpenRenameDialog(FileEntry),
+    DialogInputChanged(String),
+    DialogSubmit,
+    OpenProperties(FileEntry),
+    PropertiesLoaded(Result<PropertiesInfo, String>),
+    ToggleExecutable(PathBuf, bool),
+    CloseDialog,
+
+    // Portal FileChooser
+    PickerNameChanged(String),
+    PickerFilterSelected(usize),
+    PickerAccept,
+    PickerCancel,
+
+    // Feedback toast & periodic sync
+    DismissToast,
+    Tick,
+}
+
+pub struct App {
+    pub config_path: PathBuf,
+    pub settings: Settings,
+    pub snapshot: Option<Snapshot>,
+    pub link: Option<UnboundedSender<Command>>,
+    pub connected: bool,
+    pub home: Option<PathBuf>,
+    pub icon_theme: String,
+
+    pub window_size: Size,
+    pub cursor: Point,
+    pub modifiers: Modifiers,
+
+    pub state_path: PathBuf,
+    pub prefs: FilesState,
+
+    pub sidebar: SidebarData,
+    pub mounting_volume: Option<String>,
+    pub tabs: TabSet,
+    pub entries: Vec<FileEntry>,
+    pub loading: bool,
+    pub load_error: Option<String>,
+    pub load_seq: u64,
+    pub free_space: Option<u64>,
+
+    // Search
+    pub search_open: bool,
+    pub search_query: String,
+    pub recursive_results: Option<Vec<FileEntry>>,
+    pub search_seq: u64,
+
+    // Path bar editing
+    pub editing_path: bool,
+    pub path_input: String,
+
+    // Overlays & feedback
+    pub view_menu_open: bool,
+    pub context_menu: Option<ContextMenu>,
+    pub dialog: Option<Dialog>,
+    pub busy_task: Option<String>,
+    pub toast: Option<String>,
+    pub cut_paths: HashSet<PathBuf>,
+
+    // Portal FileChooser mode
+    pub picker: Option<PickerState>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PickerState {
+    pub request: PickerRequest,
+    pub response_path: PathBuf,
+    pub filename: String,
+    pub active_filter: Option<usize>,
+}
+
+impl App {
+    pub fn new(options: LaunchOptions) -> (Self, Task<Message>) {
+        let settings =
+            Settings::parse(&std::fs::read_to_string(&options.config_path).unwrap_or_default());
+        let home = fs::home_dir();
+        let state_path = FilesState::default_path();
+        let prefs = FilesState::load(&state_path);
+        let icon_theme = coquille_apps::icon_theme();
+
+        let picker = options.picker.map(|(request, response_path)| {
+            let filename = request.initial_name.clone().unwrap_or_default();
+            let active_filter = request.active_filter;
+            PickerState {
+                request,
+                response_path,
+                filename,
+                active_filter,
+            }
+        });
+
+        let start_dir = picker
+            .as_ref()
+            .and_then(|p| p.request.initial_dir.clone())
+            .filter(|p| p.is_dir())
+            .or_else(|| options.initial_path.filter(|p| p.exists()))
+            .map(|p| {
+                if p.is_dir() {
+                    p
+                } else {
+                    p.parent().map(Path::to_path_buf).unwrap_or(p)
+                }
+            })
+            .or_else(|| home.clone())
+            .unwrap_or_else(|| PathBuf::from("/"));
+
+        let initial_loc = Location::Directory(start_dir);
+        let tabs = TabSet::new(initial_loc.clone());
+
+        let mut app = Self {
+            config_path: options.config_path,
+            settings,
+            snapshot: None,
+            link: None,
+            connected: false,
+            home,
+            icon_theme,
+            window_size: Size::new(1120.0, 700.0),
+            cursor: Point::ORIGIN,
+            modifiers: Modifiers::empty(),
+            state_path,
+            prefs,
+            sidebar: SidebarData::default(),
+            mounting_volume: None,
+            tabs,
+            entries: Vec::new(),
+            loading: true,
+            load_error: None,
+            load_seq: 1,
+            free_space: None,
+            search_open: false,
+            search_query: String::new(),
+            recursive_results: None,
+            search_seq: 0,
+            editing_path: false,
+            path_input: String::new(),
+            view_menu_open: false,
+            context_menu: None,
+            dialog: None,
+            busy_task: None,
+            toast: None,
+            cut_paths: HashSet::new(),
+            picker,
+        };
+
+        let load_dir = app.trigger_load();
+        let load_sidebar = Task::perform(volumes::load_sidebar(), Message::SidebarLoaded);
+        (app, Task::batch([load_dir, load_sidebar]))
+    }
+
+    pub fn window_title(&self, base: &str) -> String {
+        if let Some(picker) = &self.picker {
+            return picker.request.title.clone();
+        }
+        let loc_title = self.tabs.active().location.title(self.home.as_deref());
+        format!("{base} — {loc_title}")
+    }
+
+    pub fn theme(&self) -> ThemeName {
+        if let Some(snapshot) = &self.snapshot {
+            return snapshot.theme;
+        }
+        self.settings.theme.unwrap_or(ThemeName::Dark)
+    }
+
+    pub fn palette(&self) -> Palette {
+        let accent = self
+            .snapshot
+            .as_ref()
+            .map(|s| s.accent.as_str())
+            .filter(|s| !s.is_empty())
+            .or(self.settings.accent.as_deref())
+            .and_then(parse_color);
+        Palette::new(self.theme(), accent)
+    }
+
+    pub fn current_folder_view(&self) -> FolderView {
+        self.prefs.view_for(self.tabs.active().location.as_dir())
+    }
+
+    /// Returns entries filtered by hidden flag, active search query, and picker filter.
+    pub fn visible_entries(&self) -> Vec<FileEntry> {
+        let source = self.recursive_results.as_deref().unwrap_or(&self.entries);
+        let query = self.search_query.trim().to_lowercase();
+        let active_filter = self
+            .picker
+            .as_ref()
+            .and_then(|p| p.active_filter.and_then(|idx| p.request.filters.get(idx)));
+        let only_dirs = self
+            .picker
+            .as_ref()
+            .is_some_and(|p| p.request.mode == PickerMode::OpenDirectory);
+
+        source
+            .iter()
+            .filter(|e| self.prefs.show_hidden || !e.is_hidden)
+            .filter(|e| !only_dirs || e.is_dir)
+            .filter(|e| {
+                self.recursive_results.is_some()
+                    || query.is_empty()
+                    || e.name.to_lowercase().contains(&query)
+            })
+            .filter(|e| active_filter.is_none_or(|f| f.matches(e)))
+            .cloned()
+            .collect()
+    }
+
+    /// Computes ordered groups ready for List or Grid rendering.
+    pub fn groups(&self) -> Vec<FileGroup> {
+        let fv = self.current_folder_view();
+        let entries = self.visible_entries();
+        let today = Local::now().date_naive();
+        build_groups(
+            &entries,
+            fv.group_by,
+            fv.sort_by,
+            fv.sort_ascending,
+            self.prefs.dirs_first,
+            today,
+        )
+    }
+
+    fn save_prefs(&self) {
+        if let Err(err) = self.prefs.save(&self.state_path) {
+            warn!(%err, "failed to save files-state.json");
+        }
+    }
+
+    fn update_current_folder_view(&mut self, mutate: impl FnOnce(&mut FolderView)) {
+        let dir = self.tabs.active().location.as_dir().map(Path::to_path_buf);
+        let mut fv = self.prefs.view_for(dir.as_deref());
+        mutate(&mut fv);
+        self.prefs.set_view_for(dir.as_deref(), fv);
+        self.save_prefs();
+    }
+
+    fn trigger_load(&mut self) -> Task<Message> {
+        self.load_seq = self.load_seq.wrapping_add(1);
+        let seq = self.load_seq;
+        let loc = self.tabs.active().location.clone();
+        let starred = self.prefs.starred.clone();
+        self.loading = true;
+        self.load_error = None;
+        self.recursive_results = None;
+
+        let load_entries = Task::perform(fs::load_location(loc.clone(), starred), move |res| {
+            Message::DirectoryLoaded(seq, loc, res)
+        });
+
+        let load_space = if let Some(dir) = self.tabs.active().location.as_dir() {
+            Task::perform(fs::free_space(dir.to_path_buf()), Message::FreeSpaceLoaded)
+        } else {
+            self.free_space = None;
+            Task::none()
+        };
+
+        Task::batch([load_entries, load_space])
+    }
+
+    fn show_toast(&mut self, message: impl Into<String>) {
+        self.toast = Some(message.into());
+    }
+
+    fn reload_settings(&mut self) {
+        self.settings =
+            Settings::parse(&std::fs::read_to_string(&self.config_path).unwrap_or_default());
+    }
+
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Compositor(update) => {
+                match update {
+                    compositor::Update::Connected(sender) => {
+                        self.link = Some(sender);
+                        self.connected = true;
+                    }
+                    compositor::Update::Disconnected => {
+                        self.link = None;
+                        self.connected = false;
+                        self.snapshot = None;
+                    }
+                    compositor::Update::Event(Event::State(snap)) => {
+                        self.snapshot = Some(snap);
+                        self.reload_settings();
+                    }
+                    compositor::Update::Event(Event::ConfigChanged) => self.reload_settings(),
+                    compositor::Update::Event(Event::Brightness { .. })
+                    | compositor::Update::Event(Event::ToggleLauncher { .. }) => {}
+                }
+                Task::none()
+            }
+            Message::WindowResized(size) => {
+                self.window_size = size;
+                Task::none()
+            }
+            Message::CursorMoved(pos) => {
+                self.cursor = pos;
+                Task::none()
+            }
+            Message::ModifiersChanged(mods) => {
+                self.modifiers = mods;
+                Task::none()
+            }
+            Message::KeyPressed(key, mods) => self.handle_key(key, mods),
+            Message::MouseBack => self.update(Message::Back),
+            Message::MouseForward => self.update(Message::Forward),
+            Message::FileDropped(path) => {
+                let Some(dest) = self.tabs.active().location.as_dir().map(Path::to_path_buf) else {
+                    return Task::none();
+                };
+                if path.parent() == Some(dest.as_path()) {
+                    return Task::none();
+                }
+                self.busy_task = Some("Copie des fichiers déposés…".to_owned());
+                Task::perform(ops::transfer_entries(vec![path], dest, false), |res| {
+                    Message::OpFinished("Fichier copié dans ce dossier".to_owned(), res.map(|_| ()))
+                })
+            }
+
+            Message::Navigate(loc) => {
+                self.context_menu = None;
+                self.view_menu_open = false;
+                self.editing_path = false;
+                self.search_query.clear();
+                self.recursive_results = None;
+                self.tabs.active_mut().navigate(loc);
+                self.trigger_load()
+            }
+            Message::Back => {
+                self.context_menu = None;
+                self.editing_path = false;
+                if self.tabs.active_mut().go_back() {
+                    return self.trigger_load();
+                }
+                Task::none()
+            }
+            Message::Forward => {
+                self.context_menu = None;
+                self.editing_path = false;
+                if self.tabs.active_mut().go_forward() {
+                    return self.trigger_load();
+                }
+                Task::none()
+            }
+            Message::Refresh => {
+                let load_dir = self.trigger_load();
+                let load_sb = Task::perform(volumes::load_sidebar(), Message::SidebarLoaded);
+                Task::batch([load_dir, load_sb])
+            }
+            Message::OpenTab(loc) => {
+                self.context_menu = None;
+                self.tabs.open_tab(loc);
+                self.trigger_load()
+            }
+            Message::SelectTab(id) => {
+                self.context_menu = None;
+                self.tabs.active_id = id;
+                self.trigger_load()
+            }
+            Message::CloseTab(id) => {
+                if self.tabs.close_tab(id) {
+                    return self.trigger_load();
+                }
+                Task::none()
+            }
+            Message::TogglePathEdit => {
+                self.editing_path = !self.editing_path;
+                if self.editing_path {
+                    self.path_input = self
+                        .tabs
+                        .active()
+                        .location
+                        .as_dir()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_default();
+                }
+                Task::none()
+            }
+            Message::PathInputChanged(val) => {
+                self.path_input = val;
+                Task::none()
+            }
+            Message::PathInputSubmit => {
+                let raw = self.path_input.trim();
+                let expanded = if let Some(rest) = raw.strip_prefix("~/") {
+                    self.home
+                        .as_ref()
+                        .map(|h| h.join(rest))
+                        .unwrap_or_else(|| PathBuf::from(raw))
+                } else if raw == "~" {
+                    self.home.clone().unwrap_or_else(|| PathBuf::from("/"))
+                } else {
+                    PathBuf::from(raw)
+                };
+                self.editing_path = false;
+                if expanded.is_dir() {
+                    self.update(Message::Navigate(Location::Directory(expanded)))
+                } else {
+                    self.show_toast(format!("Dossier introuvable : {}", expanded.display()));
+                    Task::none()
+                }
+            }
+
+            Message::SidebarLoaded(data) => {
+                self.sidebar = data;
+                Task::none()
+            }
+            Message::ClickVolume(vol) => {
+                if vol.mounted
+                    && let Some(mp) = vol.mount_point
+                {
+                    return self.update(Message::Navigate(Location::Directory(mp)));
+                }
+                self.mounting_volume = Some(vol.label.clone());
+                self.show_toast(format!("Montage de {}…", vol.label));
+                Task::perform(volumes::mount_volume(vol), Message::VolumeMounted)
+            }
+            Message::VolumeMounted(res) => {
+                self.mounting_volume = None;
+                let reload_sb = Task::perform(volumes::load_sidebar(), Message::SidebarLoaded);
+                match res {
+                    Ok(mp) => {
+                        self.show_toast("Volume monté");
+                        let nav = self.update(Message::Navigate(Location::Directory(mp)));
+                        Task::batch([reload_sb, nav])
+                    }
+                    Err(err) => {
+                        self.show_toast(err);
+                        reload_sb
+                    }
+                }
+            }
+            Message::EjectVolume(vol) => {
+                let label = vol.label.clone();
+                self.show_toast(format!("Éjection de {label}…"));
+                Task::perform(volumes::unmount_volume(vol), move |res| {
+                    Message::VolumeUnmounted(label, res)
+                })
+            }
+            Message::VolumeUnmounted(label, res) => {
+                let reload_sb = Task::perform(volumes::load_sidebar(), Message::SidebarLoaded);
+                match res {
+                    Ok(()) => {
+                        self.show_toast(format!("{label} éjecté"));
+                        if let Some(cur) = self.tabs.active().location.as_dir()
+                            && !cur.exists()
+                            && let Some(home) = self.home.clone()
+                        {
+                            let nav = self.update(Message::Navigate(Location::Directory(home)));
+                            return Task::batch([reload_sb, nav]);
+                        }
+                    }
+                    Err(err) => self.show_toast(err),
+                }
+                reload_sb
+            }
+            Message::AddBookmark(path) => {
+                self.context_menu = None;
+                Task::perform(volumes::add_bookmark(path), |res| {
+                    Message::OpFinished("Signet ajouté".to_owned(), res)
+                })
+            }
+            Message::RemoveBookmark(path) => {
+                self.context_menu = None;
+                Task::perform(volumes::remove_bookmark(path), |res| {
+                    Message::OpFinished("Signet retiré".to_owned(), res)
+                })
+            }
+
+            Message::DirectoryLoaded(seq, loc, res) => {
+                if seq != self.load_seq || loc != self.tabs.active().location {
+                    return Task::none();
+                }
+                self.loading = false;
+                match res {
+                    Ok(list) => {
+                        self.entries = list;
+                        self.load_error = None;
+                    }
+                    Err(err) => {
+                        self.entries.clear();
+                        self.load_error = Some(err);
+                    }
+                }
+                Task::none()
+            }
+            Message::FreeSpaceLoaded(bytes) => {
+                self.free_space = bytes;
+                Task::none()
+            }
+
+            Message::ToggleSearch => {
+                self.search_open = !self.search_open;
+                if !self.search_open {
+                    self.search_query.clear();
+                    self.recursive_results = None;
+                }
+                Task::none()
+            }
+            Message::SearchChanged(q) => {
+                self.search_query = q;
+                if self.search_query.trim().is_empty() {
+                    self.recursive_results = None;
+                }
+                Task::none()
+            }
+            Message::SearchRecursiveSubmit => {
+                let q = self.search_query.trim().to_owned();
+                if q.is_empty() {
+                    self.recursive_results = None;
+                    return Task::none();
+                }
+                let Some(root) = self.tabs.active().location.as_dir().map(Path::to_path_buf) else {
+                    return Task::none();
+                };
+                self.search_seq = self.search_seq.wrapping_add(1);
+                let seq = self.search_seq;
+                self.busy_task = Some(format!("Recherche de « {q} »…"));
+                let include_hidden = self.prefs.show_hidden;
+                Task::perform(fs::search_recursive(root, q, include_hidden), move |res| {
+                    Message::SearchLoaded(seq, res)
+                })
+            }
+            Message::SearchLoaded(seq, res) => {
+                if seq != self.search_seq {
+                    return Task::none();
+                }
+                self.busy_task = None;
+                match res {
+                    Ok(list) => {
+                        let n = list.len();
+                        self.recursive_results = Some(list);
+                        self.show_toast(format!("{n} résultat(s) trouvé(s)"));
+                    }
+                    Err(err) => self.show_toast(err),
+                }
+                Task::none()
+            }
+
+            Message::ToggleViewMode => {
+                self.update_current_folder_view(|fv| {
+                    fv.view = match fv.view {
+                        ViewMode::List => ViewMode::Grid,
+                        ViewMode::Grid => ViewMode::List,
+                    };
+                });
+                Task::none()
+            }
+            Message::ToggleViewMenu => {
+                self.view_menu_open = !self.view_menu_open;
+                self.context_menu = None;
+                Task::none()
+            }
+            Message::CloseOverlays => {
+                self.view_menu_open = false;
+                self.context_menu = None;
+                Task::none()
+            }
+            Message::SetGroupBy(group_by) => {
+                self.update_current_folder_view(|fv| fv.group_by = group_by);
+                self.tabs.active_mut().collapsed_groups.clear();
+                self.view_menu_open = false;
+                Task::none()
+            }
+            Message::SetSortBy(sort_by) => {
+                self.update_current_folder_view(|fv| {
+                    if fv.sort_by == sort_by {
+                        fv.sort_ascending = !fv.sort_ascending;
+                    } else {
+                        fv.sort_by = sort_by;
+                        fv.sort_ascending = true;
+                    }
+                });
+                Task::none()
+            }
+            Message::ToggleDirsFirst => {
+                self.prefs.dirs_first = !self.prefs.dirs_first;
+                self.save_prefs();
+                Task::none()
+            }
+            Message::ToggleShowHidden => {
+                self.prefs.show_hidden = !self.prefs.show_hidden;
+                self.save_prefs();
+                Task::none()
+            }
+            Message::SaveViewAsDefault => {
+                let current = self.current_folder_view();
+                self.prefs.defaults = current;
+                self.save_prefs();
+                self.view_menu_open = false;
+                self.show_toast("Affichage enregistré par défaut");
+                Task::none()
+            }
+            Message::ToggleGroupCollapse(key) => {
+                self.tabs.active_mut().toggle_group(&key);
+                Task::none()
+            }
+            Message::SelectGroup(key) => {
+                let groups = self.groups();
+                if let Some(group) = groups.into_iter().find(|g| g.key == key) {
+                    let count = group.entries.len();
+                    let label = group.label.unwrap_or_default();
+                    let tab = self.tabs.active_mut();
+                    tab.selected = group.entries.into_iter().map(|e| e.path).collect();
+                    self.show_toast(format!(
+                        "{count} élément(s) sélectionné(s) dans « {label} »"
+                    ));
+                }
+                Task::none()
+            }
+            Message::ExpandAllGroups => {
+                self.tabs.active_mut().collapsed_groups.clear();
+                self.view_menu_open = false;
+                Task::none()
+            }
+
+            Message::ClickEntry(path) => {
+                self.context_menu = None;
+                self.view_menu_open = false;
+                if self.modifiers.control() {
+                    self.tabs.active_mut().toggle_select(path.clone());
+                } else if self.modifiers.shift() {
+                    let ordered: Vec<PathBuf> = self
+                        .groups()
+                        .into_iter()
+                        .flat_map(|g| g.entries)
+                        .map(|e| e.path)
+                        .collect();
+                    self.tabs.active_mut().select_range(&ordered, &path);
+                } else {
+                    self.tabs.active_mut().select_single(path.clone());
+                }
+                if let Some(picker) = &mut self.picker
+                    && !path.is_dir()
+                    && let Some(name) = path.file_name()
+                {
+                    picker.filename = name.to_string_lossy().into_owned();
+                }
+                Task::none()
+            }
+            Message::DoubleClickEntry(entry) => {
+                self.context_menu = None;
+                if entry.is_dir {
+                    return self.update(Message::Navigate(Location::Directory(entry.path)));
+                }
+                if self.picker.is_some() {
+                    return self.update(Message::PickerAccept);
+                }
+                if let Err(err) = open::open_file(&entry.path) {
+                    self.show_toast(err);
+                }
+                Task::none()
+            }
+            Message::MiddleClickEntry(entry) => {
+                if entry.is_dir {
+                    return self.update(Message::OpenTab(Location::Directory(entry.path)));
+                }
+                Task::none()
+            }
+            Message::RightClickEntry(entry) => {
+                self.view_menu_open = false;
+                if !self.tabs.active().selected.contains(&entry.path) {
+                    self.tabs.active_mut().select_single(entry.path.clone());
+                }
+                self.context_menu = Some(ContextMenu {
+                    position: self.cursor,
+                    target: ContextTarget::Entry(entry),
+                });
+                Task::none()
+            }
+            Message::RightClickBackground => {
+                self.view_menu_open = false;
+                self.context_menu = Some(ContextMenu {
+                    position: self.cursor,
+                    target: ContextTarget::Background,
+                });
+                Task::none()
+            }
+            Message::RightClickBookmark(path) => {
+                self.view_menu_open = false;
+                self.context_menu = Some(ContextMenu {
+                    position: self.cursor,
+                    target: ContextTarget::Bookmark(path),
+                });
+                Task::none()
+            }
+            Message::ToggleStar(path) => {
+                let now_starred = self.prefs.toggle_star(&path);
+                self.save_prefs();
+                self.show_toast(if now_starred {
+                    "Ajouté aux favoris"
+                } else {
+                    "Retiré des favoris"
+                });
+                if self.tabs.active().location == Location::Starred {
+                    return self.trigger_load();
+                }
+                Task::none()
+            }
+
+            Message::OpenEntry(entry) => {
+                self.context_menu = None;
+                self.update(Message::DoubleClickEntry(entry))
+            }
+            Message::OpenTerminal(dir) => {
+                self.context_menu = None;
+                if let Err(err) = open::open_terminal(&dir) {
+                    self.show_toast(err);
+                }
+                Task::none()
+            }
+            Message::CopyPath(path) => {
+                self.context_menu = None;
+                open::copy_path_text(path);
+                self.show_toast("Chemin copié");
+                Task::none()
+            }
+            Message::CopySelected => {
+                self.context_menu = None;
+                let paths: Vec<PathBuf> = self.tabs.active().selected.iter().cloned().collect();
+                if paths.is_empty() {
+                    return Task::none();
+                }
+                self.cut_paths.clear();
+                let n = paths.len();
+                self.show_toast(format!("{n} élément(s) copié(s)"));
+                Task::perform(clipboard::write_files(paths, false), |res| {
+                    if let Err(err) = res {
+                        warn!(%err, "clipboard copy failed");
+                    }
+                    Message::DismissToast
+                })
+            }
+            Message::CutSelected => {
+                self.context_menu = None;
+                let paths: Vec<PathBuf> = self.tabs.active().selected.iter().cloned().collect();
+                if paths.is_empty() {
+                    return Task::none();
+                }
+                self.cut_paths = paths.iter().cloned().collect();
+                let n = paths.len();
+                self.show_toast(format!("{n} élément(s) coupé(s)"));
+                Task::perform(clipboard::write_files(paths, true), |res| {
+                    if let Err(err) = res {
+                        warn!(%err, "clipboard cut failed");
+                    }
+                    Message::DismissToast
+                })
+            }
+            Message::Paste => {
+                self.context_menu = None;
+                if self.tabs.active().location.as_dir().is_none() {
+                    return Task::none();
+                }
+                Task::perform(clipboard::read_files(), Message::ClipboardReadForPaste)
+            }
+            Message::ClipboardReadForPaste(clip) => {
+                let Some(clip) = clip else {
+                    self.show_toast("Aucun fichier dans le presse-papiers");
+                    return Task::none();
+                };
+                let Some(dest) = self.tabs.active().location.as_dir().map(Path::to_path_buf) else {
+                    return Task::none();
+                };
+                let is_move = clip.is_cut;
+                if is_move {
+                    self.cut_paths.clear();
+                }
+                let label = if is_move {
+                    "Déplacement en cours…"
+                } else {
+                    "Copie en cours…"
+                };
+                self.busy_task = Some(label.to_owned());
+                let done_msg = if is_move {
+                    "Déplacement terminé"
+                } else {
+                    "Copie terminée"
+                };
+                Task::perform(
+                    ops::transfer_entries(clip.paths, dest, is_move),
+                    move |res| Message::OpFinished(done_msg.to_owned(), res.map(|_| ())),
+                )
+            }
+            Message::OpFinished(ok_msg, res) => {
+                self.busy_task = None;
+                match res {
+                    Ok(()) => self.show_toast(ok_msg),
+                    Err(err) => self.show_toast(err),
+                }
+                self.update(Message::Refresh)
+            }
+            Message::TrashSelected => {
+                self.context_menu = None;
+                if self.tabs.active().location == Location::Trash {
+                    return self.update(Message::AskDeletePermanent);
+                }
+                let paths: Vec<PathBuf> = self.tabs.active().selected.iter().cloned().collect();
+                if paths.is_empty() {
+                    return Task::none();
+                }
+                self.busy_task = Some("Déplacement vers la corbeille…".to_owned());
+                Task::perform(ops::trash_entries(paths), |res| {
+                    Message::OpFinished("Déplacé vers la corbeille".to_owned(), res.map(|_| ()))
+                })
+            }
+            Message::RestoreSelected => {
+                self.context_menu = None;
+                let selected = &self.tabs.active().selected;
+                let stems: Vec<String> = self
+                    .entries
+                    .iter()
+                    .filter(|e| selected.contains(&e.path))
+                    .filter_map(|e| e.trash_id.clone())
+                    .collect();
+                if stems.is_empty() {
+                    return Task::none();
+                }
+                self.busy_task = Some("Restauration…".to_owned());
+                Task::perform(ops::restore_from_trash(stems), |res| {
+                    Message::OpFinished("Élément(s) restauré(s)".to_owned(), res.map(|_| ()))
+                })
+            }
+            Message::EmptyTrash => {
+                self.busy_task = Some("Vidage de la corbeille…".to_owned());
+                Task::perform(ops::empty_trash(), |res| {
+                    Message::OpFinished("Corbeille vidée".to_owned(), res)
+                })
+            }
+            Message::AskDeletePermanent => {
+                self.context_menu = None;
+                let paths: Vec<PathBuf> = self.tabs.active().selected.iter().cloned().collect();
+                if !paths.is_empty() {
+                    self.dialog = Some(Dialog::ConfirmDelete { paths });
+                }
+                Task::none()
+            }
+            Message::ConfirmDeletePermanent => {
+                let Some(Dialog::ConfirmDelete { paths }) = self.dialog.take() else {
+                    return Task::none();
+                };
+                self.busy_task = Some("Suppression définitive…".to_owned());
+                Task::perform(ops::delete_permanently(paths), |res| {
+                    Message::OpFinished("Supprimé définitivement".to_owned(), res.map(|_| ()))
+                })
+            }
+            Message::ExtractArchive(archive, into_sub) => {
+                self.context_menu = None;
+                self.busy_task = Some("Extraction de l'archive…".to_owned());
+                Task::perform(ops::extract_archive(archive, into_sub), |res| {
+                    Message::OpFinished("Archive extraite".to_owned(), res.map(|_| ()))
+                })
+            }
+            Message::CompressSelected(fmt) => {
+                self.context_menu = None;
+                let paths: Vec<PathBuf> = self.tabs.active().selected.iter().cloned().collect();
+                if paths.is_empty() {
+                    return Task::none();
+                }
+                self.busy_task = Some(format!("Compression ({})…", fmt.extension()));
+                Task::perform(ops::compress_entries(paths, fmt), |res| {
+                    Message::OpFinished("Archive créée".to_owned(), res.map(|_| ()))
+                })
+            }
+
+            Message::OpenNewFolderDialog => {
+                self.context_menu = None;
+                if self.tabs.active().location.as_dir().is_some() {
+                    self.dialog = Some(Dialog::NewFolder {
+                        input: "Nouveau dossier".to_owned(),
+                    });
+                }
+                Task::none()
+            }
+            Message::OpenRenameDialog(entry) => {
+                self.context_menu = None;
+                self.dialog = Some(Dialog::Rename {
+                    path: entry.path,
+                    input: entry.name,
+                });
+                Task::none()
+            }
+            Message::DialogInputChanged(val) => {
+                if let Some(Dialog::NewFolder { input } | Dialog::Rename { input, .. }) =
+                    &mut self.dialog
+                {
+                    *input = val;
+                }
+                Task::none()
+            }
+            Message::DialogSubmit => {
+                let Some(dialog) = self.dialog.take() else {
+                    return Task::none();
+                };
+                match dialog {
+                    Dialog::NewFolder { input } => {
+                        let Some(parent) =
+                            self.tabs.active().location.as_dir().map(Path::to_path_buf)
+                        else {
+                            return Task::none();
+                        };
+                        Task::perform(ops::create_folder(parent, input), |res| {
+                            Message::OpFinished("Dossier créé".to_owned(), res.map(|_| ()))
+                        })
+                    }
+                    Dialog::Rename { path, input } => {
+                        Task::perform(ops::rename_entry(path, input), |res| {
+                            Message::OpFinished("Élément renommé".to_owned(), res.map(|_| ()))
+                        })
+                    }
+                    Dialog::ConfirmDelete { .. } | Dialog::Properties { .. } => Task::none(),
+                }
+            }
+            Message::OpenProperties(entry) => {
+                self.context_menu = None;
+                let path = entry.path.clone();
+                self.dialog = Some(Dialog::Properties { entry, info: None });
+                Task::perform(fs::compute_properties(path), Message::PropertiesLoaded)
+            }
+            Message::PropertiesLoaded(res) => {
+                if let Some(Dialog::Properties { info, .. }) = &mut self.dialog
+                    && let Ok(loaded) = res
+                {
+                    *info = Some(loaded);
+                }
+                Task::none()
+            }
+            Message::ToggleExecutable(path, val) => {
+                let p2 = path.clone();
+                Task::perform(
+                    async move {
+                        ops::set_executable(path, val).await?;
+                        fs::compute_properties(p2).await
+                    },
+                    Message::PropertiesLoaded,
+                )
+            }
+            Message::CloseDialog => {
+                self.dialog = None;
+                Task::none()
+            }
+
+            Message::PickerNameChanged(val) => {
+                if let Some(p) = &mut self.picker {
+                    p.filename = val;
+                }
+                Task::none()
+            }
+            Message::PickerFilterSelected(idx) => {
+                if let Some(p) = &mut self.picker {
+                    p.active_filter = Some(idx);
+                }
+                Task::none()
+            }
+            Message::PickerAccept => self.finish_picker(true),
+            Message::PickerCancel => self.finish_picker(false),
+
+            Message::DismissToast => Task::none(),
+            Message::Tick => {
+                // Keep directory contents fresh without external watcher overhead.
+                if self.dialog.is_none()
+                    && self.context_menu.is_none()
+                    && self.recursive_results.is_none()
+                    && !self.loading
+                {
+                    debug!("periodic directory refresh");
+                    return self.trigger_load();
+                }
+                Task::none()
+            }
+        }
+    }
+
+    fn finish_picker(&mut self, accepted: bool) -> Task<Message> {
+        let Some(picker) = self.picker.clone() else {
+            return Task::none();
+        };
+        let response = if !accepted {
+            PickerResponse::cancelled()
+        } else {
+            let paths = match picker.request.mode {
+                PickerMode::OpenDirectory => {
+                    let selected_dirs: Vec<PathBuf> = self
+                        .tabs
+                        .active()
+                        .selected
+                        .iter()
+                        .filter(|p| p.is_dir())
+                        .cloned()
+                        .collect();
+                    if !selected_dirs.is_empty() {
+                        selected_dirs
+                    } else if let Some(cur) = self.tabs.active().location.as_dir() {
+                        vec![cur.to_path_buf()]
+                    } else {
+                        Vec::new()
+                    }
+                }
+                PickerMode::SaveFile => {
+                    let name = picker.filename.trim();
+                    if name.is_empty() {
+                        self.show_toast("Veuillez saisir un nom de fichier.");
+                        return Task::none();
+                    }
+                    let Some(dir) = self.tabs.active().location.as_dir() else {
+                        return Task::none();
+                    };
+                    vec![dir.join(name)]
+                }
+                PickerMode::SaveFiles => {
+                    let Some(dir) = self.tabs.active().location.as_dir() else {
+                        return Task::none();
+                    };
+                    picker
+                        .request
+                        .save_files
+                        .iter()
+                        .map(|n| dir.join(n))
+                        .collect()
+                }
+                PickerMode::OpenFile | PickerMode::OpenMultiple => {
+                    let files: Vec<PathBuf> = self
+                        .tabs
+                        .active()
+                        .selected
+                        .iter()
+                        .filter(|p| !p.is_dir())
+                        .cloned()
+                        .collect();
+                    if files.is_empty() {
+                        self.show_toast("Sélectionnez au moins un fichier.");
+                        return Task::none();
+                    }
+                    if picker.request.mode == PickerMode::OpenFile {
+                        vec![files[0].clone()]
+                    } else {
+                        files
+                    }
+                }
+            };
+            PickerResponse {
+                code: 0,
+                paths,
+                selected_filter: picker.active_filter,
+            }
+        };
+
+        if let Ok(json) = serde_json::to_string(&response) {
+            let _ = std::fs::write(&picker.response_path, json);
+        }
+        iced::exit()
+    }
+
+    fn handle_key(&mut self, key: Key, mods: Modifiers) -> Task<Message> {
+        if key == Key::Named(Named::Escape) {
+            if self.dialog.is_some() {
+                self.dialog = None;
+                return Task::none();
+            }
+            if self.context_menu.is_some() || self.view_menu_open {
+                self.context_menu = None;
+                self.view_menu_open = false;
+                return Task::none();
+            }
+            if self.editing_path {
+                self.editing_path = false;
+                return Task::none();
+            }
+            if self.search_open {
+                return self.update(Message::ToggleSearch);
+            }
+            if self.picker.is_some() {
+                return self.update(Message::PickerCancel);
+            }
+            return Task::none();
+        }
+
+        // Do not hijack typing when an input modal or text field is active.
+        if self.dialog.is_some() || self.editing_path || self.search_open {
+            return Task::none();
+        }
+
+        if mods.control() {
+            match &key {
+                Key::Character(c) if c.eq_ignore_ascii_case("l") => {
+                    return self.update(Message::TogglePathEdit);
+                }
+                Key::Character(c) if c.eq_ignore_ascii_case("f") => {
+                    return self.update(Message::ToggleSearch);
+                }
+                Key::Character(c) if c.eq_ignore_ascii_case("h") => {
+                    return self.update(Message::ToggleShowHidden);
+                }
+                Key::Character(c) if c.eq_ignore_ascii_case("t") => {
+                    let loc = self.tabs.active().location.clone();
+                    return self.update(Message::OpenTab(loc));
+                }
+                Key::Character(c) if c.eq_ignore_ascii_case("w") => {
+                    let id = self.tabs.active_id;
+                    return self.update(Message::CloseTab(id));
+                }
+                Key::Character(c) if c.eq_ignore_ascii_case("r") => {
+                    return self.update(Message::Refresh);
+                }
+                Key::Character(c) if c.eq_ignore_ascii_case("c") => {
+                    return self.update(Message::CopySelected);
+                }
+                Key::Character(c) if c.eq_ignore_ascii_case("x") => {
+                    return self.update(Message::CutSelected);
+                }
+                Key::Character(c) if c.eq_ignore_ascii_case("v") => {
+                    return self.update(Message::Paste);
+                }
+                Key::Character(c) if c.eq_ignore_ascii_case("n") && mods.shift() => {
+                    return self.update(Message::OpenNewFolderDialog);
+                }
+                Key::Character(c) if c.eq_ignore_ascii_case("a") => {
+                    let all: HashSet<PathBuf> =
+                        self.visible_entries().into_iter().map(|e| e.path).collect();
+                    self.tabs.active_mut().selected = all;
+                    return Task::none();
+                }
+                Key::Named(Named::Tab) => {
+                    self.tabs.cycle_next();
+                    return self.trigger_load();
+                }
+                _ => {}
+            }
+        }
+
+        if mods.alt() {
+            match key {
+                Key::Named(Named::ArrowLeft) => return self.update(Message::Back),
+                Key::Named(Named::ArrowRight) => return self.update(Message::Forward),
+                Key::Named(Named::ArrowUp) => {
+                    if let Some(parent) = self
+                        .tabs
+                        .active()
+                        .location
+                        .as_dir()
+                        .and_then(Path::parent)
+                        .map(Path::to_path_buf)
+                    {
+                        return self.update(Message::Navigate(Location::Directory(parent)));
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        match key {
+            Key::Named(Named::F2) => {
+                if let Some(path) = self.tabs.active().selected.iter().next().cloned()
+                    && let Some(entry) = self.entries.iter().find(|e| e.path == path).cloned()
+                {
+                    return self.update(Message::OpenRenameDialog(entry));
+                }
+            }
+            Key::Named(Named::F5) => return self.update(Message::Refresh),
+            Key::Named(Named::Delete) => {
+                if mods.shift() {
+                    return self.update(Message::AskDeletePermanent);
+                }
+                return self.update(Message::TrashSelected);
+            }
+            Key::Named(Named::Enter) => {
+                if let Some(path) = self.tabs.active().selected.iter().next().cloned()
+                    && let Some(entry) = self.entries.iter().find(|e| e.path == path).cloned()
+                {
+                    return self.update(Message::DoubleClickEntry(entry));
+                }
+            }
+            _ => {}
+        }
+
+        Task::none()
+    }
+
+    pub fn subscription(&self) -> Subscription<Message> {
+        let mut subs = Vec::new();
+        if let Some(socket) = coquille_ipc::socket_from_env() {
+            subs.push(compositor::subscription(socket).map(Message::Compositor));
+        }
+
+        subs.push(iced::event::listen_with(|event, _, _| match event {
+            iced::Event::Window(window::Event::Resized(size)) => Some(Message::WindowResized(size)),
+            iced::Event::Window(window::Event::FileDropped(path)) => {
+                Some(Message::FileDropped(path))
+            }
+            iced::Event::Mouse(mouse::Event::CursorMoved { position }) => {
+                Some(Message::CursorMoved(position))
+            }
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Back)) => {
+                Some(Message::MouseBack)
+            }
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Forward)) => {
+                Some(Message::MouseForward)
+            }
+            iced::Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
+                Some(Message::ModifiersChanged(m))
+            }
+            iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
+                Some(Message::KeyPressed(key, modifiers))
+            }
+            _ => None,
+        }));
+
+        subs.push(iced::time::every(std::time::Duration::from_secs(5)).map(|_| Message::Tick));
+
+        Subscription::batch(subs)
+    }
+
+    pub fn view(&self) -> Element<'_, Message> {
+        view::window(self)
+    }
+
+    pub fn style(&self, _theme: &iced::Theme) -> iced::theme::Style {
+        let palette = self.palette();
+        let connected = self.connected || coquille_ipc::socket_from_env().is_some();
+        iced::theme::Style {
+            background_color: view::backdrop(palette, connected),
+            text_color: palette.text,
+        }
+    }
+
+    pub fn iced_theme(&self) -> iced::Theme {
+        match self.theme() {
+            ThemeName::Light => iced::Theme::Light,
+            ThemeName::Dark => iced::Theme::Dark,
+        }
+    }
+}

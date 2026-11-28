@@ -32,7 +32,7 @@ export GNOME_DESKTOP_SESSION_ID=this-is-deprecated
 
 state="${XDG_STATE_HOME:-$HOME/.local/state}/coquille"
 mkdir -p "$state"
-for log in session keyring polkit; do
+for log in session keyring polkit files; do
     if [ -f "$state/$log.log" ]; then
         mv -f "$state/$log.log" "$state/$log.previous.log"
     fi
@@ -49,6 +49,11 @@ if [ -n "$owns_services" ] && [ -x "$here/coquille-keyring" ]; then
     systemctl --user stop gnome-keyring-daemon.socket gnome-keyring-daemon.service \
         2>/dev/null
     "$here/coquille-keyring" --until $$ >>"$state/keyring.log" 2>&1 &
+fi
+# The file chooser portal serves org.freedesktop.impl.portal.FileChooser for
+# this session, stopping with the compositor.
+if [ -n "$owns_services" ] && [ -x "$here/coquille-files" ]; then
+    "$here/coquille-files" --portal --until $$ >>"$state/files.log" 2>&1 &
 fi
 # The polkit agent asks for the password of an administrator when an
 # application needs one, for this login session only: another graphical

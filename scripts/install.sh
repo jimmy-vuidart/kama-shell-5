@@ -19,6 +19,7 @@ bin="$prefix/bin/coquille"
 dock_bin="$prefix/bin/coquille-dock"
 dock_watch="$prefix/bin/coquille-dock-watch"
 settings_bin="$prefix/bin/coquille-settings"
+files_bin="$prefix/bin/coquille-files"
 keyring_bin="$prefix/bin/coquille-keyring"
 polkit_bin="$prefix/bin/coquille-polkit"
 session_bin="$prefix/bin/coquille-session"
@@ -26,6 +27,8 @@ entry="$prefix/share/applications/coquille.desktop"
 # Named after the windows of the settings screen: their title bar and their
 # icon in the dock take its name and its icon.
 settings_entry="$prefix/share/applications/coquille-settings.desktop"
+files_entry="$prefix/share/applications/coquille-files.desktop"
+files_dbus_service="$prefix/share/dbus-1/services/org.freedesktop.impl.portal.desktop.coquille-files.service"
 wallpapers_dir="$prefix/share/coquille/wallpapers"
 config="${XDG_CONFIG_HOME:-$HOME/.config}/coquille/config.toml"
 # Logs of sessions started from the menu or the login screen.
@@ -37,6 +40,7 @@ session_entries=("$sessions/coquille.desktop" "$sessions/coquille-essai.desktop"
 # the choices of the user among them.
 portals="${PORTALS_DIR:-/usr/share/xdg-desktop-portal/portals}"
 portal_entry="$portals/coquille.portal"
+files_portal_entry="$portals/coquille-files.portal"
 portals_config="${XDG_CONFIG_HOME:-$HOME/.config}/xdg-desktop-portal/coquille-portals.conf"
 
 # Runs a command as root unless the directory it writes in is already
@@ -52,8 +56,9 @@ as_root() {
 }
 
 if [[ "${1:-}" == "--uninstall" ]]; then
-    rm -f -- "${bin:?}" "${dock_bin:?}" "${dock_watch:?}" "${settings_bin:?}" "${session_bin:?}" \
-        "${keyring_bin:?}" "${polkit_bin:?}" "${entry:?}" "${settings_entry:?}" "${portals_config:?}"
+    rm -f -- "${bin:?}" "${dock_bin:?}" "${dock_watch:?}" "${settings_bin:?}" "${files_bin:?}" \
+        "${session_bin:?}" "${keyring_bin:?}" "${polkit_bin:?}" "${entry:?}" "${settings_entry:?}" \
+        "${files_entry:?}" "${files_dbus_service:?}" "${portals_config:?}"
     rm -rf -- "${wallpapers_dir:?}"
     for session_entry in "${session_entries[@]}"; do
         if [[ -e "$session_entry" ]]; then
@@ -63,6 +68,9 @@ if [[ "${1:-}" == "--uninstall" ]]; then
     if [[ -e "$portal_entry" ]]; then
         as_root "$portals" rm -f -- "${portal_entry:?}"
     fi
+    if [[ -e "$files_portal_entry" ]]; then
+        as_root "$portals" rm -f -- "${files_portal_entry:?}"
+    fi
     echo "coquille est désinstallé."
     echo "Restent, si vous voulez les supprimer : $config et $log_dir"
     echo "(le trousseau y est : keyring.bin, et sa clé scellée keyring.key)"
@@ -70,10 +78,11 @@ if [[ "${1:-}" == "--uninstall" ]]; then
 fi
 
 cargo build --release --locked -p coquille -p coquille-dock -p coquille-settings \
-    -p coquille-keyring -p coquille-polkit
+    -p coquille-files -p coquille-keyring -p coquille-polkit
 install -Dm755 target/release/coquille "$bin"
 install -Dm755 target/release/coquille-dock "$dock_bin"
 install -Dm755 target/release/coquille-settings "$settings_bin"
+install -Dm755 target/release/coquille-files "$files_bin"
 install -Dm755 target/release/coquille-keyring "$keyring_bin"
 install -Dm755 target/release/coquille-polkit "$polkit_bin"
 install -Dm755 scripts/coquille-dock-watch "$dock_watch"
@@ -160,6 +169,27 @@ Categories=Settings;
 StartupWMClass=coquille-settings
 DESKTOP
 
+cat >"$files_entry" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Fichiers
+GenericName=Gestionnaire de fichiers
+Comment=Parcourir et grouper les fichiers locaux, réseau et cloud
+Exec="$files_bin" %U
+Icon=system-file-manager
+Terminal=false
+Categories=System;FileTools;FileManager;
+MimeType=inode/directory;
+StartupWMClass=coquille-files
+DESKTOP
+
+mkdir -p "$(dirname "$files_dbus_service")"
+cat >"$files_dbus_service" <<SERVICE
+[D-BUS Service]
+Name=org.freedesktop.impl.portal.desktop.coquille-files
+Exec=$files_bin --portal
+SERVICE
+
 if command -v update-desktop-database >/dev/null; then
     update-desktop-database -q "$(dirname "$entry")" || true
 fi
@@ -201,7 +231,7 @@ DESKTOP
     echo "Ajout de coquille à l'écran de connexion (droits administrateur) :"
     as_root "$sessions" install -Dm644 -t "$sessions" "$staging/coquille.desktop" "$staging/coquille-essai.desktop"
     session_note="installée dans $sessions"
-    as_root "$portals" install -Dm644 -t "$portals" config/coquille.portal
+    as_root "$portals" install -Dm644 -t "$portals" config/coquille.portal config/coquille-files.portal
 fi
 if [[ -e "$portal_entry" ]]; then
     portal_note="portail $portal_entry"

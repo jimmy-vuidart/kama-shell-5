@@ -52,6 +52,33 @@ pub enum Glyph {
     Edit,
     Warning,
     ExternalLink,
+    /// File manager symbols.
+    Home,
+    Star,
+    StarFilled,
+    Trash,
+    Folder,
+    FileText,
+    Music,
+    Video,
+    Download,
+    Server,
+    HardDrive,
+    Cloud,
+    Eject,
+    Grid,
+    List,
+    ChevronDown,
+    MoreVertical,
+    Terminal,
+    Archive,
+    Copy,
+    Scissors,
+    Clipboard,
+    FolderPlus,
+    Refresh,
+    Info,
+    Layers,
 }
 
 impl Glyph {
@@ -154,6 +181,74 @@ impl Glyph {
             Self::ExternalLink => {
                 r#"<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6"/><path d="M10 14 21 3"/>"#
             }
+            Self::Home => {
+                r#"<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/>"#
+            }
+            Self::Star => {
+                r#"<polygon points="12 2.5 15 8.6 21.7 9.6 16.8 14.3 18 21 12 17.8 6 21 7.2 14.3 2.3 9.6 9 8.6 12 2.5"/>"#
+            }
+            Self::StarFilled => {
+                r#"<polygon points="12 2.5 15 8.6 21.7 9.6 16.8 14.3 18 21 12 17.8 6 21 7.2 14.3 2.3 9.6 9 8.6 12 2.5" fill="black"/>"#
+            }
+            Self::Trash => {
+                r#"<path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>"#
+            }
+            Self::Folder => {
+                r#"<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/>"#
+            }
+            Self::FileText => {
+                r#"<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h6"/>"#
+            }
+            Self::Music => {
+                r#"<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>"#
+            }
+            Self::Video => {
+                r#"<rect x="2" y="5" width="15" height="14" rx="2"/><path d="m17 9 5-3v12l-5-3"/>"#
+            }
+            Self::Download => {
+                r#"<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 20h16"/>"#
+            }
+            Self::Server => {
+                r#"<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><circle cx="7" cy="7.5" r=".8" fill="black" stroke="none"/><circle cx="7" cy="16.5" r=".8" fill="black" stroke="none"/>"#
+            }
+            Self::HardDrive => {
+                r#"<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3 14h18"/><circle cx="17" cy="16.5" r=".9" fill="black" stroke="none"/>"#
+            }
+            Self::Cloud => {
+                r#"<path d="M6.5 19h11a4.5 4.5 0 0 0 .9-8.9A6 6 0 0 0 6.8 8.3 4 4 0 0 0 6.5 19z"/>"#
+            }
+            Self::Eject => r#"<path d="M12 5 5 14h14L12 5z" fill="black"/><path d="M5 18h14"/>"#,
+            Self::Grid => {
+                r#"<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>"#
+            }
+            Self::List => r#"<path d="M4 6h16M4 12h16M4 18h16"/>"#,
+            Self::ChevronDown => r#"<path d="m6 9 6 6 6-6"/>"#,
+            Self::MoreVertical => {
+                r#"<circle cx="12" cy="5.5" r="1.2" fill="black" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="black" stroke="none"/><circle cx="12" cy="18.5" r="1.2" fill="black" stroke="none"/>"#
+            }
+            Self::Terminal => {
+                r#"<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="m7 9 3.5 3L7 15"/><path d="M12.5 15h4.5"/>"#
+            }
+            Self::Archive => {
+                r#"<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>"#
+            }
+            Self::Copy => {
+                r#"<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>"#
+            }
+            Self::Scissors => {
+                r#"<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/>"#
+            }
+            Self::Clipboard => {
+                r#"<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>"#
+            }
+            Self::FolderPlus => {
+                r#"<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/><path d="M12 11v6M9 14h6"/>"#
+            }
+            Self::Refresh => r#"<path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/>"#,
+            Self::Info => {
+                r#"<circle cx="12" cy="12" r="9"/><path d="M12 16v-4"/><circle cx="12" cy="8" r=".8" fill="black" stroke="none"/>"#
+            }
+            Self::Layers => r#"<path d="M3 6h18M3 12h12M3 18h8"/>"#,
         }
     }
 
@@ -223,6 +318,32 @@ mod tests {
             Glyph::Edit,
             Glyph::Warning,
             Glyph::ExternalLink,
+            Glyph::Home,
+            Glyph::Star,
+            Glyph::StarFilled,
+            Glyph::Trash,
+            Glyph::Folder,
+            Glyph::FileText,
+            Glyph::Music,
+            Glyph::Video,
+            Glyph::Download,
+            Glyph::Server,
+            Glyph::HardDrive,
+            Glyph::Cloud,
+            Glyph::Eject,
+            Glyph::Grid,
+            Glyph::List,
+            Glyph::ChevronDown,
+            Glyph::MoreVertical,
+            Glyph::Terminal,
+            Glyph::Archive,
+            Glyph::Copy,
+            Glyph::Scissors,
+            Glyph::Clipboard,
+            Glyph::FolderPlus,
+            Glyph::Refresh,
+            Glyph::Info,
+            Glyph::Layers,
         ];
         for glyph in glyphs {
             let shapes = glyph.shapes();

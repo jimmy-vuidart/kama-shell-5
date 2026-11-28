@@ -154,6 +154,7 @@ coquille/
 │  ├─ compositor/   # binaire `coquille` : Smithay, rendu, entrées, décorations, mode jeu.
 │  ├─ dock/         # binaire `coquille-dock` : barre, tiroir, centre de contrôle, mixeur.
 │  ├─ settings/     # binaire `coquille-settings` : l'écran « Paramètres ».
+│  ├─ files/        # binaire `coquille-files` : gestionnaire de fichiers et portail FileChooser.
 │  ├─ keyring/      # binaire `coquille-keyring` : le trousseau (Secret Service, portail Secret).
 │  └─ polkit/       # binaire `coquille-polkit` : l'agent polkit (mots de passe administrateur).
 ├─ vendor/          # code tiers porté dans le dépôt (voir vendor/README.md).

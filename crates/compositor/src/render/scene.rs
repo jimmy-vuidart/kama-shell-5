@@ -1194,7 +1194,10 @@ pub fn build(
             continue;
         }
         let lit = managed.motion.ring_alpha(geometry.focused, now);
-        let glassy = managed.app_id == "coquille-settings";
+        let glassy = matches!(
+            managed.app_id.as_str(),
+            "coquille-settings" | "coquille-files"
+        );
         window_elements(
             renderer,
             &ctx,

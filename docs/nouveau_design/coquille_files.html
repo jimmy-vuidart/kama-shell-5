@@ -1,0 +1,2348 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>coquille-files — Maquette interactive</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    /* =========================================================================
+       COQUILLE-FILES MOCKUP — Scoped tokens (--cq-*) compatible with Orca viewer
+       Supports: dark (coquille), light (coquille), hyperdrive, gold
+       ========================================================================= */
+    .cq-root {
+      --cq-font: "Figtree", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --cq-ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+      /* Default: Coquille Dark (crates/theme/src/lib.rs) */
+      --cq-backdrop: #14121e;
+      --cq-wall-grad: radial-gradient(circle at 18% 15%, rgba(112, 92, 232, 0.42) 0%, transparent 48%),
+                      radial-gradient(circle at 82% 22%, rgba(56, 152, 236, 0.32) 0%, transparent 50%),
+                      radial-gradient(circle at 55% 88%, rgba(186, 85, 196, 0.24) 0%, transparent 52%),
+                      linear-gradient(155deg, #100e1c 0%, #19162d 50%, #111020 100%);
+      --cq-glass: rgba(26, 22, 44, 0.56);
+      --cq-glass-strong: rgba(30, 26, 50, 0.84);
+      --cq-popover: rgba(34, 30, 56, 0.94);
+      --cq-rim: rgba(215, 210, 255, 0.18);
+      --cq-rim-bright: rgba(215, 210, 255, 0.30);
+      --cq-card: rgba(255, 255, 255, 0.075);
+      --cq-hover: rgba(255, 255, 255, 0.095);
+      --cq-selected: rgba(143, 151, 255, 0.22);
+      --cq-selected-border: rgba(143, 151, 255, 0.48);
+      --cq-sep: rgba(255, 255, 255, 0.08);
+      --cq-text: #f1f2f4;
+      --cq-muted: #9498a4;
+      --cq-dim: rgba(148, 152, 164, 0.65);
+      --cq-accent: #8f97ff;
+      --cq-accent-fill: #8f97ff;
+      --cq-on-accent: #0f1218;
+      --cq-danger: #e5484d;
+      --cq-star: #f6c453;
+      --cq-shadow: 0 24px 56px rgba(10, 6, 28, 0.58), 0 4px 16px rgba(10, 6, 28, 0.36);
+      --cq-top-line: transparent;
+      --cq-ring: 2px solid #8f97ff;
+      --cq-badge-bg: rgba(255, 255, 255, 0.09);
+      --cq-input-bg: rgba(16, 13, 28, 0.55);
+
+      font-family: var(--cq-font);
+      font-size: 13px;
+      line-height: 1.4;
+      color: var(--cq-text);
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+    }
+
+    .cq-root[data-theme="light"] {
+      --cq-backdrop: #e9e6f4;
+      --cq-wall-grad: radial-gradient(circle at 18% 18%, rgba(120, 128, 245, 0.35) 0%, transparent 48%),
+                      radial-gradient(circle at 82% 24%, rgba(92, 198, 242, 0.32) 0%, transparent 50%),
+                      radial-gradient(circle at 52% 88%, rgba(232, 156, 214, 0.30) 0%, transparent 52%),
+                      linear-gradient(155deg, #e7e4f6 0%, #f3effb 52%, #e3e7f7 100%);
+      --cq-glass: rgba(255, 255, 255, 0.56);
+      --cq-glass-strong: rgba(255, 255, 255, 0.82);
+      --cq-popover: rgba(252, 251, 255, 0.96);
+      --cq-rim: rgba(255, 255, 255, 0.88);
+      --cq-rim-bright: rgba(91, 99, 230, 0.28);
+      --cq-card: rgba(255, 255, 255, 0.64);
+      --cq-hover: rgba(30, 34, 60, 0.06);
+      --cq-selected: rgba(91, 99, 230, 0.14);
+      --cq-selected-border: rgba(91, 99, 230, 0.42);
+      --cq-sep: rgba(30, 34, 60, 0.09);
+      --cq-text: #1d2033;
+      --cq-muted: #6b6f85;
+      --cq-dim: #8c90a6;
+      --cq-accent: #5b63e6;
+      --cq-accent-fill: #5b63e6;
+      --cq-on-accent: #ffffff;
+      --cq-star: #d99714;
+      --cq-shadow: 0 22px 52px rgba(65, 50, 135, 0.20), 0 4px 16px rgba(65, 50, 135, 0.10);
+      --cq-top-line: transparent;
+      --cq-ring: 2px solid #5b63e6;
+      --cq-badge-bg: rgba(30, 34, 60, 0.07);
+      --cq-input-bg: rgba(255, 255, 255, 0.78);
+    }
+
+    .cq-root[data-theme="hyperdrive"] {
+      --cq-backdrop: #070910;
+      --cq-wall-grad: radial-gradient(circle at 20% 10%, rgba(124, 58, 237, 0.36) 0%, transparent 48%),
+                      radial-gradient(circle at 84% 18%, rgba(0, 240, 255, 0.24) 0%, transparent 48%),
+                      radial-gradient(circle at 52% 92%, rgba(236, 72, 153, 0.18) 0%, transparent 50%),
+                      radial-gradient(circle at 52% 0%, #0d1329 0%, #070910 60%, #04050a 100%);
+      --cq-glass: rgba(11, 14, 26, 0.74);
+      --cq-glass-strong: rgba(10, 13, 24, 0.88);
+      --cq-popover: rgba(10, 13, 24, 0.96);
+      --cq-rim: rgba(0, 240, 255, 0.24);
+      --cq-rim-bright: rgba(0, 240, 255, 0.45);
+      --cq-card: rgba(0, 240, 255, 0.065);
+      --cq-hover: rgba(255, 255, 255, 0.065);
+      --cq-selected: rgba(0, 240, 255, 0.14);
+      --cq-selected-border: rgba(0, 240, 255, 0.48);
+      --cq-sep: rgba(0, 240, 255, 0.12);
+      --cq-text: #f4f7ff;
+      --cq-muted: rgba(196, 210, 236, 0.68);
+      --cq-dim: rgba(154, 172, 204, 0.54);
+      --cq-accent: #00f0ff;
+      --cq-accent-fill: linear-gradient(135deg, #00f0ff 0%, #7c3aed 100%);
+      --cq-on-accent: #070910;
+      --cq-danger: #f43f5e;
+      --cq-star: #ff9f1c;
+      --cq-shadow: 0 24px 56px rgba(0, 0, 0, 0.78), 0 0 32px rgba(124, 58, 237, 0.14);
+      --cq-top-line: linear-gradient(90deg, transparent 5%, #00f0ff 40%, #7c3aed 70%, transparent 95%);
+      --cq-ring: 2px solid #00f0ff;
+      --cq-badge-bg: rgba(0, 240, 255, 0.11);
+      --cq-input-bg: rgba(6, 9, 18, 0.72);
+    }
+
+    .cq-root[data-theme="gold"] {
+      --cq-backdrop: #0b0a09;
+      --cq-wall-grad: radial-gradient(circle at 22% 12%, rgba(166, 124, 30, 0.34) 0%, transparent 48%),
+                      radial-gradient(circle at 82% 20%, rgba(245, 217, 138, 0.18) 0%, transparent 48%),
+                      radial-gradient(circle at 50% 90%, rgba(179, 135, 40, 0.22) 0%, transparent 50%),
+                      radial-gradient(circle at 52% 0%, #1c160e 0%, #0d0b09 56%, #0b0a09 100%);
+      --cq-glass: rgba(20, 17, 13, 0.76);
+      --cq-glass-strong: rgba(16, 14, 10, 0.90);
+      --cq-popover: rgba(16, 14, 10, 0.96);
+      --cq-rim: rgba(212, 175, 55, 0.28);
+      --cq-rim-bright: rgba(252, 246, 186, 0.45);
+      --cq-card: rgba(212, 175, 55, 0.08);
+      --cq-hover: rgba(252, 246, 186, 0.07);
+      --cq-selected: rgba(212, 175, 55, 0.18);
+      --cq-selected-border: rgba(245, 217, 138, 0.50);
+      --cq-sep: rgba(212, 175, 55, 0.14);
+      --cq-text: #faf5e8;
+      --cq-muted: rgba(228, 214, 184, 0.70);
+      --cq-dim: rgba(190, 173, 140, 0.56);
+      --cq-accent: #d4af37;
+      --cq-accent-fill: linear-gradient(135deg, #a67c1e 0%, #d4af37 32%, #f5d98a 58%, #b38728 84%, #fcf6ba 100%);
+      --cq-on-accent: #120e07;
+      --cq-danger: #e5484d;
+      --cq-star: #f5d98a;
+      --cq-shadow: 0 24px 56px rgba(0, 0, 0, 0.82), 0 0 32px rgba(212, 175, 55, 0.10);
+      --cq-top-line: linear-gradient(90deg, transparent 5%, #a67c1e 25%, #f5d98a 50%, #d4af37 75%, transparent 95%);
+      --cq-ring: 2px solid #d4af37;
+      --cq-badge-bg: rgba(212, 175, 55, 0.14);
+      --cq-input-bg: rgba(10, 9, 6, 0.72);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: transparent;
+      font-family: "Figtree", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    button, input, select {
+      font-family: inherit;
+      color: inherit;
+      background: none;
+      border: none;
+      outline: none;
+    }
+    button { cursor: pointer; }
+    .tabular { font-variant-numeric: tabular-nums; }
+
+    /* =========================================================================
+       DEMO STAGE & PREVIEW BAR (not part of the real app)
+       ========================================================================= */
+    .cq-stage {
+      position: relative;
+      width: 100%;
+      min-height: 760px;
+      padding: 14px 18px 22px;
+      background: var(--cq-wall-grad);
+      border-radius: 14px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      transition: background 320ms ease;
+    }
+
+    /* Subtle wallpaper grid for glass refraction feel */
+    .cq-stage::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background-image:
+        radial-gradient(rgba(255,255,255,0.08) 1px, transparent 1px);
+      background-size: 28px 28px;
+      pointer-events: none;
+      opacity: 0.45;
+    }
+    .cq-root[data-theme="light"] .cq-stage::before {
+      background-image: radial-gradient(rgba(60, 64, 120, 0.11) 1px, transparent 1px);
+    }
+
+    .demo-bar {
+      position: relative;
+      z-index: 30;
+      width: 100%;
+      max-width: 1180px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 12px;
+      background: var(--cq-popover);
+      border: 1px solid var(--cq-rim);
+      border-radius: 12px;
+      backdrop-filter: blur(18px);
+      font-size: 12px;
+    }
+    .demo-group {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+    .demo-label {
+      color: var(--cq-muted);
+      font-weight: 600;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin-right: 4px;
+    }
+    .demo-pill {
+      padding: 4px 10px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--cq-muted);
+      border: 1px solid transparent;
+      transition: all 140ms var(--cq-ease);
+    }
+    .demo-pill:hover {
+      background: var(--cq-hover);
+      color: var(--cq-text);
+    }
+    .demo-pill.active {
+      background: var(--cq-accent-fill);
+      color: var(--cq-on-accent);
+      font-weight: 600;
+    }
+
+    /* =========================================================================
+       COQUILLE CAPSULE (visible in tiled/maximized window mode)
+       ========================================================================= */
+    .cq-capsule-band {
+      position: relative;
+      z-index: 20;
+      height: 32px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    .cq-capsule-band.hidden { display: none; }
+    .cq-capsule {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      height: 30px;
+      padding: 0 8px 0 10px;
+      background: var(--cq-glass-strong);
+      border: 1px solid var(--cq-rim);
+      box-shadow: 0 0 0 1.5px var(--cq-accent), 0 6px 18px rgba(0,0,0,0.22);
+      backdrop-filter: blur(22px);
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--cq-text);
+    }
+    .cq-cap-btn {
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      color: var(--cq-muted);
+      transition: background 120ms, color 120ms;
+    }
+    .cq-cap-btn:hover { background: var(--cq-hover); color: var(--cq-text); }
+    .cq-cap-btn.close:hover { background: var(--cq-danger); color: #fff; }
+
+    /* =========================================================================
+       APPLICATION WINDOW FRAME (12px radius, accent ring or floating shadow)
+       ========================================================================= */
+    .cq-window-wrap {
+      position: relative;
+      z-index: 10;
+      width: 100%;
+      max-width: 1180px;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      border-radius: 12px;
+      overflow: hidden;
+      border: 1px solid var(--cq-rim);
+      outline: var(--cq-ring);
+      box-shadow: var(--cq-shadow);
+      backdrop-filter: blur(28px) saturate(145%);
+      -webkit-backdrop-filter: blur(28px) saturate(145%);
+      transition: max-width 220ms var(--cq-ease), box-shadow 220ms ease;
+    }
+    .cq-window-wrap.mode-floating {
+      max-width: 1040px;
+    }
+    .cq-window-wrap.mode-portal {
+      max-width: 960px;
+    }
+    .cq-window-wrap::after {
+      content: "";
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 2px;
+      background: var(--cq-top-line);
+      pointer-events: none;
+      z-index: 25;
+    }
+
+    /* Compositor SSD titlebar (38px, only in floating & portal modes) */
+    .cq-ssd-titlebar {
+      height: 38px;
+      padding: 0 10px 0 14px;
+      background: var(--cq-glass);
+      border-bottom: 1px solid var(--cq-sep);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+    .cq-ssd-titlebar.hidden { display: none; }
+    .cq-ssd-left {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .cq-ssd-sub {
+      color: var(--cq-muted);
+      font-weight: 400;
+      font-size: 12px;
+    }
+    .cq-ssd-controls {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .cq-ssd-btn {
+      width: 28px;
+      height: 26px;
+      border-radius: 7px;
+      display: grid;
+      place-items: center;
+      color: var(--cq-muted);
+      transition: background 120ms, color 120ms;
+    }
+    .cq-ssd-btn:hover { background: var(--cq-hover); color: var(--cq-text); }
+    .cq-ssd-btn.close:hover { background: var(--cq-danger); color: #fff; }
+
+    /* =========================================================================
+       APP SHELL (Sidebar + Main Pane)
+       ========================================================================= */
+    .cq-app {
+      display: flex;
+      height: 640px;
+      min-height: 600px;
+      position: relative;
+    }
+
+    /* --- SIDEBAR (232px, glass) --- */
+    .cq-sidebar {
+      width: 232px;
+      flex-shrink: 0;
+      background: var(--cq-glass);
+      border-right: 1px solid var(--cq-sep);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .sb-header {
+      height: 48px;
+      padding: 0 10px 0 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+    .sb-title {
+      font-size: 14.5px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+    .icon-btn {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      display: grid;
+      place-items: center;
+      color: var(--cq-muted);
+      transition: background 120ms, color 120ms;
+    }
+    .icon-btn:hover { background: var(--cq-hover); color: var(--cq-text); }
+    .icon-btn.active { background: var(--cq-selected); color: var(--cq-accent); }
+    .icon-btn:disabled { opacity: 0.35; cursor: default; }
+    .icon-btn:disabled:hover { background: transparent; color: var(--cq-muted); }
+
+    .sb-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 2px 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .sb-scroll::-webkit-scrollbar { width: 5px; }
+    .sb-scroll::-webkit-scrollbar-thumb { background: var(--cq-sep); border-radius: 99px; }
+
+    .sb-sep {
+      height: 1px;
+      background: var(--cq-sep);
+      margin: 7px 6px;
+      flex-shrink: 0;
+    }
+
+    .sb-item {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      padding: 7px 8px 7px 10px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--cq-muted);
+      text-align: left;
+      transition: background 120ms, color 120ms;
+    }
+    .sb-item:hover {
+      background: var(--cq-hover);
+      color: var(--cq-text);
+    }
+    .sb-item.active {
+      background: var(--cq-card);
+      color: var(--cq-text);
+      font-weight: 600;
+    }
+    .sb-item.active::before {
+      content: "";
+      position: absolute;
+      left: 2px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 3px;
+      height: 16px;
+      border-radius: 2px;
+      background: var(--cq-accent-fill);
+    }
+    .sb-item-label {
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .sb-badge {
+      font-size: 11px;
+      color: var(--cq-muted);
+      padding: 1px 6px;
+      border-radius: 99px;
+      background: var(--cq-badge-bg);
+    }
+    .sb-eject {
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      display: grid;
+      place-items: center;
+      color: var(--cq-muted);
+      opacity: 0.75;
+      transition: background 120ms, color 120ms, opacity 120ms;
+    }
+    .sb-eject:hover { background: var(--cq-hover); color: var(--cq-text); opacity: 1; }
+    .sb-mount-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--cq-dim);
+      opacity: 0.45;
+      margin-right: 4px;
+    }
+    .sb-item.mounting { opacity: 0.7; }
+
+    /* --- MAIN PANE --- */
+    .cq-main {
+      flex: 1;
+      min-width: 0;
+      background: var(--cq-glass-strong);
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+
+    /* Toolbar (48px) */
+    .cq-toolbar {
+      height: 48px;
+      padding: 0 12px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      border-bottom: 1px solid var(--cq-sep);
+      flex-shrink: 0;
+    }
+    .nav-btns {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+    }
+
+    /* Breadcrumb pill (Nautilus style in Coquille glass) */
+    .path-wrap {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    .breadcrumb-pill {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      height: 32px;
+      max-width: 580px;
+      width: 100%;
+      padding: 0 4px 0 8px;
+      background: var(--cq-card);
+      border: 1px solid var(--cq-sep);
+      border-radius: 9px;
+      overflow: hidden;
+      transition: border-color 140ms;
+    }
+    .breadcrumb-pill:focus-within {
+      border-color: var(--cq-accent);
+      background: var(--cq-input-bg);
+    }
+    .crumb-segments {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      overflow: hidden;
+    }
+    .crumb-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 24px;
+      padding: 0 7px;
+      border-radius: 6px;
+      font-size: 12.5px;
+      color: var(--cq-muted);
+      white-space: nowrap;
+      transition: background 120ms, color 120ms;
+    }
+    .crumb-btn:hover { background: var(--cq-hover); color: var(--cq-text); }
+    .crumb-btn.current { color: var(--cq-text); font-weight: 600; }
+    .crumb-slash {
+      color: var(--cq-dim);
+      font-size: 12px;
+      padding: 0 1px;
+    }
+    .path-input {
+      flex: 1;
+      height: 100%;
+      font-size: 12.5px;
+      color: var(--cq-text);
+      padding: 0 6px;
+    }
+    .crumb-menu-btn {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      display: grid;
+      place-items: center;
+      color: var(--cq-muted);
+      flex-shrink: 0;
+    }
+    .crumb-menu-btn:hover { background: var(--cq-hover); color: var(--cq-text); }
+
+    /* Search bar (inline toggle) */
+    .search-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-bottom: 1px solid var(--cq-sep);
+      background: var(--cq-card);
+    }
+    .search-bar.hidden { display: none; }
+    .search-input-box {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 8px;
+      background: var(--cq-input-bg);
+      border: 1px solid var(--cq-selected-border);
+    }
+    .search-input-box input {
+      flex: 1;
+      font-size: 12.5px;
+    }
+    .search-input-box input::placeholder { color: var(--cq-dim); }
+
+    /* View controls right */
+    .view-controls {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      position: relative;
+    }
+    .group-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 28px;
+      padding: 0 9px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 500;
+      background: var(--cq-card);
+      border: 1px solid var(--cq-sep);
+      color: var(--cq-text);
+      margin-right: 4px;
+      transition: background 120ms, border-color 120ms;
+    }
+    .group-chip:hover { background: var(--cq-hover); border-color: var(--cq-rim); }
+    .group-chip .chip-accent { color: var(--cq-accent); font-weight: 600; }
+
+    /* Tabs bar (hidden when 1 tab, Nautilus behavior) */
+    .cq-tabs {
+      height: 36px;
+      padding: 0 10px;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      border-bottom: 1px solid var(--cq-sep);
+      background: rgba(0, 0, 0, 0.04);
+      flex-shrink: 0;
+    }
+    .cq-tabs.hidden { display: none; }
+    .cq-tab {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      height: 26px;
+      max-width: 190px;
+      padding: 0 6px 0 10px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--cq-muted);
+      border: 1px solid transparent;
+      transition: all 120ms;
+    }
+    .cq-tab:hover { background: var(--cq-hover); color: var(--cq-text); }
+    .cq-tab.active {
+      background: var(--cq-card);
+      border-color: var(--cq-rim);
+      color: var(--cq-text);
+      font-weight: 600;
+    }
+    .cq-tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .cq-tab-close {
+      width: 17px; height: 17px;
+      border-radius: 4px;
+      display: grid; place-items: center;
+      color: var(--cq-muted);
+    }
+    .cq-tab-close:hover { background: var(--cq-hover); color: var(--cq-text); }
+
+    /* Info banner (e.g. Trash actions or Portal context) */
+    .context-banner {
+      padding: 8px 16px;
+      background: var(--cq-card);
+      border-bottom: 1px solid var(--cq-sep);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 12.5px;
+    }
+    .context-banner.hidden { display: none; }
+    .btn-subtle {
+      padding: 5px 11px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--cq-card);
+      border: 1px solid var(--cq-rim);
+      color: var(--cq-text);
+      transition: background 120ms;
+    }
+    .btn-subtle:hover { background: var(--cq-hover); }
+    .btn-danger {
+      padding: 5px 11px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      background: rgba(229, 72, 77, 0.16);
+      border: 1px solid rgba(229, 72, 77, 0.35);
+      color: var(--cq-danger);
+    }
+    .btn-danger:hover { background: rgba(229, 72, 77, 0.26); }
+    .btn-primary {
+      padding: 6px 16px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      background: var(--cq-accent-fill);
+      color: var(--cq-on-accent);
+      transition: filter 120ms;
+    }
+    .btn-primary:hover { filter: brightness(1.08); }
+
+    /* =========================================================================
+       FILE LIST & GRID VIEWS + GROUPING HEADERS
+       ========================================================================= */
+    .col-header {
+      display: grid;
+      grid-template-columns: 1fr 96px 158px 34px;
+      align-items: center;
+      padding: 6px 18px 6px 18px;
+      border-bottom: 1px solid var(--cq-sep);
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--cq-muted);
+      flex-shrink: 0;
+    }
+    .col-header.hidden { display: none; }
+    .col-sort-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      color: var(--cq-muted);
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 2px 4px;
+      border-radius: 5px;
+      justify-self: start;
+    }
+    .col-sort-btn:hover { color: var(--cq-text); background: var(--cq-hover); }
+    .col-sort-btn.active { color: var(--cq-text); }
+    .col-sort-btn.right { justify-self: end; }
+
+    .files-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px 12px 16px;
+    }
+    .files-scroll::-webkit-scrollbar { width: 6px; }
+    .files-scroll::-webkit-scrollbar-thumb { background: var(--cq-sep); border-radius: 99px; }
+
+    /* Group section (Windows Explorer / Dolphin inspired, Coquille styling) */
+    .file-group {
+      margin-bottom: 12px;
+    }
+    .file-group:last-child { margin-bottom: 0; }
+
+    .group-header {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 8px;
+      margin-bottom: 4px;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: background 120ms;
+    }
+    .group-header:hover { background: var(--cq-hover); }
+    .group-chevron {
+      width: 16px;
+      height: 16px;
+      display: grid;
+      place-items: center;
+      color: var(--cq-muted);
+      transition: transform 160ms var(--cq-ease);
+    }
+    .file-group.collapsed .group-chevron { transform: rotate(-90deg); }
+    .group-title {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--cq-text);
+      letter-spacing: -0.01em;
+    }
+    .group-count {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 1px 7px;
+      border-radius: 99px;
+      background: var(--cq-badge-bg);
+      color: var(--cq-muted);
+      transition: background 120ms, color 120ms;
+    }
+    .group-count:hover {
+      background: var(--cq-selected);
+      color: var(--cq-accent);
+    }
+    .group-line {
+      flex: 1;
+      height: 1px;
+      background: var(--cq-sep);
+      margin-left: 4px;
+    }
+
+    .file-group.collapsed .group-body { display: none; }
+
+    /* LIST ROWS */
+    .list-row {
+      display: grid;
+      grid-template-columns: 1fr 96px 158px 34px;
+      align-items: center;
+      padding: 6px 8px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      cursor: default;
+      transition: background 90ms, border-color 90ms;
+    }
+    .list-row:hover { background: var(--cq-hover); }
+    .list-row.selected {
+      background: var(--cq-selected);
+      border-color: var(--cq-selected-border);
+    }
+    .list-name-cell {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      padding-right: 12px;
+    }
+    .file-icon-sm {
+      width: 24px;
+      height: 24px;
+      flex-shrink: 0;
+      display: grid;
+      place-items: center;
+    }
+    .file-name {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--cq-text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .file-meta-sub {
+      font-size: 11px;
+      color: var(--cq-dim);
+      margin-left: 6px;
+      flex-shrink: 0;
+    }
+    .list-size {
+      text-align: right;
+      font-size: 12px;
+      color: var(--cq-muted);
+      padding-right: 12px;
+    }
+    .list-date {
+      text-align: right;
+      font-size: 12px;
+      color: var(--cq-muted);
+      padding-right: 6px;
+    }
+    .star-btn {
+      width: 26px;
+      height: 26px;
+      border-radius: 6px;
+      display: grid;
+      place-items: center;
+      color: var(--cq-dim);
+      opacity: 0.35;
+      justify-self: end;
+      transition: opacity 120ms, color 120ms, background 120ms;
+    }
+    .list-row:hover .star-btn,
+    .star-btn.starred { opacity: 1; }
+    .star-btn.starred { color: var(--cq-star); }
+    .star-btn:hover { background: var(--cq-hover); }
+
+    /* GRID TILES */
+    .grid-wrap {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+      gap: 8px;
+      padding: 2px 4px 4px;
+    }
+    .grid-tile {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 7px;
+      padding: 12px 8px 10px;
+      border-radius: 10px;
+      border: 1px solid transparent;
+      text-align: center;
+      cursor: default;
+      transition: background 100ms, border-color 100ms, transform 120ms var(--cq-ease);
+    }
+    .grid-tile:hover {
+      background: var(--cq-hover);
+      transform: translateY(-1px);
+    }
+    .grid-tile.selected {
+      background: var(--cq-selected);
+      border-color: var(--cq-selected-border);
+    }
+    .file-icon-lg {
+      width: 48px;
+      height: 48px;
+      display: grid;
+      place-items: center;
+    }
+    .grid-name {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--cq-text);
+      width: 100%;
+      overflow: hidden;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      word-break: break-word;
+      line-height: 1.3;
+    }
+    .grid-sub {
+      font-size: 10.5px;
+      color: var(--cq-muted);
+    }
+    .grid-star {
+      position: absolute;
+      top: 5px;
+      right: 5px;
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      display: grid;
+      place-items: center;
+      color: var(--cq-dim);
+      opacity: 0;
+    }
+    .grid-tile:hover .grid-star,
+    .grid-star.starred { opacity: 1; }
+    .grid-star.starred { color: var(--cq-star); }
+
+    /* Empty state */
+    .empty-state {
+      height: 260px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      color: var(--cq-muted);
+    }
+
+    /* =========================================================================
+       FOOTER STATUS BAR / PROGRESS TOAST / PORTAL PICKER BAR
+       ========================================================================= */
+    .cq-statusbar {
+      height: 32px;
+      padding: 0 14px;
+      border-top: 1px solid var(--cq-sep);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--cq-muted);
+      flex-shrink: 0;
+    }
+    .cq-statusbar.hidden { display: none; }
+
+    .transfer-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 2px 8px 2px 10px;
+      border-radius: 99px;
+      background: var(--cq-card);
+      border: 1px solid var(--cq-rim);
+      color: var(--cq-text);
+      font-size: 11.5px;
+    }
+    .transfer-bar {
+      width: 64px;
+      height: 4px;
+      border-radius: 99px;
+      background: var(--cq-sep);
+      overflow: hidden;
+    }
+    .transfer-fill {
+      height: 100%;
+      width: 64%;
+      background: var(--cq-accent-fill);
+      border-radius: 99px;
+    }
+
+    /* Portal FileChooser footer */
+    .portal-bar {
+      padding: 10px 14px;
+      border-top: 1px solid var(--cq-sep);
+      background: var(--cq-glass);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+    .portal-bar.hidden { display: none; }
+    .portal-field {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      height: 34px;
+      padding: 0 10px;
+      border-radius: 8px;
+      background: var(--cq-input-bg);
+      border: 1px solid var(--cq-rim);
+    }
+    .portal-field label {
+      font-size: 12px;
+      color: var(--cq-muted);
+      white-space: nowrap;
+    }
+    .portal-field input {
+      flex: 1;
+      font-size: 12.5px;
+      color: var(--cq-text);
+    }
+    .portal-select {
+      height: 34px;
+      padding: 0 10px;
+      border-radius: 8px;
+      background: var(--cq-card);
+      border: 1px solid var(--cq-rim);
+      font-size: 12px;
+      color: var(--cq-text);
+      cursor: pointer;
+    }
+    .portal-select option {
+      background: #1c1a26;
+      color: #f1f2f4;
+    }
+
+    /* =========================================================================
+       POPOVERS & CONTEXT MENU
+       ========================================================================= */
+    .popover {
+      position: absolute;
+      top: 40px;
+      right: 0;
+      width: 248px;
+      padding: 8px;
+      border-radius: 12px;
+      background: var(--cq-popover);
+      border: 1px solid var(--cq-rim);
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.42);
+      backdrop-filter: blur(24px);
+      z-index: 40;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .popover.hidden { display: none; }
+    .pop-section-title {
+      font-size: 10.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--cq-dim);
+      padding: 6px 8px 3px;
+    }
+    .pop-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      padding: 6px 8px;
+      border-radius: 7px;
+      font-size: 12.5px;
+      color: var(--cq-text);
+      text-align: left;
+    }
+    .pop-item:hover { background: var(--cq-hover); }
+    .pop-item.active { color: var(--cq-accent); font-weight: 600; }
+    .pop-sep { height: 1px; background: var(--cq-sep); margin: 4px 4px; }
+
+    .ctx-menu {
+      position: absolute;
+      width: 224px;
+      padding: 6px;
+      border-radius: 11px;
+      background: var(--cq-popover);
+      border: 1px solid var(--cq-rim);
+      box-shadow: 0 16px 38px rgba(0, 0, 0, 0.45);
+      backdrop-filter: blur(24px);
+      z-index: 50;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+    .ctx-menu.hidden { display: none; }
+    .ctx-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 9px;
+      border-radius: 7px;
+      font-size: 12.5px;
+      color: var(--cq-text);
+      text-align: left;
+    }
+    .ctx-item:hover { background: var(--cq-hover); }
+    .ctx-item.danger { color: var(--cq-danger); }
+    .ctx-kbd { font-size: 11px; color: var(--cq-dim); }
+
+    .toast-msg {
+      position: absolute;
+      bottom: 44px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 7px 14px;
+      border-radius: 99px;
+      background: var(--cq-popover);
+      border: 1px solid var(--cq-rim-bright);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+      font-size: 12px;
+      font-weight: 500;
+      z-index: 60;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 180ms ease;
+    }
+    .toast-msg.visible { opacity: 1; }
+  </style>
+</head>
+<body>
+  <div class="cq-root" id="cqRoot" data-theme="dark">
+    <div class="cq-stage">
+
+      <!-- PREVIEW CONTROL BAR (only for mockup review) -->
+      <div class="demo-bar">
+        <div class="demo-group">
+          <span class="demo-label">Thème</span>
+          <button class="demo-pill active" data-set-theme="dark">Coquille Sombre</button>
+          <button class="demo-pill" data-set-theme="light">Coquille Clair</button>
+          <button class="demo-pill" data-set-theme="hyperdrive">Hyperdrive</button>
+          <button class="demo-pill" data-set-theme="gold">Or Métallique</button>
+        </div>
+        <div class="demo-group">
+          <span class="demo-label">Mode</span>
+          <button class="demo-pill active" data-set-mode="tiled">Rangée (Capsule)</button>
+          <button class="demo-pill" data-set-mode="floating">Flottante (SSD)</button>
+          <button class="demo-pill" data-set-mode="portal">Portail FileChooser</button>
+        </div>
+        <div class="demo-group">
+          <button class="demo-pill" id="btnDemoTab">+ Onglet démo</button>
+        </div>
+      </div>
+
+      <!-- COQUILLE CAPSULE (visible when tiled/maximized) -->
+      <div class="cq-capsule-band" id="capsuleBand">
+        <div class="cq-capsule">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none">
+            <path d="M3 6.5A2.5 2.5 0 0 1 5.5 4h4.1l2 2.2h6.9A2.5 2.5 0 0 1 21 8.7v8.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5V6.5Z" fill="var(--cq-accent)"/>
+          </svg>
+          <span id="capsuleTitle">Fichiers</span>
+          <span style="width:4px"></span>
+          <button class="cq-cap-btn" title="Réduire">
+            <svg width="11" height="11" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2" fill="none"><path d="M5 12h14"/></svg>
+          </button>
+          <button class="cq-cap-btn" title="Restaurer">
+            <svg width="11" height="11" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none"><rect x="5" y="7" width="11" height="11" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-2"/></svg>
+          </button>
+          <button class="cq-cap-btn close" title="Fermer">
+            <svg width="11" height="11" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2" fill="none"><path d="m6 6 12 12M18 6 6 18"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- WINDOW FRAME -->
+      <div class="cq-window-wrap" id="windowWrap">
+
+        <!-- COMPOSITOR SSD TITLEBAR (only in floating / portal modes) -->
+        <div class="cq-ssd-titlebar hidden" id="ssdTitlebar">
+          <div class="cq-ssd-left">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+              <path d="M3 6.5A2.5 2.5 0 0 1 5.5 4h4.1l2 2.2h6.9A2.5 2.5 0 0 1 21 8.7v8.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5V6.5Z" fill="var(--cq-accent)"/>
+            </svg>
+            <span id="ssdTitle">Fichiers</span>
+            <span class="cq-ssd-sub" id="ssdSub">Téléchargements</span>
+          </div>
+          <div class="cq-ssd-controls">
+            <button class="cq-ssd-btn" title="Réduire">
+              <svg width="13" height="13" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none"><path d="M5 12h14"/></svg>
+            </button>
+            <button class="cq-ssd-btn" title="Agrandir">
+              <svg width="12" height="12" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none"><rect x="4" y="4" width="16" height="16" rx="2.5"/></svg>
+            </button>
+            <button class="cq-ssd-btn close" title="Fermer">
+              <svg width="13" height="13" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none"><path d="m6 6 12 12M18 6 6 18"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- MAIN APP LAYOUT -->
+        <div class="cq-app">
+
+          <!-- SIDEBAR -->
+          <aside class="cq-sidebar">
+            <div class="sb-header">
+              <button class="icon-btn" id="btnToggleSearch" title="Rechercher (Ctrl+F)">
+                <svg width="15" height="15" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20.5 20.5 16 16"/></svg>
+              </button>
+              <span class="sb-title">Fichiers</span>
+              <button class="icon-btn" id="btnNewTab" title="Nouvel onglet (Ctrl+T)">
+                <svg width="15" height="15" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+              </button>
+            </div>
+            <div class="sb-scroll" id="sidebarList"></div>
+          </aside>
+
+          <!-- MAIN CONTENT -->
+          <main class="cq-main">
+
+            <!-- TOOLBAR -->
+            <header class="cq-toolbar">
+              <div class="nav-btns">
+                <button class="icon-btn" id="btnBack" title="Précédent (bouton latéral souris)">
+                  <svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="m15 6-6 6 6 6"/></svg>
+                </button>
+                <button class="icon-btn" id="btnForward" title="Suivant (bouton latéral souris)">
+                  <svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+                </button>
+              </div>
+
+              <div class="path-wrap">
+                <div class="breadcrumb-pill" id="breadcrumbPill">
+                  <div class="crumb-segments" id="crumbSegments"></div>
+                  <input class="path-input hidden" id="pathInput" type="text" />
+                  <button class="crumb-menu-btn" id="btnEditPath" title="Modifier le chemin (Ctrl+L)">
+                    <svg width="13" height="13" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+                  </button>
+                </div>
+              </div>
+
+              <div class="view-controls">
+                <button class="group-chip" id="btnGroupChip" title="Changer le groupement">
+                  <svg width="13" height="13" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"><path d="M3 6h18M3 12h12M3 18h8"/></svg>
+                  <span>Grouper : <span class="chip-accent" id="groupChipLabel">Date</span></span>
+                </button>
+                <button class="icon-btn" id="btnToggleView" title="Basculer Liste / Grille">
+                  <svg id="viewIconSvg" width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>
+                  </svg>
+                </button>
+                <button class="icon-btn" id="btnViewMenu" title="Affichage, tri et groupement">
+                  <svg width="15" height="15" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
+
+                <!-- VIEW / GROUPING / SORT POPOVER -->
+                <div class="popover hidden" id="viewPopover">
+                  <div class="pop-section-title">Grouper par</div>
+                  <button class="pop-item" data-group="none"><span>Aucun</span><span class="check-mark"></span></button>
+                  <button class="pop-item" data-group="date"><span>Date de modification</span><span class="check-mark"></span></button>
+                  <button class="pop-item" data-group="type"><span>Type (Catégorie)</span><span class="check-mark"></span></button>
+                  <button class="pop-item" data-group="name"><span>Nom (Tranches A–Z)</span><span class="check-mark"></span></button>
+                  <button class="pop-item" data-group="size"><span>Taille</span><span class="check-mark"></span></button>
+                  <button class="pop-item" data-group="ext"><span>Extension</span><span class="check-mark"></span></button>
+                  <div class="pop-sep"></div>
+                  <div class="pop-section-title">Options</div>
+                  <button class="pop-item" id="optDirsFirst"><span>Dossiers en premier</span><span class="check-mark">✓</span></button>
+                  <button class="pop-item" id="optShowHidden"><span>Fichiers cachés</span><span class="check-mark"></span></button>
+                  <button class="pop-item" id="optExpandAll"><span>Tout déplier</span><span></span></button>
+                </div>
+              </div>
+            </header>
+
+            <!-- TABS BAR (auto-hidden when 1 tab) -->
+            <div class="cq-tabs hidden" id="tabsBar"></div>
+
+            <!-- SEARCH BAR -->
+            <div class="search-bar hidden" id="searchBar">
+              <div class="search-input-box">
+                <svg width="14" height="14" viewBox="0 0 24 24" stroke="var(--cq-muted)" stroke-width="2" fill="none"><circle cx="11" cy="11" r="7"/><path d="M20.5 20.5 16 16"/></svg>
+                <input id="searchInput" type="text" placeholder="Filtrer dans ce dossier…" />
+                <button class="icon-btn" id="btnCloseSearch" style="width:22px;height:22px">
+                  <svg width="12" height="12" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2"><path d="m6 6 12 12M18 6 6 18"/></svg>
+                </button>
+              </div>
+            </div>
+
+            <!-- CONTEXT BANNER (Trash or Portal prompt) -->
+            <div class="context-banner hidden" id="contextBanner"></div>
+
+            <!-- LIST COLUMN HEADERS -->
+            <div class="col-header" id="colHeader">
+              <button class="col-sort-btn active" data-sort="name">Nom <span class="sort-arrow">▲</span></button>
+              <button class="col-sort-btn right" data-sort="size">Taille <span class="sort-arrow"></span></button>
+              <button class="col-sort-btn right" data-sort="date">Dernière modification <span class="sort-arrow"></span></button>
+              <span></span>
+            </div>
+
+            <!-- SCROLLABLE FILE CONTENT -->
+            <div class="files-scroll" id="filesScroll"></div>
+
+            <!-- NORMAL STATUS BAR -->
+            <footer class="cq-statusbar" id="statusBar">
+              <span class="tabular" id="statusLeft">12 éléments</span>
+              <div style="display:flex;align-items:center;gap:12px">
+                <div class="transfer-pill" id="transferPill">
+                  <span>Extraction de archive-assets.tar.zst…</span>
+                  <div class="transfer-bar"><div class="transfer-fill"></div></div>
+                  <span class="tabular" style="color:var(--cq-muted)">64 %</span>
+                  <button id="btnCancelTransfer" style="color:var(--cq-muted);font-weight:700;padding:0 2px" title="Annuler">×</button>
+                </div>
+                <span class="tabular" id="statusRight">Libre : 342 Go</span>
+              </div>
+            </footer>
+
+            <!-- PORTAL FILECHOOSER BAR (visible in portal mode) -->
+            <footer class="portal-bar hidden" id="portalBar">
+              <div class="portal-field">
+                <label for="portalFilename">Nom :</label>
+                <input id="portalFilename" type="text" value="specification_design_coquille.md" />
+              </div>
+              <select class="portal-select" id="portalFilter">
+                <option value="all">Tous les fichiers (*)</option>
+                <option value="docs">Documents (*.md, *.pdf, *.html)</option>
+                <option value="images">Images (*.png, *.jpg, *.webp)</option>
+                <option value="archives">Archives (*.zip, *.tar.zst)</option>
+              </select>
+              <button class="btn-subtle" id="btnPortalCancel">Annuler</button>
+              <button class="btn-primary" id="btnPortalAccept">Enregistrer</button>
+            </footer>
+
+            <!-- RIGHT-CLICK CONTEXT MENU -->
+            <div class="ctx-menu hidden" id="ctxMenu"></div>
+
+            <!-- TOAST FEEDBACK -->
+            <div class="toast-msg" id="toastMsg"></div>
+          </main>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <script>
+    /* =========================================================================
+       DATA & VIRTUAL FILESYSTEM (reflecting Jimmy's real setup & Nautilus shot)
+       ========================================================================= */
+    const PLACES = [
+      // Section 1: Special
+      { id: "home", label: "Dossier personnel", icon: "home", section: 1 },
+      { id: "recent", label: "Récents", icon: "clock", section: 1 },
+      { id: "starred", label: "Favoris", icon: "star", section: 1 },
+      { id: "trash", label: "Corbeille", icon: "trash", section: 1 },
+      // Section 2: XDG & Bookmarks
+      { id: "documents", label: "Documents", icon: "doc", section: 2 },
+      { id: "music", label: "Musique", icon: "music", section: 2 },
+      { id: "pictures", label: "Images", icon: "image", section: 2 },
+      { id: "videos", label: "Vidéos", icon: "video", section: 2 },
+      { id: "projects", label: "Projets", icon: "folder", section: 2 },
+      { id: "downloads", label: "Téléchargements", icon: "download", section: 2 },
+      // Section 3: Volumes & Mounts from /etc/fstab + UDisks2
+      { id: "nas", label: "NAS", icon: "server", section: 3, mountable: true, mounted: false, fs: "nfs" },
+      { id: "umbrel", label: "Umbrel", icon: "server", section: 3, mountable: true, mounted: true, fs: "cifs" },
+      { id: "windows", label: "Windows", icon: "drive", section: 3, mountable: true, mounted: false, fs: "ntfs3" },
+      { id: "disk_d", label: "Disque D", icon: "drive", section: 3, mountable: true, mounted: true, fs: "ntfs3" },
+      { id: "gdrive", label: "Google Drive", icon: "cloud", section: 3, mountable: true, mounted: true, fs: "rclone" },
+      { id: "onedrive", label: "OneDrive", icon: "cloud", section: 3, mountable: true, mounted: false, fs: "rclone" },
+      { id: "vps", label: "VPS", icon: "server", section: 3, mountable: true, mounted: false, fs: "sshfs" },
+    ];
+
+    const NOW = new Date(2026, 10, 28, 16, 30); // 28 nov 2026 16:30
+    const dAgo = (days, h = 14, m = 20) => {
+      const d = new Date(NOW);
+      d.setDate(d.getDate() - days);
+      d.setHours(h, m, 0, 0);
+      return d;
+    };
+
+    const FS = {
+      downloads: {
+        crumbs: [{ id: "home", label: "Dossier personnel" }, { id: "downloads", label: "Téléchargements" }],
+        defaultGroup: "date",
+        defaultView: "list",
+        items: [
+          { id: "dl1", name: "coquille-assets-v2", isDir: true, size: 6, date: dAgo(0, 16, 12), cat: "Dossiers", ext: "", starred: false },
+          { id: "dl2", name: "maquette-dock-verre.png", isDir: false, size: 2_840_000, date: dAgo(0, 15, 48), cat: "Images", ext: ".png", starred: true },
+          { id: "dl3", name: "facture-fibre-novembre.pdf", isDir: false, size: 184_200, date: dAgo(0, 11, 5), cat: "Documents", ext: ".pdf", starred: false },
+          { id: "dl4", name: "reversal-icon-theme.tar.zst", isDir: false, size: 41_900_000, date: dAgo(1, 21, 34), cat: "Archives", ext: ".tar.zst", starred: false },
+          { id: "dl5", name: "benchmark-anno117.csv", isDir: false, size: 48_300, date: dAgo(1, 18, 10), cat: "Code et texte", ext: ".csv", starred: false },
+          { id: "dl6", name: "capture-raid-21-9.mkv", isDir: false, size: 642_000_000, date: dAgo(3, 22, 40), cat: "Vidéos", ext: ".mkv", starred: false },
+          { id: "dl7", name: "wallpaper-onyx-4k.webp", isDir: false, size: 5_120_000, date: dAgo(4, 14, 15), cat: "Images", ext: ".webp", starred: true },
+          { id: "dl8", name: "notes-architecture.md", isDir: false, size: 9_400, date: dAgo(12, 9, 22), cat: "Code et texte", ext: ".md", starred: false },
+          { id: "dl9", name: "sdk-wayland-1.23.zip", isDir: false, size: 14_500_000, date: dAgo(16, 17, 5), cat: "Archives", ext: ".zip", starred: false },
+          { id: "dl10", name: "ambiant-synthwave.flac", isDir: false, size: 34_800_000, date: dAgo(45, 20, 0), cat: "Audio", ext: ".flac", starred: false },
+          { id: "dl11", name: ".download-cache.json", isDir: false, size: 1_200, date: dAgo(2, 10, 0), cat: "Code et texte", ext: ".json", hidden: true, starred: false },
+        ]
+      },
+      nouveau_design: {
+        crumbs: [
+          { id: "home", label: "Dossier personnel" },
+          { id: "projects", label: "Projets" },
+          { id: "kama", label: "kama-shell-5" },
+          { id: "docs", label: "docs" },
+          { id: "nouveau_design", label: "nouveau_design" },
+        ],
+        defaultGroup: "none",
+        defaultView: "list",
+        items: [
+          { id: "nd1", name: "coquille_desktop_shell.html", isDir: false, size: 92_300, date: dAgo(0, 16, 18), cat: "Code et texte", ext: ".html", starred: true },
+          { id: "nd2", name: "specification_design_coquille.md", isDir: false, size: 12_600, date: dAgo(0, 16, 17), cat: "Code et texte", ext: ".md", starred: false },
+          { id: "nd3", name: "coquille_files.html", isDir: false, size: 42_100, date: dAgo(0, 16, 30), cat: "Code et texte", ext: ".html", starred: true },
+        ]
+      },
+      projects: {
+        crumbs: [{ id: "home", label: "Dossier personnel" }, { id: "projects", label: "Projets" }],
+        defaultGroup: "type",
+        defaultView: "list",
+        items: [
+          { id: "pr1", name: "kama-shell-5", isDir: true, size: 14, date: dAgo(0, 16, 25), cat: "Dossiers", ext: "", starred: true, opens: "nouveau_design" },
+          { id: "pr2", name: "kama-foundry", isDir: true, size: 9, date: dAgo(1, 19, 10), cat: "Dossiers", ext: "", starred: false },
+          { id: "pr3", name: "dotfiles-cachyos", isDir: true, size: 22, date: dAgo(6, 11, 30), cat: "Dossiers", ext: "", starred: false },
+          { id: "pr4", name: "Cargo.toml", isDir: false, size: 2_450, date: dAgo(0, 14, 10), cat: "Code et texte", ext: ".toml", starred: false },
+          { id: "pr5", name: "deploy-vps.sh", isDir: false, size: 4_120, date: dAgo(3, 18, 45), cat: "Code et texte", ext: ".sh", starred: false },
+          { id: "pr6", name: ".env.local", isDir: false, size: 512, date: dAgo(5, 10, 12), cat: "Code et texte", ext: ".local", hidden: true, starred: false },
+        ]
+      },
+      pictures: {
+        crumbs: [{ id: "home", label: "Dossier personnel" }, { id: "pictures", label: "Images" }],
+        defaultGroup: "date",
+        defaultView: "grid",
+        items: [
+          { id: "pic1", name: "Fonds d'écran", isDir: true, size: 18, date: dAgo(0, 12, 0), cat: "Dossiers", ext: "", starred: false },
+          { id: "pic2", name: "Captures coquille", isDir: true, size: 32, date: dAgo(0, 15, 30), cat: "Dossiers", ext: "", starred: true },
+          { id: "pic3", name: "nautilus-reference.png", isDir: false, size: 1_240_000, date: dAgo(0, 16, 20), cat: "Images", ext: ".png", starred: false },
+          { id: "pic4", name: "glass-dark-3440x1440.png", isDir: false, size: 4_820_000, date: dAgo(1, 20, 15), cat: "Images", ext: ".png", starred: true },
+          { id: "pic5", name: "glass-light-3440x1440.png", isDir: false, size: 4_150_000, date: dAgo(1, 20, 14), cat: "Images", ext: ".png", starred: false },
+          { id: "pic6", name: "dock-horizontal-4k.png", isDir: false, size: 2_310_000, date: dAgo(5, 17, 40), cat: "Images", ext: ".png", starred: false },
+          { id: "pic7", name: "avatar-jimmy.webp", isDir: false, size: 320_000, date: dAgo(24, 11, 20), cat: "Images", ext: ".webp", starred: false },
+        ]
+      },
+      home: {
+        crumbs: [{ id: "home", label: "Dossier personnel" }],
+        defaultGroup: "none",
+        defaultView: "list",
+        items: [
+          { id: "h1", name: "Documents", isDir: true, size: 12, date: dAgo(1, 14, 0), cat: "Dossiers", ext: "", opens: "documents" },
+          { id: "h2", name: "Images", isDir: true, size: 7, date: dAgo(0, 16, 20), cat: "Dossiers", ext: "", opens: "pictures" },
+          { id: "h3", name: "Projets", isDir: true, size: 6, date: dAgo(0, 16, 25), cat: "Dossiers", ext: "", opens: "projects" },
+          { id: "h4", name: "Téléchargements", isDir: true, size: 11, date: dAgo(0, 16, 12), cat: "Dossiers", ext: "", opens: "downloads" },
+          { id: "h5", name: ".config", isDir: true, size: 48, date: dAgo(0, 15, 0), cat: "Dossiers", ext: "", hidden: true },
+          { id: "h6", name: ".zshrc", isDir: false, size: 3_420, date: dAgo(9, 18, 0), cat: "Code et texte", ext: ".zshrc", hidden: true },
+        ]
+      },
+      documents: {
+        crumbs: [{ id: "home", label: "Dossier personnel" }, { id: "documents", label: "Documents" }],
+        defaultGroup: "type",
+        defaultView: "list",
+        items: [
+          { id: "doc1", name: "Administratif", isDir: true, size: 8, date: dAgo(4, 9, 0), cat: "Dossiers", ext: "" },
+          { id: "doc2", name: "Contrat-2026.pdf", isDir: false, size: 420_000, date: dAgo(2, 11, 15), cat: "Documents", ext: ".pdf", starred: true },
+          { id: "doc3", name: "Roadmap-coquille.md", isDir: false, size: 18_200, date: dAgo(0, 14, 40), cat: "Code et texte", ext: ".md", starred: false },
+        ]
+      },
+      trash: {
+        crumbs: [{ id: "trash", label: "Corbeille" }],
+        defaultGroup: "date",
+        defaultView: "list",
+        items: [
+          { id: "tr1", name: "prototype_shell_kama_titan_21_9.html", isDir: false, size: 81_400, date: dAgo(0, 15, 10), cat: "Code et texte", ext: ".html", origin: "~/Projets/kama-shell-5/docs/nouveau_design" },
+          { id: "tr2", name: "old-shader-backup.frag", isDir: false, size: 6_200, date: dAgo(2, 19, 30), cat: "Code et texte", ext: ".frag", origin: "~/Projets/kama-shell-5/crates/compositor" },
+        ]
+      },
+      umbrel: {
+        crumbs: [{ id: "umbrel", label: "Umbrel" }],
+        defaultGroup: "type",
+        defaultView: "list",
+        items: [
+          { id: "um1", name: "Backups", isDir: true, size: 5, date: dAgo(0, 4, 0), cat: "Dossiers", ext: "" },
+          { id: "um2", name: "Media", isDir: true, size: 24, date: dAgo(2, 21, 0), cat: "Dossiers", ext: "" },
+          { id: "um3", name: "nextcloud-export.tar.gz", isDir: false, size: 1_450_000_000, date: dAgo(5, 3, 12), cat: "Archives", ext: ".tar.gz" },
+        ]
+      },
+      disk_d: {
+        crumbs: [{ id: "disk_d", label: "Disque D" }],
+        defaultGroup: "type",
+        defaultView: "list",
+        items: [
+          { id: "dd1", name: "SteamLibrary", isDir: true, size: 19, date: dAgo(0, 12, 30), cat: "Dossiers", ext: "" },
+          { id: "dd2", name: "Captures-Jeux", isDir: true, size: 41, date: dAgo(1, 23, 10), cat: "Dossiers", ext: "" },
+        ]
+      },
+      gdrive: {
+        crumbs: [{ id: "gdrive", label: "Google Drive" }],
+        defaultGroup: "date",
+        defaultView: "list",
+        items: [
+          { id: "gd1", name: "Partages", isDir: true, size: 6, date: dAgo(1, 10, 20), cat: "Dossiers", ext: "" },
+          { id: "gd2", name: "Presentation-Produit.pdf", isDir: false, size: 3_420_000, date: dAgo(0, 9, 45), cat: "Documents", ext: ".pdf", starred: true },
+        ]
+      }
+    };
+
+    /* =========================================================================
+       STATE
+       ========================================================================= */
+    const state = {
+      theme: "dark",
+      mode: "tiled", // tiled | floating | portal
+      tabs: [
+        { id: 1, loc: "downloads", history: ["downloads"], histIdx: 0, selected: new Set(["dl2"]), collapsed: new Set() }
+      ],
+      activeTabId: 1,
+      nextTabId: 2,
+      // Per-folder overrides (like Dolphin / Windows Explorer)
+      folderPrefs: {
+        downloads: { groupBy: "date", view: "list" },
+        nouveau_design: { groupBy: "none", view: "list" },
+        pictures: { groupBy: "date", view: "grid" },
+      },
+      defaultGroupBy: "date",
+      defaultView: "list",
+      sortBy: "name",
+      sortAsc: true,
+      dirsFirst: true,
+      showHidden: false,
+      searchOpen: false,
+      searchQuery: "",
+      editingPath: false,
+      viewMenuOpen: false,
+      portalFilter: "all",
+    };
+
+    const activeTab = () => state.tabs.find(t => t.id === state.activeTabId);
+    const getLocPrefs = (loc) => {
+      if (!state.folderPrefs[loc]) {
+        const meta = FS[loc];
+        state.folderPrefs[loc] = {
+          groupBy: meta?.defaultGroup ?? state.defaultGroupBy,
+          view: meta?.defaultView ?? state.defaultView,
+        };
+      }
+      return state.folderPrefs[loc];
+    };
+
+    /* =========================================================================
+       PURE GROUPING & FORMATTING LOGIC (mirrors model/grouping.rs)
+       ========================================================================= */
+    const GROUP_LABELS = {
+      none: "Aucun",
+      date: "Date",
+      type: "Type",
+      name: "Nom",
+      size: "Taille",
+      ext: "Extension",
+    };
+
+    function allItems() {
+      return Object.values(FS).flatMap(dir => dir.items);
+    }
+
+    function getItemsForLocation(loc) {
+      if (loc === "starred") {
+        return allItems().filter(i => i.starred);
+      }
+      if (loc === "recent") {
+        return allItems().filter(i => !i.isDir && !i.hidden).sort((a, b) => b.date - a.date).slice(0, 10);
+      }
+      if (FS[loc]) return FS[loc].items;
+      // Dynamically mounted share fallback
+      return [
+        { id: loc + "_1", name: "Partage-Principal", isDir: true, size: 8, date: dAgo(0, 13, 0), cat: "Dossiers", ext: "" },
+        { id: loc + "_2", name: "README.md", isDir: false, size: 4_200, date: dAgo(2, 16, 10), cat: "Code et texte", ext: ".md" },
+      ];
+    }
+
+    function dateBucket(date) {
+      const startToday = new Date(NOW.getFullYear(), NOW.getMonth(), NOW.getDate());
+      const diffDays = Math.floor((startToday - new Date(date.getFullYear(), date.getMonth(), date.getDate())) / 86400000);
+      if (diffDays <= 0) return { order: 0, key: "today", label: "Aujourd'hui" };
+      if (diffDays === 1) return { order: 1, key: "yesterday", label: "Hier" };
+      if (diffDays <= 7) return { order: 2, key: "week", label: "Cette semaine" };
+      if (diffDays <= 30) return { order: 3, key: "month", label: "Ce mois-ci" };
+      return { order: 4, key: "older", label: "Plus ancien" };
+    }
+
+    function sizeBucket(item) {
+      if (item.isDir) return { order: 0, key: "dirs", label: "Dossiers" };
+      const s = item.size;
+      if (s === 0) return { order: 1, key: "empty", label: "Vide (0 o)" };
+      if (s < 100_000) return { order: 2, key: "tiny", label: "Minuscule (< 100 Ko)" };
+      if (s < 1_000_000) return { order: 3, key: "small", label: "Petit (100 Ko – 1 Mo)" };
+      if (s < 100_000_000) return { order: 4, key: "medium", label: "Moyen (1 – 100 Mo)" };
+      return { order: 5, key: "large", label: "Grand (> 100 Mo)" };
+    }
+
+    function nameBucket(item) {
+      if (item.isDir && state.dirsFirst) return { order: 0, key: "dirs", label: "Dossiers" };
+      const ch = item.name.replace(/^\./, "").charAt(0).toUpperCase();
+      if (ch >= "0" && ch <= "9") return { order: 1, key: "0-9", label: "0 – 9" };
+      if (ch >= "A" && ch <= "H") return { order: 2, key: "A-H", label: "A – H" };
+      if (ch >= "I" && ch <= "P") return { order: 3, key: "I-P", label: "I – P" };
+      if (ch >= "Q" && ch <= "Z") return { order: 4, key: "Q-Z", label: "Q – Z" };
+      return { order: 5, key: "sym", label: "Symboles" };
+    }
+
+    const CAT_ORDER = ["Dossiers", "Images", "Documents", "Code et texte", "Archives", "Vidéos", "Audio", "Autres"];
+
+    function groupItems(items, groupBy) {
+      const sorted = [...items].sort((a, b) => {
+        if (state.dirsFirst && a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+        let cmp = 0;
+        if (state.sortBy === "name") cmp = a.name.localeCompare(b.name, "fr", { numeric: true, sensitivity: "base" });
+        else if (state.sortBy === "size") cmp = a.size - b.size;
+        else if (state.sortBy === "date") cmp = a.date - b.date;
+        return state.sortAsc ? cmp : -cmp;
+      });
+
+      if (groupBy === "none") {
+        return [{ key: "_all", label: null, order: 0, items: sorted }];
+      }
+
+      const map = new Map();
+      for (const item of sorted) {
+        let bucket;
+        if (groupBy === "date") bucket = dateBucket(item.date);
+        else if (groupBy === "type") {
+          const idx = CAT_ORDER.indexOf(item.cat);
+          bucket = { order: idx === -1 ? 99 : idx, key: item.cat, label: item.cat };
+        } else if (groupBy === "size") bucket = sizeBucket(item);
+        else if (groupBy === "name") bucket = nameBucket(item);
+        else if (groupBy === "ext") {
+          if (item.isDir) bucket = { order: 0, key: "dirs", label: "Dossiers" };
+          else {
+            const e = item.ext || "Sans extension";
+            bucket = { order: 1, key: e, label: e.toUpperCase() };
+          }
+        }
+        if (!map.has(bucket.key)) {
+          map.set(bucket.key, { ...bucket, items: [] });
+        }
+        map.get(bucket.key).items.push(item);
+      }
+
+      return [...map.values()].sort((a, b) => a.order - b.order || a.label.localeCompare(b.label, "fr"));
+    }
+
+    function formatSize(item) {
+      if (item.isDir) return `${item.size} élém.`;
+      const b = item.size;
+      if (b < 1000) return `${b} o`;
+      if (b < 1_000_000) return `${(b / 1000).toFixed(1).replace(".", ",")} Ko`;
+      if (b < 1_000_000_000) return `${(b / 1_000_000).toFixed(1).replace(".", ",")} Mo`;
+      return `${(b / 1_000_000_000).toFixed(2).replace(".", ",")} Go`;
+    }
+
+    function formatDate(d) {
+      const hh = String(d.getHours()).padStart(2, "0");
+      const mm = String(d.getMinutes()).padStart(2, "0");
+      const b = dateBucket(d);
+      if (b.key === "today") return `Aujourd'hui, ${hh}:${mm}`;
+      if (b.key === "yesterday") return `Hier, ${hh}:${mm}`;
+      return d.toLocaleDateString("fr-FR", { day: "numeric", month: "short" }) + `, ${hh}:${mm}`;
+    }
+
+    /* =========================================================================
+       ICONS (Coquille glyphs + Reversal-inspired colorful MIME icons)
+       ========================================================================= */
+    function placeIconSvg(type) {
+      const common = 'width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"';
+      switch (type) {
+        case "home": return `<svg ${common}><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/></svg>`;
+        case "clock": return `<svg ${common}><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`;
+        case "star": return `<svg ${common}><polygon points="12 2.5 15 8.6 21.7 9.6 16.8 14.3 18 21 12 17.8 6 21 7.2 14.3 2.3 9.6 9 8.6 12 2.5"/></svg>`;
+        case "trash": return `<svg ${common}><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>`;
+        case "doc": return `<svg ${common}><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>`;
+        case "music": return `<svg ${common}><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>`;
+        case "image": return `<svg ${common}><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="m21 15-5-5L5 20"/></svg>`;
+        case "video": return `<svg ${common}><rect x="2" y="5" width="15" height="14" rx="2"/><path d="m17 9 5-3v12l-5-3"/></svg>`;
+        case "download": return `<svg ${common}><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 20h16"/></svg>`;
+        case "server": return `<svg ${common}><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><circle cx="7" cy="7.5" r=".7" fill="currentColor"/><circle cx="7" cy="16.5" r=".7" fill="currentColor"/></svg>`;
+        case "drive": return `<svg ${common}><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3 14h18"/><circle cx="17" cy="16.5" r=".8" fill="currentColor"/></svg>`;
+        case "cloud": return `<svg ${common}><path d="M6.5 19h11a4.5 4.5 0 0 0 .9-8.9A6 6 0 0 0 6.8 8.3 4 4 0 0 0 6.5 19Z"/></svg>`;
+        default: return `<svg ${common}><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>`;
+      }
+    }
+
+    function fileMimeIcon(item, size) {
+      if (item.isDir) {
+        return `<svg width="${size}" height="${size}" viewBox="0 0 32 32" fill="none">
+          <path d="M3 8.5A3.5 3.5 0 0 1 6.5 5h5.8l2.7 3h10.5A3.5 3.5 0 0 1 29 11.5v12A3.5 3.5 0 0 1 25.5 27h-19A3.5 3.5 0 0 1 3 23.5v-15Z" fill="var(--cq-accent)" opacity="0.9"/>
+          <path d="M3 12.5A2.5 2.5 0 0 1 5.5 10h21a2.5 2.5 0 0 1 2.5 2.5v11A3.5 3.5 0 0 1 25.5 27h-19A3.5 3.5 0 0 1 3 23.5v-11Z" fill="var(--cq-accent)"/>
+          <path d="M5.5 10h21" stroke="rgba(255,255,255,0.35)" stroke-width="1"/>
+        </svg>`;
+      }
+      let badgeColor = "#64748b", tag = "DOC";
+      if (item.ext === ".html") { badgeColor = "#3b82f6"; tag = "HTML"; }
+      else if (item.ext === ".md") { badgeColor = "#8b5cf6"; tag = "MD"; }
+      else if (item.ext === ".pdf") { badgeColor = "#ef4444"; tag = "PDF"; }
+      else if (item.cat === "Images") { badgeColor = "#10b981"; tag = "IMG"; }
+      else if (item.cat === "Archives") { badgeColor = "#f59e0b"; tag = "ZIP"; }
+      else if (item.cat === "Vidéos") { badgeColor = "#ec4899"; tag = "VID"; }
+      else if (item.cat === "Audio") { badgeColor = "#06b6d4"; tag = "AUD"; }
+      else if ([".toml", ".sh", ".csv", ".json", ".frag"].includes(item.ext)) { badgeColor = "#6366f1"; tag = "SRC"; }
+
+      return `<svg width="${size}" height="${size}" viewBox="0 0 32 32" fill="none">
+        <path d="M7 4.5A2.5 2.5 0 0 1 9.5 2h9.2L25 8.3v19.2a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 7 27.5v-23Z" fill="rgba(255,255,255,0.92)"/>
+        <path d="M18.7 2v4.8A1.5 1.5 0 0 0 20.2 8.3H25L18.7 2Z" fill="rgba(160,170,195,0.45)"/>
+        <rect x="9" y="16" width="14" height="8.5" rx="2.5" fill="${badgeColor}"/>
+        <text x="16" y="22.1" text-anchor="middle" font-size="5.6" font-weight="700" fill="#fff" font-family="Figtree, sans-serif">${tag}</text>
+      </svg>`;
+    }
+
+    /* =========================================================================
+       NAVIGATION & INTERACTIONS
+       ========================================================================= */
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById("toastMsg");
+      el.textContent = msg;
+      el.classList.add("visible");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove("visible"), 2200);
+    }
+
+    function navigateTo(loc, push = true) {
+      const place = PLACES.find(p => p.id === loc);
+      if (place && place.mountable && !place.mounted) {
+        place.mounting = true;
+        renderSidebar();
+        showToast(`Montage de ${place.label} (${place.fs})…`);
+        setTimeout(() => {
+          place.mounting = false;
+          place.mounted = true;
+          navigateTo(loc, true);
+          showToast(`${place.label} monté`);
+        }, 480);
+        return;
+      }
+
+      const tab = activeTab();
+      if (push && tab.loc !== loc) {
+        tab.history = tab.history.slice(0, tab.histIdx + 1);
+        tab.history.push(loc);
+        tab.histIdx = tab.history.length - 1;
+      }
+      tab.loc = loc;
+      tab.selected.clear();
+      state.editingPath = false;
+      render();
+    }
+
+    function openNewTab(loc) {
+      const id = state.nextTabId++;
+      state.tabs.push({ id, loc, history: [loc], histIdx: 0, selected: new Set(), collapsed: new Set() });
+      state.activeTabId = id;
+      render();
+    }
+
+    function closeTab(id) {
+      if (state.tabs.length <= 1) return;
+      const idx = state.tabs.findIndex(t => t.id === id);
+      state.tabs.splice(idx, 1);
+      if (state.activeTabId === id) {
+        state.activeTabId = state.tabs[Math.max(0, idx - 1)].id;
+      }
+      render();
+    }
+
+    /* =========================================================================
+       RENDER FUNCTIONS
+       ========================================================================= */
+    function renderSidebar() {
+      const container = document.getElementById("sidebarList");
+      const curLoc = activeTab().loc;
+      const starredCount = allItems().filter(i => i.starred).length;
+      const trashCount = FS.trash.items.length;
+
+      let html = "";
+      let lastSection = 1;
+      for (const p of PLACES) {
+        if (p.section !== lastSection) {
+          html += `<div class="sb-sep"></div>`;
+          lastSection = p.section;
+        }
+        const isActive = curLoc === p.id || (p.id === "projects" && curLoc === "nouveau_design");
+        let right = "";
+        if (p.id === "starred" && starredCount > 0) right = `<span class="sb-badge tabular">${starredCount}</span>`;
+        else if (p.id === "trash" && trashCount > 0) right = `<span class="sb-badge tabular">${trashCount}</span>`;
+        else if (p.mountable && p.mounted) {
+          right = `<span class="sb-eject" data-eject="${p.id}" title="Éjecter ${p.label}">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M12 5 5 14h14L12 5Zm-7 12h14v2H5v-2Z"/></svg>
+          </span>`;
+        } else if (p.mountable && !p.mounted) {
+          right = p.mounting ? `<span class="sb-badge">…</span>` : `<span class="sb-mount-dot" title="Non monté — cliquer pour monter"></span>`;
+        }
+
+        html += `<button class="sb-item ${isActive ? "active" : ""} ${p.mounting ? "mounting" : ""}" data-place="${p.id}">
+          ${placeIconSvg(p.icon)}
+          <span class="sb-item-label">${p.label}</span>
+          ${right}
+        </button>`;
+      }
+      container.innerHTML = html;
+
+      container.querySelectorAll(".sb-item").forEach(btn => {
+        btn.addEventListener("click", (e) => {
+          const eject = e.target.closest("[data-eject]");
+          if (eject) {
+            e.stopPropagation();
+            const pl = PLACES.find(x => x.id === eject.dataset.eject);
+            if (pl) {
+              pl.mounted = false;
+              showToast(`${pl.label} éjecté en toute sécurité`);
+              if (activeTab().loc === pl.id) navigateTo("home", true);
+              else renderSidebar();
+            }
+            return;
+          }
+          navigateTo(btn.dataset.place, true);
+        });
+        btn.addEventListener("auxclick", (e) => {
+          if (e.button === 1) openNewTab(btn.dataset.place);
+        });
+      });
+    }
+
+    function renderToolbar() {
+      const tab = activeTab();
+      const prefs = getLocPrefs(tab.loc);
+      document.getElementById("btnBack").disabled = tab.histIdx <= 0;
+      document.getElementById("btnForward").disabled = tab.histIdx >= tab.history.length - 1;
+
+      const crumbs = FS[tab.loc]?.crumbs || [{ id: tab.loc, label: PLACES.find(p => p.id === tab.loc)?.label || tab.loc }];
+      const segEl = document.getElementById("crumbSegments");
+      const inputEl = document.getElementById("pathInput");
+
+      if (state.editingPath) {
+        segEl.classList.add("hidden");
+        inputEl.classList.remove("hidden");
+        inputEl.value = "/" + crumbs.map(c => c.label).join("/");
+        setTimeout(() => { inputEl.focus(); inputEl.select(); }, 10);
+      } else {
+        segEl.classList.remove("hidden");
+        inputEl.classList.add("hidden");
+        segEl.innerHTML = crumbs.map((c, idx) => {
+          const isLast = idx === crumbs.length - 1;
+          const homeSvg = idx === 0 && c.id === "home"
+            ? `<svg width="13" height="13" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>`
+            : "";
+          return `${idx > 0 ? `<span class="crumb-slash">/</span>` : ""}
+            <button class="crumb-btn ${isLast ? "current" : ""}" data-crumb="${c.id}">${homeSvg}<span>${c.label}</span></button>`;
+        }).join("");
+        segEl.querySelectorAll(".crumb-btn").forEach(b => {
+          b.addEventListener("click", () => {
+            if (FS[b.dataset.crumb] || PLACES.some(p => p.id === b.dataset.crumb)) {
+              navigateTo(b.dataset.crumb, true);
+            }
+          });
+        });
+      }
+
+      document.getElementById("groupChipLabel").textContent = GROUP_LABELS[prefs.groupBy];
+      document.getElementById("ssdSub").textContent = crumbs[crumbs.length - 1].label;
+      document.getElementById("capsuleTitle").textContent = `Fichiers — ${crumbs[crumbs.length - 1].label}`;
+
+      // View toggle icon
+      const iconSvg = document.getElementById("viewIconSvg");
+      if (prefs.view === "list") {
+        iconSvg.innerHTML = `<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>`;
+      } else {
+        iconSvg.innerHTML = `<path d="M4 6h16M4 12h16M4 18h16"/>`;
+      }
+
+      // Popover active states
+      const pop = document.getElementById("viewPopover");
+      pop.classList.toggle("hidden", !state.viewMenuOpen);
+      pop.querySelectorAll("[data-group]").forEach(btn => {
+        const active = btn.dataset.group === prefs.groupBy;
+        btn.classList.toggle("active", active);
+        btn.querySelector(".check-mark").textContent = active ? "✓" : "";
+      });
+      document.querySelector("#optDirsFirst .check-mark").textContent = state.dirsFirst ? "✓" : "";
+      document.querySelector("#optShowHidden .check-mark").textContent = state.showHidden ? "✓" : "";
+    }
+
+    function renderTabs() {
+      const bar = document.getElementById("tabsBar");
+      if (state.tabs.length <= 1) {
+        bar.classList.add("hidden");
+        return;
+      }
+      bar.classList.remove("hidden");
+      bar.innerHTML = state.tabs.map(t => {
+        const crumbs = FS[t.loc]?.crumbs;
+        const label = crumbs ? crumbs[crumbs.length - 1].label : (PLACES.find(p => p.id === t.loc)?.label || t.loc);
+        return `<div class="cq-tab ${t.id === state.activeTabId ? "active" : ""}" data-tab="${t.id}">
+          <span class="cq-tab-title">${label}</span>
+          <button class="cq-tab-close" data-close-tab="${t.id}">×</button>
+        </div>`;
+      }).join("") + `<button class="icon-btn" id="btnTabsAdd" style="width:24px;height:24px" title="Nouvel onglet">+</button>`;
+
+      bar.querySelectorAll(".cq-tab").forEach(el => {
+        el.addEventListener("click", (e) => {
+          const close = e.target.closest("[data-close-tab]");
+          if (close) { closeTab(Number(close.dataset.closeTab)); return; }
+          state.activeTabId = Number(el.dataset.tab);
+          render();
+        });
+      });
+      document.getElementById("btnTabsAdd").addEventListener("click", () => openNewTab("nouveau_design"));
+    }
+
+    function renderBanner() {
+      const banner = document.getElementById("contextBanner");
+      const tab = activeTab();
+      if (state.mode === "portal") {
+        banner.classList.remove("hidden");
+        banner.innerHTML = `<span><strong>Enregistrer un fichier</strong> <span style="color:var(--cq-muted)">· demandé par Firefox (portail XDG FileChooser)</span></span>
+          <span style="color:var(--cq-accent);font-size:11.5px;font-weight:600">coquille-files --portal</span>`;
+      } else if (tab.loc === "trash") {
+        banner.classList.remove("hidden");
+        banner.innerHTML = `<span>Éléments dans la corbeille — cliquez droit pour restaurer à l'emplacement d'origine.</span>
+          <button class="btn-danger" id="btnEmptyTrash">Vider la corbeille</button>`;
+        document.getElementById("btnEmptyTrash").addEventListener("click", () => {
+          FS.trash.items = [];
+          showToast("Corbeille vidée");
+          render();
+        });
+      } else {
+        banner.classList.add("hidden");
+      }
+    }
+
+    function matchesPortalFilter(item) {
+      if (state.mode !== "portal" || item.isDir) return true;
+      if (state.portalFilter === "docs") return [".md", ".pdf", ".html"].includes(item.ext);
+      if (state.portalFilter === "images") return item.cat === "Images";
+      if (state.portalFilter === "archives") return item.cat === "Archives";
+      return true;
+    }
+
+    function renderFiles() {
+      const tab = activeTab();
+      const prefs = getLocPrefs(tab.loc);
+      const colHeader = document.getElementById("colHeader");
+      colHeader.classList.toggle("hidden", prefs.view !== "list");
+
+      // Update sort header arrows
+      colHeader.querySelectorAll(".col-sort-btn").forEach(btn => {
+        const active = btn.dataset.sort === state.sortBy;
+        btn.classList.toggle("active", active);
+        btn.querySelector(".sort-arrow").textContent = active ? (state.sortAsc ? "▲" : "▼") : "";
+      });
+
+      let items = getItemsForLocation(tab.loc);
+      if (!state.showHidden) items = items.filter(i => !i.hidden);
+      if (state.searchQuery.trim()) {
+        const q = state.searchQuery.trim().toLowerCase();
+        items = items.filter(i => i.name.toLowerCase().includes(q));
+      }
+      items = items.filter(matchesPortalFilter);
+
+      const groups = groupItems(items, prefs.groupBy);
+      const scroll = document.getElementById("filesScroll");
+
+      if (items.length === 0) {
+        scroll.innerHTML = `<div class="empty-state">
+          <svg width="36" height="36" viewBox="0 0 24 24" stroke="var(--cq-dim)" stroke-width="1.5" fill="none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>
+          <div>Aucun élément à afficher</div>
+        </div>`;
+      } else {
+        scroll.innerHTML = groups.map(g => {
+          const collapsed = g.label && tab.collapsed.has(g.key);
+          const headerHtml = g.label ? `
+            <div class="group-header" data-group-toggle="${g.key}">
+              <span class="group-chevron">
+                <svg width="12" height="12" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>
+              </span>
+              <span class="group-title">${g.label}</span>
+              <button class="group-count tabular" data-group-select="${g.key}" title="Sélectionner tout le groupe">${g.items.length}</button>
+              <span class="group-line"></span>
+            </div>` : "";
+
+          let bodyHtml = "";
+          if (prefs.view === "list") {
+            bodyHtml = g.items.map(item => {
+              const sel = tab.selected.has(item.id);
+              const starFill = item.starred ? "currentColor" : "none";
+              const originHint = item.origin ? `<span class="file-meta-sub">${item.origin}</span>` : "";
+              return `<div class="list-row ${sel ? "selected" : ""}" data-id="${item.id}">
+                <div class="list-name-cell">
+                  <span class="file-icon-sm">${fileMimeIcon(item, 22)}</span>
+                  <span class="file-name">${item.name}</span>
+                  ${originHint}
+                </div>
+                <span class="list-size tabular">${formatSize(item)}</span>
+                <span class="list-date tabular">${formatDate(item.date)}</span>
+                <button class="star-btn ${item.starred ? "starred" : ""}" data-star="${item.id}" title="Favori">
+                  <svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9" fill="${starFill}"><polygon points="12 2.5 15 8.6 21.7 9.6 16.8 14.3 18 21 12 17.8 6 21 7.2 14.3 2.3 9.6 9 8.6 12 2.5"/></svg>
+                </button>
+              </div>`;
+            }).join("");
+          } else {
+            bodyHtml = `<div class="grid-wrap">` + g.items.map(item => {
+              const sel = tab.selected.has(item.id);
+              const starFill = item.starred ? "currentColor" : "none";
+              return `<div class="grid-tile ${sel ? "selected" : ""}" data-id="${item.id}">
+                <button class="grid-star ${item.starred ? "starred" : ""}" data-star="${item.id}" title="Favori">
+                  <svg width="13" height="13" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9" fill="${starFill}"><polygon points="12 2.5 15 8.6 21.7 9.6 16.8 14.3 18 21 12 17.8 6 21 7.2 14.3 2.3 9.6 9 8.6 12 2.5"/></svg>
+                </button>
+                <span class="file-icon-lg">${fileMimeIcon(item, 44)}</span>
+                <span class="grid-name">${item.name}</span>
+                <span class="grid-sub tabular">${formatSize(item)}</span>
+              </div>`;
+            }).join("") + `</div>`;
+          }
+
+          return `<section class="file-group ${collapsed ? "collapsed" : ""}">${headerHtml}<div class="group-body">${bodyHtml}</div></section>`;
+        }).join("");
+
+        // Group toggle & select
+        scroll.querySelectorAll("[data-group-toggle]").forEach(h => {
+          h.addEventListener("click", (e) => {
+            const selBtn = e.target.closest("[data-group-select]");
+            const key = h.dataset.groupToggle;
+            if (selBtn) {
+              e.stopPropagation();
+              const grp = groups.find(x => x.key === key);
+              if (grp) {
+                tab.selected = new Set(grp.items.map(i => i.id));
+                showToast(`${grp.items.length} élément(s) sélectionné(s) dans « ${grp.label} »`);
+                renderFiles();
+                renderStatus();
+              }
+              return;
+            }
+            if (tab.collapsed.has(key)) tab.collapsed.delete(key);
+            else tab.collapsed.add(key);
+            renderFiles();
+          });
+        });
+
+        // Row / Tile clicks
+        scroll.querySelectorAll("[data-id]").forEach(el => {
+          const item = items.find(i => i.id === el.dataset.id);
+          el.addEventListener("click", (e) => {
+            const starBtn = e.target.closest("[data-star]");
+            if (starBtn) {
+              e.stopPropagation();
+              item.starred = !item.starred;
+              renderSidebar();
+              renderFiles();
+              showToast(item.starred ? `Ajouté aux favoris` : `Retiré des favoris`);
+              return;
+            }
+            if (e.ctrlKey || e.metaKey) {
+              if (tab.selected.has(item.id)) tab.selected.delete(item.id);
+              else tab.selected.add(item.id);
+            } else {
+              tab.selected = new Set([item.id]);
+            }
+            if (state.mode === "portal" && !item.isDir) {
+              document.getElementById("portalFilename").value = item.name;
+            }
+            renderFiles();
+            renderStatus();
+          });
+
+          el.addEventListener("dblclick", () => {
+            if (item.isDir) {
+              navigateTo(item.opens || "nouveau_design", true);
+            } else {
+              showToast(`Ouverture de ${item.name}`);
+            }
+          });
+
+          el.addEventListener("contextmenu", (e) => {
+            e.preventDefault();
+            if (!tab.selected.has(item.id)) {
+              tab.selected = new Set([item.id]);
+              renderFiles();
+              renderStatus();
+            }
+            openContextMenu(e, item);
+          });
+        });
+      }
+
+      renderStatus(items);
+    }
+
+    function renderStatus(items) {
+      const tab = activeTab();
+      const list = items || getItemsForLocation(tab.loc);
+      const selCount = tab.selected.size;
+      const selText = selCount > 0 ? ` · ${selCount} sélectionné${selCount > 1 ? "s" : ""}` : "";
+      document.getElementById("statusLeft").textContent = `${list.length} élément${list.length > 1 ? "s" : ""}${selText}`;
+    }
+
+    function openContextMenu(e, item) {
+      const menu = document.getElementById("ctxMenu");
+      const mainRect = document.querySelector(".cq-main").getBoundingClientRect();
+      const isArchive = item.cat === "Archives";
+
+      menu.innerHTML = `
+        <button class="ctx-item" data-act="open"><span>Ouvrir</span><span class="ctx-kbd">Entrée</span></button>
+        ${item.isDir ? `<button class="ctx-item" data-act="newtab"><span>Ouvrir dans un nouvel onglet</span><span class="ctx-kbd">Clic milieu</span></button>` : `<button class="ctx-item" data-act="openwith"><span>Ouvrir avec…</span></button>`}
+        <div class="pop-sep"></div>
+        <button class="ctx-item" data-act="cut"><span>Couper</span><span class="ctx-kbd">Ctrl+X</span></button>
+        <button class="ctx-item" data-act="copy"><span>Copier</span><span class="ctx-kbd">Ctrl+C</span></button>
+        <button class="ctx-item" data-act="rename"><span>Renommer…</span><span class="ctx-kbd">F2</span></button>
+        <div class="pop-sep"></div>
+        ${isArchive
+          ? `<button class="ctx-item" data-act="extract"><span>Extraire ici</span></button>`
+          : `<button class="ctx-item" data-act="compress"><span>Compresser en .tar.zst…</span></button>`}
+        <button class="ctx-item" data-act="terminal"><span>Ouvrir dans le terminal</span></button>
+        <div class="pop-sep"></div>
+        <button class="ctx-item" data-act="props"><span>Propriétés</span><span class="ctx-kbd">Alt+Entrée</span></button>
+        <button class="ctx-item danger" data-act="trash"><span>Mettre à la corbeille</span><span class="ctx-kbd">Suppr</span></button>
+      `;
+
+      const left = Math.min(e.clientX - mainRect.left, mainRect.width - 236);
+      const top = Math.min(e.clientY - mainRect.top, mainRect.height - 290);
+      menu.style.left = Math.max(8, left) + "px";
+      menu.style.top = Math.max(8, top) + "px";
+      menu.classList.remove("hidden");
+
+      menu.querySelectorAll(".ctx-item").forEach(btn => {
+        btn.addEventListener("click", () => {
+          menu.classList.add("hidden");
+          const act = btn.dataset.act;
+          if (act === "open") item.isDir ? navigateTo(item.opens || "nouveau_design", true) : showToast(`Ouverture de ${item.name}`);
+          else if (act === "newtab") openNewTab(item.opens || "nouveau_design");
+          else if (act === "copy") showToast(`Copié dans le presse-papiers Wayland (text/uri-list)`);
+          else if (act === "cut") showToast(`Coupé — prêt à coller (x-special/gnome-copied-files)`);
+          else if (act === "terminal") showToast(`Ouverture du terminal configuré dans ce dossier`);
+          else if (act === "extract") showToast(`Extraction de ${item.name} en cours…`);
+          else if (act === "compress") showToast(`Compression de ${item.name}.tar.zst…`);
+          else if (act === "trash") showToast(`${item.name} déplacé vers la corbeille`);
+          else showToast(`Action « ${btn.firstChild.textContent} » sur ${item.name}`);
+        });
+      });
+    }
+
+    function renderWindowMode() {
+      const wrap = document.getElementById("windowWrap");
+      const cap = document.getElementById("capsuleBand");
+      const ssd = document.getElementById("ssdTitlebar");
+      const status = document.getElementById("statusBar");
+      const portal = document.getElementById("portalBar");
+
+      wrap.classList.remove("mode-floating", "mode-portal");
+      if (state.mode === "tiled") {
+        cap.classList.remove("hidden");
+        ssd.classList.add("hidden");
+        status.classList.remove("hidden");
+        portal.classList.add("hidden");
+      } else if (state.mode === "floating") {
+        wrap.classList.add("mode-floating");
+        cap.classList.add("hidden");
+        ssd.classList.remove("hidden");
+        document.getElementById("ssdTitle").textContent = "Fichiers";
+        status.classList.remove("hidden");
+        portal.classList.add("hidden");
+      } else {
+        wrap.classList.add("mode-portal");
+        cap.classList.add("hidden");
+        ssd.classList.remove("hidden");
+        document.getElementById("ssdTitle").textContent = "Enregistrer le fichier";
+        status.classList.add("hidden");
+        portal.classList.remove("hidden");
+      }
+    }
+
+    function render() {
+      document.getElementById("cqRoot").dataset.theme = state.theme;
+      renderWindowMode();
+      renderSidebar();
+      renderToolbar();
+      renderTabs();
+      renderBanner();
+      renderFiles();
+    }
+
+    /* =========================================================================
+       EVENT WIRING
+       ========================================================================= */
+    document.querySelectorAll("[data-set-theme]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        state.theme = btn.dataset.setTheme;
+        document.querySelectorAll("[data-set-theme]").forEach(b => b.classList.toggle("active", b === btn));
+        render();
+      });
+    });
+
+    document.querySelectorAll("[data-set-mode]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        state.mode = btn.dataset.setMode;
+        document.querySelectorAll("[data-set-mode]").forEach(b => b.classList.toggle("active", b === btn));
+        if (state.mode === "portal") {
+          navigateTo("nouveau_design", false);
+        }
+        render();
+      });
+    });
+
+    document.getElementById("btnDemoTab").addEventListener("click", () => {
+      openNewTab(activeTab().loc === "nouveau_design" ? "pictures" : "nouveau_design");
+    });
+    document.getElementById("btnNewTab").addEventListener("click", () => openNewTab("nouveau_design"));
+
+    document.getElementById("btnBack").addEventListener("click", () => {
+      const tab = activeTab();
+      if (tab.histIdx > 0) { tab.histIdx--; tab.loc = tab.history[tab.histIdx]; tab.selected.clear(); render(); }
+    });
+    document.getElementById("btnForward").addEventListener("click", () => {
+      const tab = activeTab();
+      if (tab.histIdx < tab.history.length - 1) { tab.histIdx++; tab.loc = tab.history[tab.histIdx]; tab.selected.clear(); render(); }
+    });
+
+    document.getElementById("btnEditPath").addEventListener("click", () => {
+      state.editingPath = !state.editingPath;
+      renderToolbar();
+    });
+    document.getElementById("pathInput").addEventListener("keydown", (e) => {
+      if (e.key === "Escape" || e.key === "Enter") { state.editingPath = false; renderToolbar(); }
+    });
+
+    document.getElementById("btnToggleView").addEventListener("click", () => {
+      const prefs = getLocPrefs(activeTab().loc);
+      prefs.view = prefs.view === "list" ? "grid" : "list";
+      render();
+    });
+
+    const toggleViewPopover = (e) => {
+      e.stopPropagation();
+      state.viewMenuOpen = !state.viewMenuOpen;
+      renderToolbar();
+    };
+    document.getElementById("btnViewMenu").addEventListener("click", toggleViewPopover);
+    document.getElementById("btnGroupChip").addEventListener("click", toggleViewPopover);
+
+    document.querySelectorAll("#viewPopover [data-group]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const prefs = getLocPrefs(activeTab().loc);
+        prefs.groupBy = btn.dataset.group;
+        activeTab().collapsed.clear();
+        state.viewMenuOpen = false;
+        render();
+      });
+    });
+
+    document.getElementById("optDirsFirst").addEventListener("click", () => {
+      state.dirsFirst = !state.dirsFirst;
+      render();
+    });
+    document.getElementById("optShowHidden").addEventListener("click", () => {
+      state.showHidden = !state.showHidden;
+      render();
+    });
+    document.getElementById("optExpandAll").addEventListener("click", () => {
+      activeTab().collapsed.clear();
+      state.viewMenuOpen = false;
+      render();
+    });
+
+    document.querySelectorAll("#colHeader .col-sort-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        if (state.sortBy === btn.dataset.sort) state.sortAsc = !state.sortAsc;
+        else { state.sortBy = btn.dataset.sort; state.sortAsc = true; }
+        renderFiles();
+      });
+    });
+
+    document.getElementById("btnToggleSearch").addEventListener("click", () => {
+      state.searchOpen = !state.searchOpen;
+      document.getElementById("searchBar").classList.toggle("hidden", !state.searchOpen);
+      document.getElementById("btnToggleSearch").classList.toggle("active", state.searchOpen);
+      if (state.searchOpen) document.getElementById("searchInput").focus();
+      else { state.searchQuery = ""; document.getElementById("searchInput").value = ""; renderFiles(); }
+    });
+    document.getElementById("btnCloseSearch").addEventListener("click", () => {
+      state.searchOpen = false;
+      state.searchQuery = "";
+      document.getElementById("searchInput").value = "";
+      document.getElementById("searchBar").classList.add("hidden");
+      document.getElementById("btnToggleSearch").classList.remove("active");
+      renderFiles();
+    });
+    document.getElementById("searchInput").addEventListener("input", (e) => {
+      state.searchQuery = e.target.value;
+      renderFiles();
+    });
+
+    document.getElementById("btnCancelTransfer").addEventListener("click", () => {
+      document.getElementById("transferPill").style.display = "none";
+      showToast("Extraction annulée");
+    });
+
+    document.getElementById("portalFilter").addEventListener("change", (e) => {
+      state.portalFilter = e.target.value;
+      renderFiles();
+    });
+    document.getElementById("btnPortalCancel").addEventListener("click", () => showToast("Portail : Response(1 — Annulé) renvoyé à l'application"));
+    document.getElementById("btnPortalAccept").addEventListener("click", () => {
+      const name = document.getElementById("portalFilename").value || "fichier";
+      showToast(`Portail : URI renvoyé → file:///…/${name}`);
+    });
+
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest(".view-controls") && state.viewMenuOpen) {
+        state.viewMenuOpen = false;
+        renderToolbar();
+      }
+      if (!e.target.closest("#ctxMenu")) {
+        document.getElementById("ctxMenu").classList.add("hidden");
+      }
+    });
+
+    render();
+  </script>
+</body>
+</html>

@@ -942,6 +942,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "coquille-files"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "clap",
+ "coquille-apps",
+ "coquille-config",
+ "coquille-ipc",
+ "coquille-theme",
+ "coquille-ui",
+ "futures-util",
+ "iced",
+ "percent-encoding",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "zbus",
+]
+
+[[package]]
 name = "coquille-ipc"
 version = "0.1.0"
 dependencies = [
