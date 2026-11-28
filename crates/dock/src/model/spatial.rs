@@ -1,7 +1,7 @@
 //! Pure layout and filtering rules for the spatial launcher overlay.
 
 use coquille_apps::App;
-use coquille_ipc::Window;
+use coquille_ipc::{Snapshot, Window};
 use coquille_model::OutputRole;
 
 use super::drawer::fold;
@@ -69,6 +69,17 @@ pub fn screen_has_visible_window(windows: &[Window], screen: OutputRole) -> bool
         .any(|window| window.screen == screen && !window.minimized)
 }
 
+/// Whether `screen` shows the spatial home: nothing covers it (no window
+/// that is not minimized) and no game holds it. Elsewhere its surface is
+/// closed, and opened again when the screen empties.
+pub fn shows_home(snapshot: &Snapshot, screen: OutputRole) -> bool {
+    let held = snapshot
+        .screens
+        .iter()
+        .any(|known| known.role == screen && known.anchored);
+    !held && !screen_has_visible_window(&snapshot.windows, screen)
+}
+
 /// Filters applications using accent-insensitive, case-insensitive matching
 /// against `name`, `generic_name`, `keywords`, and `id`.
 pub fn filter_apps<'a>(apps: &'a [App], query: &str) -> Vec<&'a App> {
@@ -117,6 +128,40 @@ mod tests {
             active: false,
             minimized,
         }
+    }
+
+    #[test]
+    fn the_home_shows_only_on_empty_screens_without_a_game() {
+        let mut snapshot = Snapshot {
+            windows: vec![
+                window(1, OutputRole::Center, false),
+                window(2, OutputRole::Left, true),
+            ],
+            ..Snapshot::default()
+        };
+        assert!(shows_home(&snapshot, OutputRole::Left));
+        assert!(!shows_home(&snapshot, OutputRole::Center));
+        assert!(shows_home(&snapshot, OutputRole::Right));
+
+        // The last window minimized: the home comes back.
+        snapshot.windows[0].minimized = true;
+        assert!(shows_home(&snapshot, OutputRole::Center));
+
+        // A game holds the right screen.
+        snapshot.screens.push(coquille_ipc::Screen {
+            name: "DP-1".into(),
+            role: OutputRole::Right,
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+            layout: coquille_model::LayoutKind::Full,
+            anchored: true,
+            scale: coquille_model::Scale::ONE,
+            pixel_width: 1920,
+            pixel_height: 1080,
+        });
+        assert!(!shows_home(&snapshot, OutputRole::Right));
     }
 
     #[test]

@@ -1143,9 +1143,11 @@ impl Dock {
         Task::batch(tasks)
     }
 
-    /// Maintains a permanent `Layer::Bottom` Spatial Home surface on every
-    /// connected screen in spatial mode so empty screens (or screens whose
-    /// windows are all minimized) always display the Spatial Launcher.
+    /// Maintains a `Layer::Bottom` Spatial Home surface on every connected
+    /// screen in spatial mode that is empty (or whose windows are all
+    /// minimized), so that it always displays the Spatial Launcher. A screen
+    /// covered by a window, or held by a game, has none: a full-screen wgpu
+    /// surface nobody sees costs its swapchain in video memory.
     fn sync_spatial_homes(&mut self) -> Task<Message> {
         if !self.is_spatial() {
             if self.spatial_homes.is_empty() {
@@ -1164,10 +1166,14 @@ impl Dock {
                 .clone()
                 .map_or(OutputOption::Active, OutputOption::OutputName);
             vec![(screen, self.options.output.clone(), output)]
+                .into_iter()
+                .filter(|(role, ..)| crate::model::spatial::shows_home(&self.snapshot, *role))
+                .collect()
         } else {
             self.snapshot
                 .screens
                 .iter()
+                .filter(|screen| crate::model::spatial::shows_home(&self.snapshot, screen.role))
                 .map(|screen| {
                     (
                         screen.role,
