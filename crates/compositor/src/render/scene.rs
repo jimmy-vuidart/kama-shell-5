@@ -372,7 +372,7 @@ fn window_elements(
     }
 
     let lit = lit * alpha;
-    if decorated && lit > 0.0 {
+    if decorated && !ctx.spatial && lit > 0.0 {
         let outline = grown(look.rect(frame), ring);
         let ring_radius = if radius > 0 { scaled(radius) + ring } else { 0 };
         let shape = Shape {
@@ -1140,13 +1140,14 @@ pub fn build(
     let shift = ModelPoint::new(-view.x, -view.y);
     let mut popups = Vec::new();
     let mut windows = Vec::new();
-    let ring = metrics.ring_width;
+    let spatial = shell.desk.is_spatial();
+    let ring = if spatial { 0 } else { metrics.ring_width };
     let ctx = WindowCtx {
         shaders,
         theme,
         glass,
         metrics,
-        spatial: shell.desk.is_spatial(),
+        spatial,
         view,
         scale,
         output_size,
