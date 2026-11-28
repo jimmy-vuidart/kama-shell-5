@@ -58,6 +58,9 @@ impl Icons {
     /// Looks every name up in the icon theme that goes with `style`. This
     /// reads many directories: to do away from the interface.
     pub fn load(names: Vec<String>, style: IconStyle) -> Self {
+        // The system's own theme (without Reversal) may have changed with
+        // the theme of the shell: read again, here, away from the interface.
+        coquille_apps::reread_icon_theme();
         let theme = coquille_apps::icon_theme_for(style.0, style.1);
         tracing::info!(theme, "icon theme");
         let mut found = HashMap::new();

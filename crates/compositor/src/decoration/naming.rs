@@ -33,6 +33,7 @@ impl Applications {
             let now = coquille_apps::fingerprint();
             if now != self.read_from {
                 self.read_from = now;
+                coquille_apps::forget_icons();
                 self.catalog = Catalog::load();
                 let count = self.catalog.apps().len();
                 info!(count, app_id, "installed applications read again");

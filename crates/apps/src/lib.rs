@@ -12,5 +12,5 @@ pub use appearance::tell_applications;
 pub use catalog::{
     App, AppAction, Catalog, command_of, data_directories, fingerprint, languages, parse_entry,
 };
-pub use icons::find_icon;
+pub use icons::{find_icon, forget_icons, icon_theme, reread_icon_theme};
 pub use reversal::{PACKAGE as ICON_PACKAGE, icon_theme_for};

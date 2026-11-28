@@ -47,6 +47,10 @@ impl AppTheme {
                         kind = newer;
                     }
                     coquille_apps::tell_applications(kind.into());
+                    // Title bars draw the icons of this theme, when Reversal
+                    // is not there: read here, never on the compositor's
+                    // thread.
+                    coquille_apps::reread_icon_theme();
                 }
             });
         match spawned {

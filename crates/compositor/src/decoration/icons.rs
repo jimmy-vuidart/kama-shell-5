@@ -3,18 +3,28 @@
 //! or the accent changes.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use tiny_skia::{FilterQuality, IntSize, Pixmap, PixmapPaint, Transform};
 
 use crate::theme::{Rgba, ThemeKind};
 
+/// The file of an icon, and what it holds.
+type IconFile = (PathBuf, Arc<[u8]>);
+
 /// Icons already drawn, by name and size. A name that led nowhere is kept
 /// too, so that it is not looked up again for each frame.
+///
+/// Where an icon is comes from `coquille_apps::find_icon`, which remembers
+/// it (missing icons included); its file is read once here, whatever the
+/// sizes it is drawn at (14, 18, 48 px…).
 #[derive(Default)]
 pub struct IconCache {
     /// The theme and the accent the icon theme was chosen for, and its name.
     theme: Option<((ThemeKind, Rgba), String)>,
+    /// The file of each icon, read, by name.
+    files: HashMap<String, Option<IconFile>>,
     drawn: HashMap<(String, u32), Option<Pixmap>>,
 }
 
@@ -33,6 +43,7 @@ impl IconCache {
         let name = coquille_apps::icon_theme_for(kind.into(), accent);
         if self.theme.as_ref().is_none_or(|(_, used)| *used != name) {
             tracing::info!(theme = name, "icon theme");
+            self.files.clear();
             self.drawn.clear();
         }
         self.theme = Some((style, name));
@@ -44,9 +55,9 @@ impl IconCache {
     pub fn get(&mut self, name: &str, size: u32) -> Option<&Pixmap> {
         let key = (name.to_owned(), size);
         if !self.drawn.contains_key(&key) {
-            let theme = self.theme.as_ref().map_or("hicolor", |(_, name)| name);
-            let icon =
-                coquille_apps::find_icon(name, theme).and_then(|path| rasterize(&path, size));
+            let icon = self
+                .file(name)
+                .and_then(|(path, data)| rasterize_data(&path, &data, size));
             if icon.is_none() {
                 tracing::debug!(name, "no icon to draw for this application");
             }
@@ -56,14 +67,36 @@ impl IconCache {
     }
 }
 
+impl IconCache {
+    /// The file of the icon `name` in the theme `follow` took, read once.
+    fn file(&mut self, name: &str) -> Option<IconFile> {
+        if let Some(known) = self.files.get(name) {
+            return known.clone();
+        }
+        let theme = self.theme.as_ref().map_or("hicolor", |(_, name)| name);
+        let file = coquille_apps::find_icon(name, theme).and_then(|path| {
+            let data = std::fs::read(&path).ok()?;
+            Some((path, Arc::from(data)))
+        });
+        self.files.insert(name.to_owned(), file.clone());
+        file
+    }
+}
+
 /// Draws the image in a file as a square of `size` pixels.
-pub fn rasterize(path: &Path, size: u32) -> Option<Pixmap> {
+#[cfg(test)]
+fn rasterize(path: &Path, size: u32) -> Option<Pixmap> {
     let data = std::fs::read(path).ok()?;
+    rasterize_data(path, &data, size)
+}
+
+/// Draws the image read from the file `path` as a square of `size` pixels.
+fn rasterize_data(path: &Path, data: &[u8], size: u32) -> Option<Pixmap> {
     let is_svg = path.extension().is_some_and(|extension| extension == "svg");
     if is_svg {
-        rasterize_svg(&data, size)
+        rasterize_svg(data, size)
     } else {
-        rasterize_png(&data, size)
+        rasterize_png(data, size)
     }
 }
 
@@ -108,6 +141,26 @@ mod tests {
     /// How opaque the pixel at a place is.
     fn alpha(pixmap: &Pixmap, x: u32, y: u32) -> u8 {
         pixmap.pixel(x, y).map_or(0, |pixel| pixel.alpha())
+    }
+
+    #[test]
+    fn an_icon_file_is_read_once_whatever_the_sizes() {
+        let file = std::env::temp_dir().join(format!("coquille-cache-{}.svg", std::process::id()));
+        std::fs::write(
+            &file,
+            br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8" fill="#00f"/></svg>"##,
+        )
+        .unwrap();
+        let name = file.to_string_lossy().into_owned();
+        let mut cache = IconCache::default();
+
+        assert_eq!(cache.get(&name, 14).map(Pixmap::width), Some(14));
+        std::fs::remove_file(&file).unwrap();
+        // Gone from the disk, it is still drawn at another size.
+        assert_eq!(cache.get(&name, 48).map(Pixmap::width), Some(48));
+        // A name that leads nowhere is drawn as nothing, and remembered.
+        assert!(cache.get("/nonexistent/icon.svg", 18).is_none());
+        assert!(cache.files.contains_key("/nonexistent/icon.svg"));
     }
 
     #[test]

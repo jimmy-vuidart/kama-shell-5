@@ -167,6 +167,10 @@ const FITTED_CACHE: usize = 512;
 impl Painter {
     /// Loads the system fonts, which takes a moment: create once.
     pub fn new() -> Self {
+        // Read now, while starting, rather than while drawing a title bar:
+        // it runs `gsettings` (the icon theme of the system, used without
+        // Reversal).
+        coquille_apps::icon_theme();
         let mut fonts = FontSystem::new();
         let has_ui_font = fonts
             .db_mut()

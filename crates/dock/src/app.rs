@@ -1710,7 +1710,11 @@ impl Dock {
         }
         self.installed = installed;
         Task::perform(
-            tokio::task::spawn_blocking(|| (Catalog::load(), steam::load())),
+            tokio::task::spawn_blocking(|| {
+                // New applications may bring the icons looked for in vain.
+                coquille_apps::forget_icons();
+                (Catalog::load(), steam::load())
+            }),
             move |read| match read {
                 Ok((catalog, games)) => Message::Installed(installed, catalog, games),
                 Err(_) => Message::Installed(installed, Catalog::default(), Vec::new()),
