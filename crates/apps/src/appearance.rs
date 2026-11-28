@@ -7,7 +7,9 @@
 
 use std::path::{Path, PathBuf};
 
-use coquille_theme::ThemeKind;
+use coquille_theme::{
+    Color, Gtk4Options, ThemeKind, Tokens, nearest_gnome_accent_name, render_gtk4_css,
+};
 
 use crate::catalog::data_directories;
 
@@ -18,12 +20,18 @@ const ADW_GTK3: &str = "adw-gtk3";
 /// Built into GTK 3, in both brightnesses: always there.
 const ADWAITA: &str = "Adwaita";
 
+const MARKER_START: &str = "/* coquille:start */";
+const MARKER_END: &str = "/* coquille:end */";
+
 /// Tells the applications the theme of the shell. Blocking (it runs
 /// `gsettings` and writes files): to call off the compositor's thread.
-pub fn tell_applications(kind: ThemeKind) {
+pub fn tell_applications(kind: ThemeKind, accent: Option<Color>, glass_blur: bool) {
     let dark = kind == ThemeKind::Dark;
     let scheme = if dark { "prefer-dark" } else { "prefer-light" };
     set_setting("color-scheme", scheme);
+
+    let effective_accent = accent.unwrap_or_else(|| Tokens::new(kind).accent);
+    set_setting("accent-color", nearest_gnome_accent_name(effective_accent));
 
     let current = get_setting("gtk-theme");
     let gtk_theme = gtk_theme_for(current.as_deref(), dark, &|name| gtk_installed(name));
@@ -53,12 +61,195 @@ pub fn tell_applications(kind: ThemeKind) {
             }
         }
     }
+
+    if let Err(error) = sync_gtk4_theme(accent, glass_blur, true) {
+        tracing::warn!(%error, "cannot write GTK4 theme");
+    }
+
     tracing::info!(
         ?kind,
+        accent = effective_accent.hex(),
+        glass_blur,
         gtk_theme,
         ?icon_theme,
         "theme given to the applications"
     );
+}
+
+/// Writes coquille's generated GTK4 / libadwaita CSS into
+/// `$XDG_DATA_HOME/coquille/gtk-4.0/coquille.css`. When `activate` is `true`,
+/// also ensures `~/.config/gtk-4.0/gtk.css` imports it inside
+/// `/* coquille:start */ ... /* coquille:end */` markers (at the top of the
+/// file, as CSS requires for `@import`, preserving any user rules below).
+pub fn sync_gtk4_theme(
+    accent: Option<Color>,
+    glass_blur: bool,
+    activate: bool,
+) -> std::io::Result<PathBuf> {
+    let css_path = gtk4_theme_path().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::NotFound, "HOME / XDG_DATA_HOME not set")
+    })?;
+    let content = render_gtk4_css(Gtk4Options {
+        accent,
+        translucent: glass_blur,
+    });
+    write_atomic(&css_path, &content)?;
+
+    if activate {
+        let user_css = gtk4_user_css_path().ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "HOME / XDG_CONFIG_HOME not set",
+            )
+        })?;
+        activate_import(&user_css, &css_path)?;
+    }
+    Ok(css_path)
+}
+
+/// Removes coquille's marked `@import` block from `~/.config/gtk-4.0/gtk.css`
+/// so GNOME or Plasma sessions never inherit coquille's GTK4 stylesheet.
+/// Any personal CSS outside the markers is preserved; an emptied file is
+/// deleted.
+pub fn deactivate_gtk4_theme() -> std::io::Result<()> {
+    let Some(user_css) = gtk4_user_css_path() else {
+        return Ok(());
+    };
+    deactivate_import(&user_css)
+}
+
+/// Whether the current environment belongs to a coquille desktop session.
+pub fn running_in_coquille() -> bool {
+    std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|value| {
+        value
+            .split(':')
+            .any(|part| part.trim().eq_ignore_ascii_case("coquille"))
+    })
+}
+
+fn gtk4_theme_path() -> Option<PathBuf> {
+    Some(data_home()?.join("coquille/gtk-4.0/coquille.css"))
+}
+
+fn gtk4_user_css_path() -> Option<PathBuf> {
+    Some(config_home()?.join("gtk-4.0/gtk.css"))
+}
+
+fn data_home() -> Option<PathBuf> {
+    std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/share")))
+}
+
+fn write_atomic(path: &Path, content: &str) -> std::io::Result<()> {
+    if let Ok(existing) = std::fs::read_to_string(path) {
+        if existing == content {
+            return Ok(());
+        }
+    }
+    if let Some(directory) = path.parent() {
+        std::fs::create_dir_all(directory)?;
+    }
+    let temporary = path.with_extension("css.coquille");
+    std::fs::write(&temporary, content)?;
+    std::fs::rename(&temporary, path)
+}
+
+fn activate_import(user_css: &Path, target: &Path) -> std::io::Result<()> {
+    let existing = match std::fs::read_to_string(user_css) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(error),
+    };
+    let updated = with_import_block(&existing, &file_uri(target));
+    if updated == existing {
+        return Ok(());
+    }
+    write_atomic(user_css, &updated)
+}
+
+fn deactivate_import(user_css: &Path) -> std::io::Result<()> {
+    let existing = match std::fs::read_to_string(user_css) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let cleaned = without_import_block(&existing);
+    if cleaned == existing {
+        return Ok(());
+    }
+    if cleaned.trim().is_empty() {
+        match std::fs::remove_file(user_css) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        }
+    } else {
+        write_atomic(user_css, &cleaned)
+    }
+}
+
+fn file_uri(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    let mut encoded = String::with_capacity(raw.len() + 16);
+    encoded.push_str("file://");
+    for byte in raw.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' => {
+                encoded.push(char::from(byte));
+            }
+            other => {
+                use std::fmt::Write;
+                let _ = write!(encoded, "%{other:02X}");
+            }
+        }
+    }
+    encoded
+}
+
+/// Inserts or replaces the `coquille:start .. coquille:end` `@import` block at
+/// the very top of `text` (CSS requires `@import` to precede regular rules).
+fn with_import_block(text: &str, uri: &str) -> String {
+    let rest = without_import_block(text);
+    let block = format!("{MARKER_START}\n@import url(\"{uri}\");\n{MARKER_END}\n");
+    if rest.trim().is_empty() {
+        block
+    } else {
+        let trimmed = rest.trim_start_matches('\n');
+        format!("{block}\n{trimmed}")
+    }
+}
+
+/// Removes any `coquille:start .. coquille:end` block from `text`, keeping all
+/// user rules intact.
+fn without_import_block(text: &str) -> String {
+    let Some(start) = text.find(MARKER_START) else {
+        return text.to_owned();
+    };
+    let after_start = &text[start..];
+    let Some(end_rel) = after_start.find(MARKER_END) else {
+        return text.to_owned();
+    };
+    let mut end = start + end_rel + MARKER_END.len();
+    if text[end..].starts_with("\r\n") {
+        end += 2;
+    } else if text[end..].starts_with('\n') {
+        end += 1;
+    }
+
+    let before = &text[..start];
+    let after = &text[end..];
+    // Collapse the separator blank line we inserted after the block.
+    let after = if before.is_empty() {
+        after.trim_start_matches('\n')
+    } else {
+        after
+    };
+    let mut combined = String::with_capacity(before.len() + after.len());
+    combined.push_str(before);
+    combined.push_str(after);
+    combined
 }
 
 /// The GTK theme for a brightness: the variant of the user's own theme,
@@ -321,5 +512,33 @@ mod tests {
         let text = "[Settings]\ngtk-theme-name=adw-gtk3\n";
 
         assert_eq!(with_settings(text, &[("gtk-theme-name", "adw-gtk3")]), text);
+    }
+
+    #[test]
+    fn gtk4_import_block_is_prepended_and_removed_cleanly() {
+        let uri = "file:///home/jimmy/.local/share/coquille/gtk-4.0/coquille.css";
+        let fresh = with_import_block("", uri);
+        assert_eq!(
+            fresh,
+            "/* coquille:start */\n@import url(\"file:///home/jimmy/.local/share/coquille/gtk-4.0/coquille.css\");\n/* coquille:end */\n"
+        );
+        assert_eq!(without_import_block(&fresh), "");
+
+        let user_css = "/* my rule */\nwindow { color: red; }\n";
+        let combined = with_import_block(user_css, uri);
+        assert!(combined.starts_with("/* coquille:start */\n"));
+        assert!(combined.ends_with(user_css));
+        // Idempotent when called twice.
+        assert_eq!(with_import_block(&combined, uri), combined);
+        // Removing restores exact user content.
+        assert_eq!(without_import_block(&combined), user_css);
+    }
+
+    #[test]
+    fn file_uri_encodes_spaces() {
+        assert_eq!(
+            file_uri(Path::new("/home/my user/coquille.css")),
+            "file:///home/my%20user/coquille.css"
+        );
     }
 }

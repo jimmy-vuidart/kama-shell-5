@@ -165,12 +165,18 @@ favorites = ["firefox", "discord", "kitty", "code", "obsidian"]
 # [audio.nicks]
 # "alsa_output.usb-Generic_USB_Audio-00.HiFi__Headphones__sink" = "Casque"
 
-# Rendu du verre liquide : flou d'arrière-plan sous les surfaces du shell.
-# `blur = false` désactive le flou (les surfaces restent translucides).
+# Rendu du verre liquide : flou d'arrière-plan sous les surfaces du shell et
+# les applications GTK4/libadwaita habillées par le thème coquille.
+# `blur = false` désactive le flou (le thème GTK4 passe alors en surfaces opaques).
 # `strength` règle la force du flou de 1 à 5 (défaut : 3).
+# `apps` (facultatif) : liste des `app_id` qui reçoivent le flou d'arrière-plan
+# (en plus de coquille-settings et coquille-files). Sans cette ligne, les applis
+# GNOME (`org.gnome.*`, hors vidéo/caméra Showtime et Snapshot) le reçoivent ;
+# `apps = []` limite le flou aux seules fenêtres de coquille.
 # [glass]
 # blur = true
 # strength = 3
+# apps = ["org.gnome.Ptyxis", "org.gnome.Papers", "org.gnome.TextEditor", "org.gnome.Calculator"]
 
 # Mode spatial : identifiants des widgets du lanceur spatial.
 # [spatial]

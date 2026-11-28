@@ -30,6 +30,9 @@ settings_entry="$prefix/share/applications/coquille-settings.desktop"
 files_entry="$prefix/share/applications/coquille-files.desktop"
 files_dbus_service="$prefix/share/dbus-1/services/org.freedesktop.impl.portal.desktop.coquille-files.service"
 wallpapers_dir="$prefix/share/coquille/wallpapers"
+fonts_dir="$prefix/share/fonts/coquille"
+gtk4_theme_dir="${XDG_DATA_HOME:-$prefix/share}/coquille/gtk-4.0"
+gtk_cleanup_autostart="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/coquille-gtk-cleanup.desktop"
 config="${XDG_CONFIG_HOME:-$HOME/.config}/coquille/config.toml"
 # Logs of sessions started from the menu or the login screen.
 log_dir="${XDG_STATE_HOME:-$HOME/.local/state}/coquille"
@@ -56,10 +59,17 @@ as_root() {
 }
 
 if [[ "${1:-}" == "--uninstall" ]]; then
+    if [[ -x "$bin" ]]; then
+        "$bin" --cleanup-gtk-theme || true
+    fi
     rm -f -- "${bin:?}" "${dock_bin:?}" "${dock_watch:?}" "${settings_bin:?}" "${files_bin:?}" \
         "${session_bin:?}" "${keyring_bin:?}" "${polkit_bin:?}" "${entry:?}" "${settings_entry:?}" \
-        "${files_entry:?}" "${files_dbus_service:?}" "${portals_config:?}"
-    rm -rf -- "${wallpapers_dir:?}"
+        "${files_entry:?}" "${files_dbus_service:?}" "${portals_config:?}" \
+        "${gtk_cleanup_autostart:?}"
+    rm -rf -- "${wallpapers_dir:?}" "${fonts_dir:?}" "${gtk4_theme_dir:?}"
+    if command -v fc-cache >/dev/null; then
+        fc-cache -f "$prefix/share/fonts" >/dev/null 2>&1 || true
+    fi
     for session_entry in "${session_entries[@]}"; do
         if [[ -e "$session_entry" ]]; then
             as_root "$sessions" rm -f -- "${session_entry:?}"
@@ -91,6 +101,41 @@ mkdir -p "$wallpapers_dir"
 if compgen -G "assets/wallpapers/*.png" > /dev/null; then
     install -Dm644 -t "$wallpapers_dir" assets/wallpapers/*.png
 fi
+
+# Install the bundled Figtree UI font so GTK4/libadwaita apps share coquille's
+# typography.
+mkdir -p "$fonts_dir"
+if compgen -G "crates/ui/assets/fonts/Figtree-*.ttf" > /dev/null; then
+    install -Dm644 -t "$fonts_dir" crates/ui/assets/fonts/Figtree-*.ttf crates/ui/assets/fonts/OFL.txt
+    if command -v fc-cache >/dev/null; then
+        fc-cache -f "$fonts_dir" >/dev/null 2>&1 || true
+    fi
+fi
+
+# Generate coquille's GTK4 / libadwaita theme from crates/theme. Outside a
+# coquille session, ~/.config/gtk-4.0/gtk.css stays untouched so GNOME and
+# Plasma remain isolated; inside coquille, it is activated immediately.
+XDG_DATA_HOME="${XDG_DATA_HOME:-$prefix/share}" "$bin" --install-gtk-theme
+if [[ ":${XDG_CURRENT_DESKTOP:-}:" == *":coquille:"* ]]; then
+    gtk4_theme_note="installé et actif dans cette session ($gtk4_theme_dir/coquille.css)"
+else
+    gtk4_theme_note="installé dans $gtk4_theme_dir/coquille.css (actif uniquement dans coquille, isolé de GNOME/Plasma)"
+fi
+
+# Crash-proof isolation guard: if a coquille session ended abruptly, GNOME or
+# Plasma clears coquille's import block at Phase 0 before launching any apps.
+mkdir -p "$(dirname "$gtk_cleanup_autostart")"
+cat >"$gtk_cleanup_autostart" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Isolation du thème GTK4 de coquille
+Comment=Retire l'import GTK4 de coquille hors session coquille (GNOME / Plasma)
+Exec=$bin --cleanup-gtk-theme
+NotShowIn=coquille;
+NoDisplay=true
+X-GNOME-Autostart-Phase=Initialization
+X-KDE-autostart-phase=0
+DESKTOP
 
 if [[ ! -e "$config" ]]; then
     install -Dm644 config/config.toml "$config"
@@ -259,6 +304,8 @@ coquille est installé :
   menu             $entry
   configuration    $config  ($config_note)
   fonds d'écran    $wallpapers_dir/
+  polices          $fonts_dir/ (Figtree)
+  thème GTK4       $gtk4_theme_note
   icônes           $icons_note
   écran de connexion  $session_note
   journaux         $log_dir/

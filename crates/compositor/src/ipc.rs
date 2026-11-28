@@ -426,10 +426,12 @@ impl State {
             return;
         }
         info!(?kind, accent = ?accent.map(Rgba::hex), "theme changed");
-        if kind != self.theme.kind {
-            if let Some(app_theme) = &self.app_theme {
-                app_theme.tell(kind);
-            }
+        if let Some(app_theme) = &self.app_theme {
+            app_theme.tell(crate::app_theme::AppAppearance {
+                kind,
+                accent,
+                glass_blur: self.glass.blur,
+            });
         }
         self.accent = accent;
         let theme = Theme::new(kind);

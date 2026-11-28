@@ -298,11 +298,19 @@ impl AnimationsConfig {
 }
 
 /// Liquid glass rendering configuration.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct GlassConfig {
     pub blur: bool,
     pub strength: u8,
+    /// Optional list of `app_id`s that receive compositor Dual Kawase blur
+    /// behind their translucent surfaces (in addition to `coquille-settings` and
+    /// `coquille-files`, which always do). When omitted (`None`), standard
+    /// GNOME / GTK4 desktop applications receive blur by default while
+    /// high-framerate video/camera apps (`org.gnome.Showtime`,
+    /// `org.gnome.Snapshot`) stay excluded. Set `apps = []` to blur only
+    /// coquille's own windows.
+    pub apps: Option<Vec<String>>,
 }
 
 impl Default for GlassConfig {
@@ -310,6 +318,7 @@ impl Default for GlassConfig {
         Self {
             blur: true,
             strength: 3,
+            apps: None,
         }
     }
 }
@@ -319,6 +328,38 @@ impl GlassConfig {
     pub fn strength(&self) -> u8 {
         self.strength.clamp(1, 5)
     }
+
+    /// Whether a client window with `app_id` gets compositor blur behind its
+    /// translucent pixels when `blur` is enabled.
+    pub fn is_glassy(&self, app_id: &str) -> bool {
+        if matches!(app_id, "coquille-settings" | "coquille-files") {
+            return true;
+        }
+        if let Some(apps) = &self.apps {
+            return apps.iter().any(|entry| entry.eq_ignore_ascii_case(app_id));
+        }
+        default_glassy_app(app_id)
+    }
+}
+
+/// Default third-party GTK4 / libadwaita applications that receive frosted
+/// glass blur: GNOME apps (`org.gnome.*`) and common GNOME Circle tools,
+/// excluding video/camera apps whose content updates every frame.
+fn default_glassy_app(app_id: &str) -> bool {
+    const EXCLUDED: [&str; 2] = ["org.gnome.Showtime", "org.gnome.Snapshot"];
+    if EXCLUDED
+        .iter()
+        .any(|excluded| excluded.eq_ignore_ascii_case(app_id))
+    {
+        return false;
+    }
+    const EXTRA: [&str; 2] = ["de.haeckerfelix.Fragments", "net.nokyan.Resources"];
+    if EXTRA.iter().any(|extra| extra.eq_ignore_ascii_case(app_id)) {
+        return true;
+    }
+    app_id
+        .get(..10)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("org.gnome."))
 }
 
 pub fn parse(text: &str) -> Result<Config, toml::de::Error> {
@@ -757,6 +798,24 @@ mod tests {
 
         let high = parse("[glass]\nstrength = 99").unwrap();
         assert_eq!(high.glass.strength(), 5);
+
+        assert!(empty.glass.is_glassy("coquille-settings"));
+        assert!(empty.glass.is_glassy("coquille-files"));
+        assert!(empty.glass.is_glassy("org.gnome.Ptyxis"));
+        assert!(empty.glass.is_glassy("org.gnome.TextEditor"));
+        assert!(empty.glass.is_glassy("de.haeckerfelix.Fragments"));
+        assert!(!empty.glass.is_glassy("org.gnome.Showtime"));
+        assert!(!empty.glass.is_glassy("org.gnome.Snapshot"));
+        assert!(!empty.glass.is_glassy("firefox"));
+
+        let explicit = parse("[glass]\napps = [\"org.gnome.Calculator\"]").unwrap();
+        assert!(explicit.glass.is_glassy("coquille-files"));
+        assert!(explicit.glass.is_glassy("org.gnome.Calculator"));
+        assert!(!explicit.glass.is_glassy("org.gnome.Ptyxis"));
+
+        let none = parse("[glass]\napps = []").unwrap();
+        assert!(none.glass.is_glassy("coquille-settings"));
+        assert!(!none.glass.is_glassy("org.gnome.Calculator"));
     }
 
     #[test]

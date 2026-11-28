@@ -3,15 +3,18 @@
 //! (`coquille_apps::tell_applications`), Qt through its gtk3 platform theme,
 //! which reads the same settings and follows them while running.
 //!
-//! The settings are the user's and shared with any other session: they are
-//! written when coquille is the session (real screens), and in nested runs
-//! only when asked (`--app-theme`).
+//! Coquille's GTK4 stylesheet is stored under `$XDG_DATA_HOME/coquille/gtk-4.0/`
+//! and imported from `~/.config/gtk-4.0/gtk.css` ONLY while a coquille session
+//! owns app theming: `Drop` removes the marked import block on clean exit, and
+//! an XDG autostart guard (`NotShowIn=coquille;`) removes it if a crash left it
+//! behind before GNOME or Plasma starts.
 
 use std::sync::mpsc::{Sender, channel};
+use std::thread::JoinHandle;
 
 use tracing::warn;
 
-use crate::theme::ThemeKind;
+use crate::theme::{Rgba, ThemeKind};
 
 /// The variable that picks the platform theme of Qt applications.
 pub const QT_PLATFORM_THEME_VAR: &str = "QT_QPA_PLATFORMTHEME";
@@ -28,25 +31,46 @@ pub fn qt_platform_theme() -> Option<&'static str> {
         .then_some(QT_PLATFORM_THEME)
 }
 
-/// Tells the applications each theme it is given, one after the other, on a
-/// thread of its own: `gsettings` may wait on D-Bus, and the compositor must
-/// not.
+/// Appearance snapshot propagated to GTK, libadwaita and Qt applications.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppAppearance {
+    pub kind: ThemeKind,
+    pub accent: Option<Rgba>,
+    pub glass_blur: bool,
+}
+
+/// Tells the applications each appearance it is given, one after the other, on
+/// a thread of its own: `gsettings` may wait on D-Bus, and the compositor must
+/// not. On drop (session exit), removes coquille's GTK4 import block so GNOME
+/// or Plasma sessions remain isolated.
 pub struct AppTheme {
-    sender: Sender<ThemeKind>,
+    sender: Option<Sender<AppAppearance>>,
+    worker: Option<JoinHandle<()>>,
 }
 
 impl AppTheme {
-    pub fn start() -> Option<Self> {
-        let (sender, receiver) = channel::<ThemeKind>();
+    pub fn start(initial: AppAppearance) -> Option<Self> {
+        // Activate the GTK4 stylesheet synchronously before child applications
+        // spawn so even the very first window launched sees coquille's theme.
+        if let Err(error) = coquille_apps::sync_gtk4_theme(initial.accent, initial.glass_blur, true)
+        {
+            warn!(%error, "cannot activate GTK4 theme at startup");
+        }
+
+        let (sender, receiver) = channel::<AppAppearance>();
         let spawned = std::thread::Builder::new()
             .name("app-theme".to_owned())
             .spawn(move || {
-                while let Ok(mut kind) = receiver.recv() {
+                while let Ok(mut appearance) = receiver.recv() {
                     // Only the last of quick changes matters.
                     while let Ok(newer) = receiver.try_recv() {
-                        kind = newer;
+                        appearance = newer;
                     }
-                    coquille_apps::tell_applications(kind.into());
+                    coquille_apps::tell_applications(
+                        appearance.kind.into(),
+                        appearance.accent,
+                        appearance.glass_blur,
+                    );
                     // Title bars draw the icons of this theme, when Reversal
                     // is not there: read here, never on the compositor's
                     // thread.
@@ -54,7 +78,14 @@ impl AppTheme {
                 }
             });
         match spawned {
-            Ok(_) => Some(Self { sender }),
+            Ok(worker) => {
+                let this = Self {
+                    sender: Some(sender),
+                    worker: Some(worker),
+                };
+                this.tell(initial);
+                Some(this)
+            }
             Err(error) => {
                 warn!(%error, "cannot start telling the applications the theme");
                 None
@@ -62,7 +93,23 @@ impl AppTheme {
         }
     }
 
-    pub fn tell(&self, kind: ThemeKind) {
-        let _ = self.sender.send(kind);
+    pub fn tell(&self, appearance: AppAppearance) {
+        if let Some(sender) = &self.sender {
+            let _ = sender.send(appearance);
+        }
+    }
+}
+
+impl Drop for AppTheme {
+    fn drop(&mut self) {
+        // Close the channel first and wait for any in-flight write to finish
+        // before removing the import block.
+        self.sender.take();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+        if let Err(error) = coquille_apps::deactivate_gtk4_theme() {
+            warn!(%error, "cannot clean up GTK4 theme on exit");
+        }
     }
 }

@@ -209,6 +209,19 @@ struct Cli {
     #[arg(long)]
     probe: bool,
 
+    /// Installe/met à jour le thème GTK4 de coquille dans
+    /// `~/.local/share/coquille/gtk-4.0/coquille.css` (et l'active dans
+    /// `~/.config/gtk-4.0/gtk.css` uniquement si la session courante est
+    /// coquille), puis quitte.
+    #[arg(long)]
+    install_gtk_theme: bool,
+
+    /// Retire l'import du thème GTK4 de coquille dans
+    /// `~/.config/gtk-4.0/gtk.css` (isolation avec GNOME / Plasma), puis
+    /// quitte.
+    #[arg(long)]
+    cleanup_gtk_theme: bool,
+
     /// Débogage : enregistre une image de la sortie puis quitte.
     #[arg(long, value_name = "FICHIER")]
     screenshot: Option<PathBuf>,
@@ -235,6 +248,16 @@ fn main() -> anyhow::Result<()> {
     let mut config = config::load(cli.config.as_deref());
     if let Some(scale) = cli.scale {
         config.scale = config::ScaleConfig::everywhere(Scale::new(scale));
+    }
+    if cli.cleanup_gtk_theme {
+        coquille_apps::deactivate_gtk4_theme().context("cannot clean up GTK4 theme")?;
+        return Ok(());
+    }
+    if cli.install_gtk_theme {
+        let activate = coquille_apps::running_in_coquille();
+        coquille_apps::sync_gtk4_theme(config.accent(), config.glass.blur, activate)
+            .context("cannot install GTK4 theme")?;
+        return Ok(());
     }
     if cli.probe {
         return backend::udev::probe(&config.outputs, &config.scale);
@@ -316,10 +339,11 @@ fn main() -> anyhow::Result<()> {
     )?;
     state.start_ipc();
     if !nested || cli.app_theme {
-        state.app_theme = app_theme::AppTheme::start();
-        if let Some(app_theme) = &state.app_theme {
-            app_theme.tell(state.theme.kind);
-        }
+        state.app_theme = app_theme::AppTheme::start(app_theme::AppAppearance {
+            kind: state.theme.kind,
+            accent: state.accent,
+            glass_blur: state.glass.blur,
+        });
     }
     if !cli.no_xwayland && config.xwayland.unwrap_or(true) {
         // What the X server says goes next to the compositor's own log.
@@ -498,7 +522,7 @@ fn options(cli: &Cli, config: &Config, mod_key: ModKey) -> Options {
         terminal: config.terminal.clone().unwrap_or_else(default_terminal),
         state_dir: None,
         sticky_edges_ms: config.game.sticky_edges_ms(),
-        glass: config.glass,
+        glass: config.glass.clone(),
         wallpaper: config.wallpaper.clone(),
         layout: config.layout,
         pace: Pace::new(config.animations.enabled(), cli.animation_slowdown),

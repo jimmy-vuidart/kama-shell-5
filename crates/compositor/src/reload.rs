@@ -46,7 +46,17 @@ impl State {
         if !self.scale_pinned {
             self.set_scales(&config.scale);
         }
+        let blur_changed = self.glass.blur != config.glass.blur;
         self.glass = config.glass;
+        if blur_changed {
+            if let Some(app_theme) = &self.app_theme {
+                app_theme.tell(crate::app_theme::AppAppearance {
+                    kind: self.theme.kind,
+                    accent: self.accent,
+                    glass_blur: self.glass.blur,
+                });
+            }
+        }
         self.wallpaper_config = config.wallpaper.clone();
         self.refresh_wallpapers();
         self.redraw_whole();
