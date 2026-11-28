@@ -35,6 +35,13 @@ use smithay::reexports::rustix;
 use smithay::reexports::rustix::fs::OFlags;
 use smithay::reexports::wayland_server::Resource;
 use smithay::utils::DeviceFd;
+use smithay::reexports::wayland_protocols::wp::linux_dmabuf::zv1::server::zwp_linux_dmabuf_feedback_v1::TrancheFlags;
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+use smithay::backend::renderer::ImportDma;
+use smithay::utils::IsAlive;
+use smithay::wayland::seat::WaylandFocus;
+use smithay::wayland::compositor::{TraversalAction, with_surface_tree_downward};
+use smithay::wayland::dmabuf::{DmabufFeedback, DmabufFeedbackBuilder, SurfaceDmabufFeedbackState};
 use smithay::wayland::drm_syncobj::{DrmSyncobjState, supports_syncobj_eventfd};
 use smithay_drm_extras::display_info;
 use smithay_drm_extras::drm_scanner::{DrmScanEvent, DrmScanner};
@@ -94,6 +101,62 @@ struct Screen {
     vrr_on: bool,
     /// The screen and the driver can follow a game without a mode set.
     vrr_usable: bool,
+    /// What clients hear about the buffers this screen can show as they
+    /// are, if it could be built.
+    feedback: Option<ScanoutFeedback>,
+    /// The game told so, to tell it back the usual feedback when it leaves.
+    fed: Option<WlSurface>,
+    /// The cursor plane may be used: given up after it made a frame fail.
+    cursor_plane: bool,
+}
+
+/// The dmabuf feedback of a screen: the usual one, and the one given to a
+/// game holding it, which also names the formats its primary plane shows
+/// directly (`TrancheFlags::Scanout`), so that the game allocates buffers
+/// the screen can show without compositing.
+struct ScanoutFeedback {
+    usual: DmabufFeedback,
+    scanout: DmabufFeedback,
+}
+
+impl ScanoutFeedback {
+    fn new(
+        renderer: &GlesRenderer,
+        device: &DrmDevice,
+        surface: &ScreenSurface,
+    ) -> anyhow::Result<Self> {
+        let render_node = EGLDevice::device_for_display(renderer.egl_context().display())
+            .ok()
+            .and_then(|device| device.try_get_render_node().ok().flatten())
+            .context("no render node")?;
+        let scanout_node =
+            DrmNode::from_file(device.device_fd()).context("cannot identify the screen's GPU")?;
+        let formats = renderer.dmabuf_formats();
+        let primary =
+            surface.with_compositor(|compositor| compositor.surface().plane_info().formats.clone());
+        // Only what can be composited too: scanout may always fail.
+        let scanout: Vec<_> = primary.intersection(&formats).copied().collect();
+        let usual = DmabufFeedbackBuilder::new(render_node.dev_id(), formats.clone()).build()?;
+        let scanout = DmabufFeedbackBuilder::new(render_node.dev_id(), formats)
+            .add_preference_tranche(scanout_node.dev_id(), TrancheFlags::Scanout, scanout, 4..=6)
+            .build()?;
+        Ok(Self { usual, scanout })
+    }
+}
+
+/// What the compositor lets the planes of the screen show as they are: the
+/// game's buffer on the primary plane in game mode, whatever its format,
+/// and the pointer on its own plane.
+fn frame_flags(scanout: bool, cursor_plane: bool) -> FrameFlags {
+    let mut flags = FrameFlags::empty();
+    if scanout {
+        flags |=
+            FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT | FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY;
+    }
+    if cursor_plane {
+        flags |= FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT;
+    }
+    flags
 }
 
 pub struct Udev {
@@ -516,7 +579,20 @@ fn light(
         direct_scanout_for_games = game.direct_scanout(),
         "screen lit"
     );
+    let feedback = match ScanoutFeedback::new(renderer, manager.device(), &surface) {
+        Ok(feedback) => Some(feedback),
+        Err(error) => {
+            warn!(
+                name = found.name,
+                "no scanout feedback for games: {error:#}"
+            );
+            None
+        }
+    };
     let screen = Screen {
+        feedback,
+        fed: None,
+        cursor_plane: true,
         id: info.id,
         crtc: found.crtc,
         surface,
@@ -764,6 +840,28 @@ impl State {
             .screen(screen.id)
             .is_some_and(|model| model.anchored().is_some());
         let id = screen.id;
+        // The game hears which buffers the screen shows as they are; a
+        // window that stopped being the game hears the usual again.
+        let game = self
+            .shell
+            .desk
+            .screen(id)
+            .and_then(|model| model.anchored())
+            .and_then(|window| self.shell.by_id(window))
+            .and_then(|managed| managed.window.wl_surface())
+            .map(|surface| surface.into_owned())
+            .filter(|_| screen.boost.scanout(true));
+        if screen.fed != game {
+            if let Some(feedback) = &screen.feedback {
+                if let Some(old) = screen.fed.take().filter(|old| old.alive()) {
+                    set_feedback(&old, &feedback.usual);
+                }
+                if let Some(new) = &game {
+                    set_feedback(new, &feedback.scanout);
+                }
+            }
+            screen.fed = game;
+        }
         let wants_vrr = screen.boost.vrr(anchored);
         if wants_vrr != screen.vrr_on {
             let switched = screen
@@ -791,14 +889,11 @@ impl State {
             self.theme.backdrop.premultiplied()
         };
         let scanout = screen.boost.scanout(anchored) && self.screenshot_mode.is_none();
-        // Only the primary plane: the pointer is still drawn by the
-        // compositor, so the buffer of the game is shown directly while
-        // nothing else is on its screen.
-        let flags = if scanout {
-            FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT
-        } else {
-            FrameFlags::empty()
-        };
+        // The game's buffer on the primary plane whatever its format (10
+        // bits, with alpha…), and the pointer on the cursor plane, so that a
+        // game showing a pointer is still shown as it is. Whatever the
+        // driver refuses is composited instead.
+        let flags = frame_flags(scanout, screen.cursor_plane);
         let mut draw = |flags| {
             screen
                 .surface
@@ -811,14 +906,19 @@ impl State {
         };
         let mut rendered = draw(flags);
         let mut gave_up = false;
-        if let (Err(error), true) = (&rendered, scanout) {
+        if let (Err(error), false) = (&rendered, flags.is_empty()) {
             // Whatever went wrong, the composited path is known to work.
             warn!(
                 ?crtc,
-                error, "direct scanout failed: this screen is composited from now on"
+                error, scanout, "a frame with planes failed: this screen is composited from now on"
             );
             rendered = draw(FrameFlags::empty());
-            gave_up = screen.boost.scanout_failed();
+            if scanout {
+                gave_up = screen.boost.scanout_failed();
+            }
+            if rendered.is_ok() && std::mem::take(&mut screen.cursor_plane) {
+                gave_up = true;
+            }
         }
         let direct = matches!(rendered, Ok((_, true)));
         match screen.boost.frame_shown(anchored, direct) {
@@ -1004,6 +1104,22 @@ impl State {
     }
 }
 
+/// Tells every surface of a window tree that asked for it which buffers
+/// suit it.
+fn set_feedback(surface: &WlSurface, feedback: &DmabufFeedback) {
+    with_surface_tree_downward(
+        surface,
+        (),
+        |_, _, &()| TraversalAction::DoChildren(()),
+        |_, states, &()| {
+            if let Some(state) = SurfaceDmabufFeedbackState::from_states(states) {
+                state.set_feedback(feedback);
+            }
+        },
+        |_, _, &()| true,
+    );
+}
+
 /// A touchpad can be tapped; a mouse cannot.
 fn is_touchpad(device: &smithay::reexports::input::Device) -> bool {
     device.config_tap_finger_count() > 0
@@ -1110,5 +1226,28 @@ fn apply_mouse_to_device(device: &mut smithay::reexports::input::Device, mouse: 
         if let Err(err) = device.config_left_handed_set(left_handed) {
             warn!(name = %device.name(), ?err, left_handed, "cannot set left handed mode");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_game_is_shown_whatever_its_format_with_the_pointer_on_its_plane() {
+        let flags = frame_flags(true, true);
+        assert!(flags.contains(FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY));
+        assert!(flags.contains(FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT));
+        assert!(!flags.contains(FrameFlags::ALLOW_OVERLAY_PLANE_SCANOUT));
+    }
+
+    #[test]
+    fn the_desktop_only_uses_the_cursor_plane() {
+        assert_eq!(
+            frame_flags(false, true),
+            FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT
+        );
+        // Given up after a failure: everything is composited.
+        assert!(frame_flags(false, false).is_empty());
     }
 }
