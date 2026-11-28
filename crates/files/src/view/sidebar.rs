@@ -6,7 +6,7 @@ use coquille_ui::style::{self, Palette};
 use iced::widget::{Column, button, column, container, mouse_area, row, scrollable, space, text};
 use iced::{Alignment, Color, Element, Length, Padding};
 
-use crate::app::{App, Message};
+use crate::app::{App, DropTarget, Message};
 use crate::model::places::{Bookmark, PlaceIcon, Volume};
 use crate::model::tab::Location;
 use crate::view::{SIDEBAR_WIDTH, pad};
@@ -51,6 +51,7 @@ pub fn view<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
 
     // Section 1: Special places
     list = list.push(place_row(
+        app,
         "Dossier personnel",
         PlaceIcon::Home,
         *current == home_loc,
@@ -59,6 +60,7 @@ pub fn view<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
         home_loc,
     ));
     list = list.push(place_row(
+        app,
         "Récents",
         PlaceIcon::Recent,
         *current == Location::Recent,
@@ -68,6 +70,7 @@ pub fn view<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
     ));
     let starred_count = app.prefs.starred.len();
     list = list.push(place_row(
+        app,
         "Favoris",
         PlaceIcon::Starred,
         *current == Location::Starred,
@@ -76,6 +79,7 @@ pub fn view<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
         Location::Starred,
     ));
     list = list.push(place_row(
+        app,
         "Corbeille",
         PlaceIcon::Trash,
         *current == Location::Trash,
@@ -88,8 +92,42 @@ pub fn view<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
     if !app.sidebar.bookmarks.is_empty() {
         list = list.push(separator(palette));
         for bookmark in &app.sidebar.bookmarks {
-            list = list.push(bookmark_row(bookmark, current, palette));
+            list = list.push(bookmark_row(app, bookmark, current, palette));
         }
+    }
+
+    // While dragging a folder, show a dedicated "+ Ajouter aux signets" drop zone.
+    if app
+        .active_drag()
+        .is_some_and(|d| d.paths.iter().any(|p| p.is_dir()))
+    {
+        let lit = app.is_drop_hovered(&DropTarget::Bookmark);
+        let zone_bg = if lit {
+            style::alpha(palette.accent, 0.22)
+        } else {
+            palette.card
+        };
+        let zone_border = if lit { palette.accent } else { palette.rim };
+        let zone = container(
+            row![
+                glyph(Glyph::Bookmark, 14.0, palette.accent),
+                text("Déposer ici pour épingler")
+                    .size(12)
+                    .font(style::MEDIUM)
+                    .color(palette.text),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .width(Length::Fill)
+        .padding(Padding::from([7.0, 10.0]))
+        .style(move |_| style::outlined(zone_bg, zone_border, 8.0));
+
+        list = list.push(
+            mouse_area(zone)
+                .on_enter(Message::DragEnter(DropTarget::Bookmark))
+                .on_exit(Message::DragExit(DropTarget::Bookmark)),
+        );
     }
 
     // Section 3: Volumes (fstab + UDisks2)
@@ -152,6 +190,7 @@ fn icon_button<'a>(
 }
 
 fn place_row<'a>(
+    app: &'a App,
     label: &'a str,
     icon: PlaceIcon,
     active: bool,
@@ -159,12 +198,21 @@ fn place_row<'a>(
     palette: Palette,
     target: Location,
 ) -> Element<'a, Message> {
-    let (color, font) = if active {
+    let drop_target = match &target {
+        Location::Directory(dir) => Some(DropTarget::Directory(dir.clone())),
+        Location::Trash => Some(DropTarget::Trash),
+        Location::Recent | Location::Starred => None,
+    };
+    let drop_lit = drop_target
+        .as_ref()
+        .is_some_and(|dt| app.is_drop_hovered(dt));
+
+    let (color, font) = if active || drop_lit {
         (palette.text, style::SEMIBOLD)
     } else {
         (palette.muted, style::MEDIUM)
     };
-    let mark_color = if active {
+    let mark_color = if active || drop_lit {
         palette.accent
     } else {
         Color::TRANSPARENT
@@ -190,7 +238,12 @@ fn place_row<'a>(
         content = content.push(pill);
     }
 
-    let (idle, hover) = if active {
+    let (idle, hover) = if drop_lit {
+        (
+            style::alpha(palette.accent, 0.24),
+            style::alpha(palette.accent, 0.24),
+        )
+    } else if active {
         (palette.card, palette.card)
     } else {
         (Color::TRANSPARENT, palette.hover)
@@ -203,12 +256,26 @@ fn place_row<'a>(
         .on_press(Message::Navigate(target))
         .style(style::tinted(idle, hover, 8.0));
 
-    mouse_area(btn)
-        .on_middle_press(Message::OpenTab(middle_target))
-        .into()
+    let wrapped: Element<'_, Message> = if drop_lit {
+        container(btn)
+            .width(Length::Fill)
+            .style(move |_| style::outlined(Color::TRANSPARENT, palette.accent, 8.0))
+            .into()
+    } else {
+        btn.into()
+    };
+
+    let mut area = mouse_area(wrapped).on_middle_press(Message::OpenTab(middle_target));
+    if let Some(dt) = drop_target {
+        area = area
+            .on_enter(Message::DragEnter(dt.clone()))
+            .on_exit(Message::DragExit(dt));
+    }
+    area.into()
 }
 
 fn bookmark_row<'a>(
+    app: &'a App,
     bookmark: &'a Bookmark,
     current: &Location,
     palette: Palette,
@@ -216,6 +283,7 @@ fn bookmark_row<'a>(
     let target = Location::Directory(bookmark.path.clone());
     let active = *current == target;
     let base = place_row(
+        app,
         &bookmark.label,
         bookmark.icon,
         active,
@@ -298,16 +366,40 @@ fn volume_row<'a>(
         line = line.push(container(dot).padding(Padding::from([0.0, 8.0])));
     }
 
-    let bg = if active {
+    let drop_target = volume
+        .mounted
+        .then(|| volume.mount_point.clone())
+        .flatten()
+        .map(DropTarget::Directory);
+    let drop_lit = drop_target
+        .as_ref()
+        .is_some_and(|dt| app.is_drop_hovered(dt));
+
+    let bg = if drop_lit {
+        style::alpha(palette.accent, 0.24)
+    } else if active {
         palette.card
     } else {
         Color::TRANSPARENT
     };
+    let border = if drop_lit {
+        palette.accent
+    } else {
+        Color::TRANSPARENT
+    };
 
-    container(line)
+    let box_el = container(line)
         .width(Length::Fill)
-        .style(move |_| style::fill(bg, 8.0))
-        .into()
+        .style(move |_| style::outlined(bg, border, 8.0));
+
+    if let Some(dt) = drop_target {
+        mouse_area(box_el)
+            .on_enter(Message::DragEnter(dt.clone()))
+            .on_exit(Message::DragExit(dt))
+            .into()
+    } else {
+        box_el.into()
+    }
 }
 
 pub fn place_glyph(icon: PlaceIcon) -> Glyph {

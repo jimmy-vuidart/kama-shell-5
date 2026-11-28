@@ -55,6 +55,12 @@ pub fn window(app: &App) -> Element<'_, Message> {
     if let Some(dialog) = &app.dialog {
         layers.push(overlays::dialog_modal(dialog, palette));
     }
+    if let Some(drag) = app.active_drag() {
+        layers.push(overlays::drag_badge(app, drag, palette));
+    }
+    if app.external_drop_hover {
+        layers.push(overlays::external_drop_banner(app, palette));
+    }
     if let Some(toast) = &app.toast {
         layers.push(overlays::toast_banner(toast, palette));
     }

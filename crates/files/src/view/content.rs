@@ -10,7 +10,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Color, ContentFit, Element, Length, Padding};
 
-use crate::app::{App, Message};
+use crate::app::{App, DropTarget, Message};
 use crate::model::entry::{
     FileCategory, FileEntry, SortBy, ViewMode, format_date, format_entry_size, tilde_path,
 };
@@ -208,8 +208,17 @@ fn list_row<'a>(
     palette: Palette,
 ) -> Element<'a, Message> {
     let selected = app.tabs.active().selected.contains(&entry.path);
-    let is_cut = app.cut_paths.contains(&entry.path);
+    let is_dragging_self = app
+        .active_drag()
+        .is_some_and(|d| d.paths.iter().any(|p| p == &entry.path));
+    let is_cut = app.cut_paths.contains(&entry.path) || is_dragging_self;
     let starred = app.prefs.is_starred(&entry.path);
+    let drop_target = entry
+        .is_dir
+        .then(|| DropTarget::Directory(entry.path.clone()));
+    let drop_lit = drop_target
+        .as_ref()
+        .is_some_and(|dt| app.is_drop_hovered(dt));
 
     let icon = file_icon(&entry, 22.0, &app.icon_theme, palette);
     let name_color = if is_cut {
@@ -280,12 +289,16 @@ fn list_row<'a>(
     ]
     .align_y(Alignment::Center);
 
-    let bg = if selected {
+    let bg = if drop_lit {
+        style::alpha(palette.accent, 0.28)
+    } else if selected {
         style::alpha(palette.accent, 0.20)
     } else {
         Color::TRANSPARENT
     };
-    let border = if selected {
+    let border = if drop_lit {
+        palette.accent
+    } else if selected {
         style::alpha(palette.accent, 0.48)
     } else {
         Color::TRANSPARENT
@@ -296,17 +309,31 @@ fn list_row<'a>(
         .padding(Padding::from([5.0, 8.0]))
         .style(move |_| style::outlined(bg, border, 8.0));
 
-    mouse_area(row_box)
+    let mut area = mouse_area(row_box)
         .on_press(Message::ClickEntry(entry.path.clone()))
         .on_double_click(Message::DoubleClickEntry(entry.clone()))
         .on_middle_press(Message::MiddleClickEntry(entry.clone()))
-        .on_right_press(Message::RightClickEntry(entry))
-        .into()
+        .on_right_press(Message::RightClickEntry(entry));
+    if let Some(dt) = drop_target {
+        area = area
+            .on_enter(Message::DragEnter(dt.clone()))
+            .on_exit(Message::DragExit(dt));
+    }
+    area.into()
 }
 
 fn grid_tile<'a>(app: &'a App, entry: FileEntry, palette: Palette) -> Element<'a, Message> {
     let selected = app.tabs.active().selected.contains(&entry.path);
-    let is_cut = app.cut_paths.contains(&entry.path);
+    let is_dragging_self = app
+        .active_drag()
+        .is_some_and(|d| d.paths.iter().any(|p| p == &entry.path));
+    let is_cut = app.cut_paths.contains(&entry.path) || is_dragging_self;
+    let drop_target = entry
+        .is_dir
+        .then(|| DropTarget::Directory(entry.path.clone()));
+    let drop_lit = drop_target
+        .as_ref()
+        .is_some_and(|dt| app.is_drop_hovered(dt));
 
     let icon = file_icon(&entry, 44.0, &app.icon_theme, palette);
     let name_color = if is_cut {
@@ -331,12 +358,16 @@ fn grid_tile<'a>(app: &'a App, entry: FileEntry, palette: Palette) -> Element<'a
     .spacing(6)
     .align_x(Alignment::Center);
 
-    let bg = if selected {
+    let bg = if drop_lit {
+        style::alpha(palette.accent, 0.28)
+    } else if selected {
         style::alpha(palette.accent, 0.20)
     } else {
         Color::TRANSPARENT
     };
-    let border = if selected {
+    let border = if drop_lit {
+        palette.accent
+    } else if selected {
         style::alpha(palette.accent, 0.48)
     } else {
         Color::TRANSPARENT
@@ -348,12 +379,17 @@ fn grid_tile<'a>(app: &'a App, entry: FileEntry, palette: Palette) -> Element<'a
         .align_x(Alignment::Center)
         .style(move |_| style::outlined(bg, border, 10.0));
 
-    mouse_area(tile)
+    let mut area = mouse_area(tile)
         .on_press(Message::ClickEntry(entry.path.clone()))
         .on_double_click(Message::DoubleClickEntry(entry.clone()))
         .on_middle_press(Message::MiddleClickEntry(entry.clone()))
-        .on_right_press(Message::RightClickEntry(entry))
-        .into()
+        .on_right_press(Message::RightClickEntry(entry));
+    if let Some(dt) = drop_target {
+        area = area
+            .on_enter(Message::DragEnter(dt.clone()))
+            .on_exit(Message::DragExit(dt));
+    }
+    area.into()
 }
 
 fn truncate_chars(s: &str, max: usize) -> String {

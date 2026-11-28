@@ -7,7 +7,7 @@ use coquille_ui::style::{self, Palette};
 use iced::widget::{Row, button, container, mouse_area, row, scrollable, space, text, text_input};
 use iced::{Alignment, Color, Element, Length, Padding};
 
-use crate::app::{App, Message};
+use crate::app::{App, DropTarget, Message};
 use crate::model::entry::ViewMode;
 use crate::model::tab::Location;
 use crate::view::pad;
@@ -61,12 +61,28 @@ pub fn view<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
             inner = inner.push(text(label).size(12.5).font(font).color(txt_color));
 
             let mid_target = target.clone();
+            let drop_target = target
+                .as_dir()
+                .map(|d| DropTarget::Directory(d.to_path_buf()));
+            let drop_lit = drop_target
+                .as_ref()
+                .is_some_and(|dt| app.is_drop_hovered(dt));
+            let idle_bg = if drop_lit {
+                style::alpha(palette.accent, 0.24)
+            } else {
+                Color::TRANSPARENT
+            };
             let btn = button(inner)
                 .padding(Padding::from([3.0, 7.0]))
                 .on_press(Message::Navigate(target))
-                .style(style::flat(palette.hover, 6.0));
-            crumb_row =
-                crumb_row.push(mouse_area(btn).on_middle_press(Message::OpenTab(mid_target)));
+                .style(style::tinted(idle_bg, palette.hover, 6.0));
+            let mut area = mouse_area(btn).on_middle_press(Message::OpenTab(mid_target));
+            if let Some(dt) = drop_target {
+                area = area
+                    .on_enter(Message::DragEnter(dt.clone()))
+                    .on_exit(Message::DragExit(dt));
+            }
+            crumb_row = crumb_row.push(area);
         }
         scrollable(crumb_row)
             .direction(scrollable::Direction::Horizontal(
@@ -105,19 +121,23 @@ pub fn view<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
 
     // Grouping quick chip (Windows Explorer / Dolphin highlight)
     let group_chip = button(
-        row![
-            glyph(Glyph::Layers, 13.0, palette.muted),
-            text("Grouper :").size(12).color(palette.muted),
-            text(fv.group_by.short_label())
-                .size(12)
-                .font(style::SEMIBOLD)
-                .color(palette.accent),
-        ]
-        .spacing(5)
+        container(
+            row![
+                glyph(Glyph::Layers, 13.0, palette.muted),
+                text("Grouper :").size(12).color(palette.muted),
+                text(fv.group_by.short_label())
+                    .size(12)
+                    .font(style::SEMIBOLD)
+                    .color(palette.accent),
+            ]
+            .spacing(5)
+            .align_y(Alignment::Center),
+        )
+        .height(30)
+        .padding(Padding::from([0.0, 10.0]))
         .align_y(Alignment::Center),
     )
-    .height(28)
-    .padding(Padding::from([0.0, 9.0]))
+    .padding(0)
     .on_press(Message::ToggleViewMenu)
     .style(style::tinted(palette.card, palette.hover, 8.0));
 
@@ -186,6 +206,14 @@ pub fn tabs_bar<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
             .on_press(Message::SelectTab(tab.id))
             .style(style::flat(Color::TRANSPARENT, 6.0));
 
+        let drop_target = tab
+            .location
+            .as_dir()
+            .map(|d| DropTarget::Directory(d.to_path_buf()));
+        let drop_lit = drop_target
+            .as_ref()
+            .is_some_and(|dt| app.is_drop_hovered(dt));
+
         let pill = container(
             row![label_btn, close_btn]
                 .spacing(2)
@@ -193,14 +221,23 @@ pub fn tabs_bar<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
         )
         .padding(Padding::from([2.0, 4.0]))
         .style(move |_| {
-            if active {
+            if drop_lit {
+                style::outlined(style::alpha(palette.accent, 0.24), palette.accent, 7.0)
+            } else if active {
                 style::outlined(bg, palette.rim, 7.0)
             } else {
                 style::fill(bg, 7.0)
             }
         });
 
-        tabs_row = tabs_row.push(pill);
+        let mut tab_area = mouse_area(pill);
+        if let Some(dt) = drop_target {
+            tab_area = tab_area
+                .on_enter(Message::DragEnter(dt.clone()))
+                .on_exit(Message::DragExit(dt));
+        }
+
+        tabs_row = tabs_row.push(tab_area);
     }
 
     let add = tool_icon(

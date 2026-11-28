@@ -1,13 +1,14 @@
 //! Overlays: View/Grouping popover, right-click context menu, lightweight
 //! modals (New Folder, Rename, Confirm Delete, Properties), and feedback toast.
 
+use coquille_ui::glyph::{Glyph, glyph};
 use coquille_ui::style::{self, Palette};
 use iced::widget::{
     Column, button, column, container, mouse_area, row, space, text, text_input, toggler,
 };
 use iced::{Alignment, Color, Element, Length, Padding};
 
-use crate::app::{App, ContextMenu, ContextTarget, Dialog, Message};
+use crate::app::{App, ContextMenu, ContextTarget, Dialog, DragState, DropTarget, Message};
 use crate::backend::ops::ArchiveFormat;
 use crate::model::entry::format_bytes;
 use crate::model::grouping::GroupBy;
@@ -387,6 +388,120 @@ pub fn dialog_modal<'a>(dialog: &'a Dialog, palette: Palette) -> Element<'a, Mes
         .style(move |_| style::fill(palette.scrim, 0.0));
 
     mouse_area(backdrop).on_press(Message::CloseDialog).into()
+}
+
+/// Floating ghost badge following the pointer during an internal drag-and-drop.
+/// Offset by (+16, +16) so the cursor itself remains unobstructed on drop targets.
+pub fn drag_badge<'a>(app: &'a App, drag: &'a DragState, palette: Palette) -> Element<'a, Message> {
+    let count = drag.paths.len();
+    let title = if count == 1 {
+        drag.paths[0]
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("1 élément")
+            .to_owned()
+    } else {
+        format!("{count} éléments")
+    };
+
+    let is_copy = app.modifiers.control();
+    let (action_icon, action_text) = match &drag.hovered_target {
+        Some(DropTarget::Trash) => (Glyph::Trash, "Mettre à la corbeille".to_owned()),
+        Some(DropTarget::Bookmark) => (Glyph::Bookmark, "Ajouter aux signets".to_owned()),
+        Some(target @ DropTarget::Directory(_)) => {
+            if is_copy {
+                (Glyph::Copy, format!("Copier dans {}", target.label()))
+            } else {
+                (Glyph::Folder, format!("Déplacer dans {}", target.label()))
+            }
+        }
+        None => (
+            if is_copy { Glyph::Copy } else { Glyph::Folder },
+            if is_copy {
+                "Copier… (déposer sur un dossier)".to_owned()
+            } else {
+                "Déplacer… (Ctrl pour copier)".to_owned()
+            },
+        ),
+    };
+
+    let has_target = drag.hovered_target.is_some();
+    let badge_border = if has_target {
+        palette.accent
+    } else {
+        palette.rim_bright
+    };
+
+    let badge = container(
+        row![
+            glyph(
+                action_icon,
+                15.0,
+                if has_target {
+                    palette.accent
+                } else {
+                    palette.muted
+                }
+            ),
+            column![
+                text(title)
+                    .size(12.5)
+                    .font(style::SEMIBOLD)
+                    .color(palette.text),
+                text(action_text).size(11).color(if has_target {
+                    palette.accent
+                } else {
+                    palette.muted
+                }),
+            ]
+            .spacing(1),
+        ]
+        .spacing(9)
+        .align_y(Alignment::Center),
+    )
+    .padding(Padding::from([7.0, 12.0]))
+    .style(move |_| style::outlined(style::alpha(palette.glass_strong, 0.96), badge_border, 10.0));
+
+    let left = (app.cursor.x + 16.0).clamp(8.0, (app.window_size.width - 240.0).max(8.0));
+    let top = (app.cursor.y + 16.0).clamp(8.0, (app.window_size.height - 64.0).max(8.0));
+
+    container(badge)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .padding(pad(top, 0.0, 0.0, left))
+        .into()
+}
+
+/// Visual indicator shown when dragging files from another application over the window.
+pub fn external_drop_banner<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
+    let dest = app.tabs.active().location.title(app.home.as_deref());
+    let pill = container(
+        row![
+            glyph(Glyph::Download, 16.0, palette.accent),
+            text(format!("Déposer ici pour copier dans « {dest} »"))
+                .size(13)
+                .font(style::SEMIBOLD)
+                .color(palette.text),
+        ]
+        .spacing(9)
+        .align_y(Alignment::Center),
+    )
+    .padding(Padding::from([10.0, 18.0]))
+    .style(move |_| {
+        style::outlined(
+            style::alpha(palette.glass_strong, 0.96),
+            palette.accent,
+            12.0,
+        )
+    });
+
+    container(pill)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Alignment::Center)
+        .align_y(Alignment::Center)
+        .style(move |_| style::outlined(style::alpha(palette.accent, 0.08), palette.accent, 0.0))
+        .into()
 }
 
 pub fn toast_banner<'a>(msg: &'a str, palette: Palette) -> Element<'a, Message> {

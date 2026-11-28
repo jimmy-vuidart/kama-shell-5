@@ -69,6 +69,40 @@ pub enum ContextTarget {
     Bookmark(PathBuf),
 }
 
+/// Valid internal drop targets while dragging files inside `coquille-files`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DropTarget {
+    Directory(PathBuf),
+    Trash,
+    Bookmark,
+}
+
+impl DropTarget {
+    pub fn label(&self) -> String {
+        match self {
+            Self::Directory(p) => p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| "/".to_owned()),
+            Self::Trash => "la corbeille".to_owned(),
+            Self::Bookmark => "les signets".to_owned(),
+        }
+    }
+}
+
+/// Active pointer drag-and-drop state.
+#[derive(Debug, Clone)]
+pub struct DragState {
+    pub paths: Vec<PathBuf>,
+    pub pressed_path: PathBuf,
+    pub was_multi_selected: bool,
+    pub origin: Point,
+    pub active: bool,
+    pub hovered_target: Option<DropTarget>,
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
     Compositor(compositor::Update),
@@ -78,6 +112,11 @@ pub enum Message {
     KeyPressed(Key, Modifiers),
     MouseBack,
     MouseForward,
+    MouseLeftReleased,
+    DragEnter(DropTarget),
+    DragExit(DropTarget),
+    ExternalFileHovered,
+    ExternalFilesLeft,
     FileDropped(PathBuf),
 
     // Navigation & tabs
@@ -211,6 +250,8 @@ pub struct App {
     pub busy_task: Option<String>,
     pub toast: Option<String>,
     pub cut_paths: HashSet<PathBuf>,
+    pub drag: Option<DragState>,
+    pub external_drop_hover: bool,
 
     // Portal FileChooser mode
     pub picker: Option<PickerState>,
@@ -295,6 +336,8 @@ impl App {
             busy_task: None,
             toast: None,
             cut_paths: HashSet::new(),
+            drag: None,
+            external_drop_hover: false,
             picker,
         };
 
@@ -450,6 +493,17 @@ impl App {
             }
             Message::CursorMoved(pos) => {
                 self.cursor = pos;
+                if let Some(drag) = &mut self.drag
+                    && !drag.active
+                {
+                    let dx = pos.x - drag.origin.x;
+                    let dy = pos.y - drag.origin.y;
+                    if (dx * dx + dy * dy).sqrt() >= 8.0 {
+                        drag.active = true;
+                        self.context_menu = None;
+                        self.view_menu_open = false;
+                    }
+                }
                 Task::none()
             }
             Message::ModifiersChanged(mods) => {
@@ -459,7 +513,104 @@ impl App {
             Message::KeyPressed(key, mods) => self.handle_key(key, mods),
             Message::MouseBack => self.update(Message::Back),
             Message::MouseForward => self.update(Message::Forward),
+            Message::DragEnter(target) => {
+                if let Some(drag) = &mut self.drag
+                    && drag.active
+                {
+                    let valid = match &target {
+                        DropTarget::Directory(dir) => !drag.paths.iter().any(|p| p == dir),
+                        DropTarget::Bookmark => drag.paths.iter().any(|p| p.is_dir()),
+                        DropTarget::Trash => true,
+                    };
+                    if valid {
+                        drag.hovered_target = Some(target);
+                    }
+                }
+                Task::none()
+            }
+            Message::DragExit(target) => {
+                if let Some(drag) = &mut self.drag
+                    && drag.hovered_target.as_ref() == Some(&target)
+                {
+                    drag.hovered_target = None;
+                }
+                Task::none()
+            }
+            Message::MouseLeftReleased => {
+                let Some(drag) = self.drag.take() else {
+                    return Task::none();
+                };
+                if !drag.active {
+                    if drag.was_multi_selected
+                        && !self.modifiers.control()
+                        && !self.modifiers.shift()
+                    {
+                        self.tabs.active_mut().select_single(drag.pressed_path);
+                    }
+                    return Task::none();
+                }
+
+                let Some(target) = drag.hovered_target else {
+                    return Task::none();
+                };
+                match target {
+                    DropTarget::Directory(dest) => {
+                        let is_copy = self.modifiers.control();
+                        let count = drag.paths.len();
+                        let label = DropTarget::Directory(dest.clone()).label();
+                        self.busy_task = Some(if is_copy {
+                            format!("Copie de {count} élément(s) vers {label}…")
+                        } else {
+                            format!("Déplacement de {count} élément(s) vers {label}…")
+                        });
+                        let done = if is_copy {
+                            format!("{count} élément(s) copié(s) dans {label}")
+                        } else {
+                            format!("{count} élément(s) déplacé(s) dans {label}")
+                        };
+                        Task::perform(
+                            ops::transfer_entries(drag.paths, dest, !is_copy),
+                            move |r| Message::OpFinished(done, r.map(|_| ())),
+                        )
+                    }
+                    DropTarget::Trash => {
+                        let count = drag.paths.len();
+                        self.busy_task = Some("Déplacement vers la corbeille…".to_owned());
+                        Task::perform(ops::trash_entries(drag.paths), move |r| {
+                            Message::OpFinished(
+                                format!("{count} élément(s) mis à la corbeille"),
+                                r.map(|_| ()),
+                            )
+                        })
+                    }
+                    DropTarget::Bookmark => {
+                        let dirs: Vec<PathBuf> =
+                            drag.paths.into_iter().filter(|p| p.is_dir()).collect();
+                        if dirs.is_empty() {
+                            return Task::none();
+                        }
+                        Task::perform(
+                            async move {
+                                for d in dirs {
+                                    volumes::add_bookmark(d).await?;
+                                }
+                                Ok(())
+                            },
+                            |r| Message::OpFinished("Signet ajouté".to_owned(), r),
+                        )
+                    }
+                }
+            }
+            Message::ExternalFileHovered => {
+                self.external_drop_hover = true;
+                Task::none()
+            }
+            Message::ExternalFilesLeft => {
+                self.external_drop_hover = false;
+                Task::none()
+            }
             Message::FileDropped(path) => {
+                self.external_drop_hover = false;
                 let Some(dest) = self.tabs.active().location.as_dir().map(Path::to_path_buf) else {
                     return Task::none();
                 };
@@ -772,6 +923,8 @@ impl App {
             Message::ClickEntry(path) => {
                 self.context_menu = None;
                 self.view_menu_open = false;
+                let already_selected = self.tabs.active().selected.contains(&path);
+                let was_multi = already_selected && self.tabs.active().selected.len() > 1;
                 if self.modifiers.control() {
                     self.tabs.active_mut().toggle_select(path.clone());
                 } else if self.modifiers.shift() {
@@ -782,8 +935,23 @@ impl App {
                         .map(|e| e.path)
                         .collect();
                     self.tabs.active_mut().select_range(&ordered, &path);
-                } else {
+                } else if !was_multi {
                     self.tabs.active_mut().select_single(path.clone());
+                }
+                if self.tabs.active().location != Location::Trash {
+                    let drag_paths: Vec<PathBuf> = if self.tabs.active().selected.contains(&path) {
+                        self.tabs.active().selected.iter().cloned().collect()
+                    } else {
+                        vec![path.clone()]
+                    };
+                    self.drag = Some(DragState {
+                        paths: drag_paths,
+                        pressed_path: path.clone(),
+                        was_multi_selected: was_multi,
+                        origin: self.cursor,
+                        active: false,
+                        hovered_target: None,
+                    });
                 }
                 if let Some(picker) = &mut self.picker
                     && !path.is_dir()
@@ -794,6 +962,7 @@ impl App {
                 Task::none()
             }
             Message::DoubleClickEntry(entry) => {
+                self.drag = None;
                 self.context_menu = None;
                 if entry.is_dir {
                     return self.update(Message::Navigate(Location::Directory(entry.path)));
@@ -1208,6 +1377,10 @@ impl App {
 
     fn handle_key(&mut self, key: Key, mods: Modifiers) -> Task<Message> {
         if key == Key::Named(Named::Escape) {
+            if self.drag.is_some() {
+                self.drag = None;
+                return Task::none();
+            }
             if self.dialog.is_some() {
                 self.dialog = None;
                 return Task::none();
@@ -1339,11 +1512,20 @@ impl App {
 
         subs.push(iced::event::listen_with(|event, _, _| match event {
             iced::Event::Window(window::Event::Resized(size)) => Some(Message::WindowResized(size)),
+            iced::Event::Window(window::Event::FileHovered(_)) => {
+                Some(Message::ExternalFileHovered)
+            }
+            iced::Event::Window(window::Event::FilesHoveredLeft) => {
+                Some(Message::ExternalFilesLeft)
+            }
             iced::Event::Window(window::Event::FileDropped(path)) => {
                 Some(Message::FileDropped(path))
             }
             iced::Event::Mouse(mouse::Event::CursorMoved { position }) => {
                 Some(Message::CursorMoved(position))
+            }
+            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                Some(Message::MouseLeftReleased)
             }
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Back)) => {
                 Some(Message::MouseBack)
@@ -1363,6 +1545,18 @@ impl App {
         subs.push(iced::time::every(std::time::Duration::from_secs(5)).map(|_| Message::Tick));
 
         Subscription::batch(subs)
+    }
+
+    /// Returns whether an internal drag operation is actively in flight.
+    pub fn active_drag(&self) -> Option<&DragState> {
+        self.drag.as_ref().filter(|d| d.active)
+    }
+
+    /// Returns whether `target` is currently highlighted as the active drop target.
+    pub fn is_drop_hovered(&self, target: &DropTarget) -> bool {
+        self.active_drag()
+            .and_then(|d| d.hovered_target.as_ref())
+            .is_some_and(|t| t == target)
     }
 
     pub fn view(&self) -> Element<'_, Message> {
