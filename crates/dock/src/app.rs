@@ -49,6 +49,9 @@ use coquille_apps::{App, Catalog};
 
 /// How long the bar takes to unfold under the pointer.
 const UNFOLD: Duration = Duration::from_millis(140);
+/// How often the spatial widgets are fetched again: checked at each tick of
+/// the clock, once a minute, which may come a hair early.
+const SPATIAL_REFRESH: Duration = Duration::from_secs(59);
 /// The identifier of the search field, to give it the keyboard.
 pub const SEARCH: &str = "search";
 
@@ -2436,7 +2439,9 @@ impl Dock {
                 if !self.options.is_real(Backend::Audio) {
                     self.levels = mock::levels(&self.audio, self.ticks).into_iter().collect();
                 }
-                self.fetch_spatial_widgets_if_due(Duration::from_secs(60))
+                // Ticks come once a minute: a little less than a minute
+                // keeps the spatial widgets fetched each minute.
+                self.fetch_spatial_widgets_if_due(SPATIAL_REFRESH)
             }
             Message::Frame(now) => {
                 self.moment = now;
@@ -3791,12 +3796,14 @@ impl Dock {
         let simulated_levels = !self.options.is_real(Backend::Audio)
             && (self.drawer.as_ref().is_some_and(Drawer::mixer_shown)
                 || self.spatial_popover.as_ref().is_some_and(|p| p.mixer));
-        let pace = if simulated_levels {
-            Duration::from_millis(120)
+        // Otherwise once a minute, when the minute shown changes: each tick
+        // redraws every surface of the dock.
+        if simulated_levels {
+            let pace = Duration::from_millis(120);
+            subscriptions.push(iced::time::every(pace).map(|_| Message::Tick));
         } else {
-            Duration::from_secs(1)
-        };
-        subscriptions.push(iced::time::every(pace).map(|_| Message::Tick));
+            subscriptions.push(crate::backend::clock::subscription().map(|()| Message::Tick));
+        }
         // Toasts on screen go when their time is up.
         if !self.notify.visible.is_empty() {
             let pace = Duration::from_millis(250);

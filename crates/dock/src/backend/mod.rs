@@ -5,6 +5,7 @@
 pub mod audio;
 pub mod backlight;
 pub mod battery;
+pub mod clock;
 pub mod compositor;
 pub mod foundry;
 pub mod installed;
