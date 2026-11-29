@@ -1,0 +1,18 @@
+# Systemd user target for a coquille login session.
+#
+# Installed in ~/.config/systemd/user/coquille-session.target.
+# Started by `coquille --export-environment` once the Wayland display,
+# XWayland display, IPC socket and desktop variables have been exported to
+# D-Bus and systemd, and stopped when the compositor exits.
+#
+# Bringing up this target activates graphical-session.target (so user services
+# bound to the graphical session start and stop with coquille) and
+# xdg-desktop-autostart.target (so ~/.config/autostart and /etc/xdg/autostart
+# entries filtered by XDG_CURRENT_DESKTOP=coquille launch automatically).
+[Unit]
+Description=coquille Wayland compositor session
+Documentation=man:systemd.special(7)
+BindsTo=graphical-session.target
+Before=graphical-session.target
+Wants=graphical-session-pre.target xdg-desktop-autostart.target
+After=graphical-session-pre.target

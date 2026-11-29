@@ -40,6 +40,13 @@ done
 
 here="$(dirname "$(readlink -f "$0")")"
 
+# If a previous login session terminated abruptly without running its exit
+# cleanup, stop the lingering target so the compositor starts graphical-session
+# and XDG autostart services cleanly once its display environment is exported.
+if [ -n "$owns_services" ]; then
+    systemctl --user stop coquille-session.target 2>/dev/null
+fi
+
 # The keyring serves org.freedesktop.secrets for this session. The one of
 # GNOME, started by the login screen (PAM) or by systemd, would hold the name
 # and keep it locked: it is stopped for this session only, disabled nowhere.
