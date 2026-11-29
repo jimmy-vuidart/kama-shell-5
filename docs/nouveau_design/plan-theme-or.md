@@ -1,5 +1,10 @@
 # Plan : thème « Or métallique » (`gold`)
 
+**État (29 novembre 2026) : réalisé**, étapes 1 à 8. Le comportement fait
+foi dans `docs/conception/specification.md` (« Apparence ») ; ce plan reste
+pour l'historique de ses choix. Reste à éprouver sur le matériel (session
+réelle) : la lumière du verre liquide et le coût du redessin au survol.
+
 Source : `specification_design_coquille.md` (§2.2 jetons, §3 brillance,
 §4 ambiance) et le prototype `coquille_desktop_shell.html`.
 

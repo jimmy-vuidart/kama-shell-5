@@ -9,6 +9,7 @@ l'emporte sur elles.
 | `origine/` | Les maquettes de départ du projet | les fenêtres, leurs espacements, l'anneau d'accent, le rangement |
 | `dock/` | Le dock, le tiroir, le centre de contrôle, le mixeur | le dock (lecture : `docs/conception/dock.md`) |
 | `verre/` | Captures de la refonte « verre liquide », clair et sombre, et ses images d'inspiration (`references/`) | les matières : verre, liserés, flou, ombres |
+| `../nouveau_design/` | La spécification et le prototype HTML du nouveau design, thèmes « Or métallique » et « Hyperdrive » | les matières du thème `gold` (jetons, brillance, or brossé, fond) ; **pas** sa § 5 (barre latérale, tableau de bord, popovers), ni le sélecteur de thème flottant du prototype |
 
 ## `origine/`
 
