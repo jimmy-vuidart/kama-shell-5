@@ -12,6 +12,7 @@ Tout le reste est ici. **Le code fait foi** : un document qui le contredit est
 | [`conception/capsules.md`](conception/capsules.md) | Les capsules au-dessus des emplacements |
 | [`conception/dock.md`](conception/dock.md) | Le dock, le tiroir, le centre de contrôle |
 | [`maquettes/`](maquettes/README.md) | Maquettes et captures de référence, et ce qui n'y est plus vrai |
+| [`nouveau_design/`](nouveau_design/) | **Futur thème, en préparation** : prototypes HTML et spécification (thèmes Hyperdrive et Or Métallique). Ne s'applique pas tant qu'on n'a pas commencé ce chantier |
 
 ## Pourquoi le code est comme il est
 
