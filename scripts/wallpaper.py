@@ -253,25 +253,22 @@ def render(scheme, width, height, seed=7):
 # rising over warm obsidian (`docs/nouveau_design/`).
 #   sky      obsidian, as the radial gradient of the design (centre, stops)
 #   glow     the warm glow low in the middle, and how strong
-#   metals   for each sheet, the gold at its tip, then lower down
+#   base     the gold of the active buttons, edge and middle tones
+#   metals   how bright each sheet takes it
+#   beams    where the beam of each sheet crosses it
 #   shadow   what a sheet casts on what is behind it, and how dark
-#   shine    the light the metal catches: its colour, and the brightest one
+#   shine    the light of the metal: its colour, and the core of the beam
 GOLD = dict(
     sky=[(0.0, "#241b11"), (0.52, "#14100b"), (1.0, "#0b0907")],
     glow=("#3a2a12", 0.55),
-    metals=[
-        ("#6e4e18", "#22180a"),
-        ("#94692a", "#2e210c"),
-        ("#84602a", "#281c0a"),
-        ("#a2772f", "#33240d"),
-        ("#b5873a", "#3a2a0f"),
-        ("#7c5920", "#24190a"),
-        ("#c08f40", "#402e10"),
-        ("#ab7e34", "#38280e"),
-        ("#c99a4a", "#463312"),
-    ],
+    # The two tones of the active buttons' gold, and how bright each sheet
+    # takes them, back to front.
+    base=("#b5852a", "#cf9f3e"),
+    metals=[0.62, 0.74, 0.70, 0.80, 0.86, 0.68, 0.92, 0.84, 0.96],
+    # Where each sheet's beam crosses it, from its tip.
+    beams=[0.05, -0.10, 0.12, -0.04, 0.18, 0.02, 0.10, -0.08, 0.14],
     shadow=("#0a0503", 0.55),
-    shine=("#f5c96a", "#fff8dc"),
+    shine=("#f5c96a", "#fffae0"),
 )
 
 
@@ -288,69 +285,57 @@ def gold_sky(width, height, px, py):
     return mix(image, rgb(glow), (amount * spot)[..., None])
 
 
-def draw_metal(image, pane, metal, index, width, height, px, py, rng):
+def draw_metal(image, pane, metal, index, width, height, px, py):
     side, lx, ly, dist, drop = pane_frame(pane, width, height, px, py)
     unit = height / 1440
 
     # The sheet darkens what it stands in front of, more than glass.
-    shadow, darkness = GOLD["shadow"]
+    _, darkness = GOLD["shadow"]
     shade = darkness * np.exp(-((np.maximum(dist, 0.0) / (70 * unit)) ** 2))
     shade *= 1.0 - smoothstep(0.6, 1.4, drop)
-    image = mix(image, rgb(shadow), shade[..., None])
+    # Multiplied, and warm: a pale gold merely darkened toward black turns
+    # grey, so the blue goes first.
+    warm = np.array([0.92, 1.0, 1.1], dtype=np.float32)
+    image = image * np.clip(1.0 - shade[..., None] * warm, 0.0, 1.0)
 
-    # The gold itself: brighter at the tip, deeper further down.
-    tip_colour, foot_colour = (rgb(c) for c in metal)
-    depth = 1.0 - smoothstep(0.0, 0.6, drop)
-    gold = mix(foot_colour, tip_colour, depth[..., None])
-    # Turned away from the light, its right side darkens.
+    # The metal of the active buttons (`Metal::active_base`): an even satin
+    # gold, 135° from its edge tone to its middle one and back, across the
+    # sheet from its tip. Each sheet takes it a little darker the further
+    # back it stands.
+    edge, middle = (rgb(c) for c in GOLD["base"])
+    tip_x = width / 2 + pane["x"] * height
+    tip_y = pane["y"] * height
+    along = ((px - tip_x) + (py - tip_y)) / math.sqrt(2) / height
+    wave = 1.0 - np.abs(((along / 0.9) % 2.0) - 1.0)
+    gold = mix(edge, middle, wave[..., None])
+    gold = gold * metal
+
+    # Deeper further down and on the side turned away, toward a red bronze
+    # (a yellow merely darkened turns olive), so the sheets stand apart.
+    depth = smoothstep(0.05, 0.9, drop)
+    gold = mix(gold, rgb("#2a1407"), (0.45 * depth)[..., None])
     away = smoothstep(0.15, 1.1, (lx + side / 2) / height)
-    # Toward a red bronze: a yellow merely darkened turns olive.
-    gold = mix(gold, rgb("#1e0e05"), (0.45 * away)[..., None])
+    gold = mix(gold, rgb("#1e0e05"), (0.35 * away)[..., None])
 
-    # Brushed: fine streaks along the sheet's long side, each a little
-    # lighter or darker, blurred along the stroke.
-    streaks = rng.normal(0.0, 1.0, 8192).astype(np.float32)
-    streaks = np.convolve(streaks, np.ones(3, dtype=np.float32) / 3, mode="same")
-    across = ((ly + side) / max(unit, 0.5)).astype(np.int64) % streaks.size
-    gold = gold * (1.0 + 0.045 * streaks[across])[..., None]
+    # Its only shine is the beam of the active buttons: 108°, so it leans
+    # as theirs does, fading out linearly on both sides of its core.
+    _, core = GOLD["shine"]
+    turn = math.radians(108 - 90)
+    across = ((px - tip_x) * math.cos(turn) + (py - tip_y) * math.sin(turn)) / height
+    centre = GOLD["beams"][index]
+    beam = np.clip(1.0 - np.abs(across - centre) / 0.11, 0.0, 1.0)
+    beam *= 0.55 * (1.0 - 0.6 * depth)
+    gold = mix(gold, rgb(core), beam[..., None])
 
-    # Polished metal is lit by what it reflects: as nothing lights a
-    # wallpaper, the reflections are drawn in. Bands across the sheet,
-    # slanted a little, as a studio would show: a sharp bright one in a
-    # wide glow, a dark one right after (the contrast makes the metal), a
-    # softer second one further down. The brushing stretches and breaks
-    # them; they fade on the side turned away from the light.
-    shine, peak = (rgb(c) for c in GOLD["shine"])
-    from_left = lx + side / 2
-    at = drop - 0.12 * from_left / height
-    first = 0.10 + 0.045 * (index % 3)
-    coarse = np.convolve(streaks, np.ones(9, dtype=np.float32) / 9, mode="same")
-    broken = np.clip(1.0 + 0.5 * coarse[across], 0.4, 1.6)
-    facing = mix(1.0, 0.45, away)
+    # The fine brushing of the buttons: lines one pixel apart, barely there.
+    lines = np.where((py.astype(np.int64) // max(1, round(unit))) % 2 == 0, 1.028, 0.972)
+    gold = gold * lines[..., None].astype(np.float32)
 
-    def band(centre, spread):
-        return np.exp(-(((at - centre) / spread) ** 2))
-
-    dark = 0.55 * band(first + 0.10, 0.045) * facing
-    gold = mix(gold, rgb("#241006"), dark[..., None])
-    glow = 0.45 * band(first, 0.09) * facing
-    glow += 0.30 * band(first + 0.30, 0.06) * facing
-    gold = mix(gold, shine, np.clip(glow * broken, 0.0, 1.0)[..., None])
-    # The brightest of the reflection stays gold, never silver.
-    spark = 0.8 * band(first, 0.022) * facing * broken
-    gold = mix(gold, mix(peak, shine, 0.35), np.clip(spark, 0.0, 0.85)[..., None])
-
-    # The light from the top left grazing its steep side.
-    graze = 0.36 * np.exp(-from_left / (150 * unit)) * (1.0 - smoothstep(0.1, 1.0, drop))
-    gold = mix(gold, shine, np.clip(graze, 0.0, 1.0)[..., None])
-
-    # A bevel: a dark crease just inside the edge, then the bright edge.
-    crease = 0.35 * np.exp(-(((dist + 5 * unit) / (3 * unit)) ** 2))
-    gold = mix(gold, rgb("#1a1208"), crease[..., None])
+    # The light rim of an active button (`active_border`), brightest at the tip.
     line_width = 1.8 * unit
     line = np.clip(1.0 - np.abs(dist + line_width / 2) / (line_width / 2 + 0.5), 0.0, 1.0)
-    line *= mix(0.35, 1.0, 1.0 - smoothstep(0.0, 0.9, drop))
-    gold = mix(gold, peak, line[..., None])
+    line *= mix(0.35, 0.85, 1.0 - smoothstep(0.0, 0.9, drop))
+    gold = mix(gold, rgb("#fff5d4"), line[..., None])
 
     cover = np.clip(0.5 - dist, 0.0, 1.0)
     return mix(image, gold, cover[..., None])
@@ -364,7 +349,7 @@ def render_gold(width, height, seed=7):
 
     image = gold_sky(width, height, px, py)
     for index, (pane, metal) in enumerate(zip(PANES, GOLD["metals"], strict=True)):
-        image = draw_metal(image, pane, metal, index, width, height, px, py, rng)
+        image = draw_metal(image, pane, metal, index, width, height, px, py)
 
     noise = rng.random(image.shape, dtype=np.float32) - rng.random(image.shape, dtype=np.float32)
     pixels = np.clip(image * 255.0 + noise, 0.0, 255.0).round().astype(np.uint8)
