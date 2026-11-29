@@ -10,6 +10,47 @@ Cocher `[x]` au fur et à mesure que les points sont traités. Certains points r
 
 ---
 
+## Passe du 29 novembre 2026
+
+Relu contre le code de `22e87aa` (46 commits après l'audit). Les points #1 à #9
+sont réglés par les commits `perf(...)` de fin octobre. **Aucun des points #10 à
+#34 n'est réglé** ; deux sont atténués, un est un choix de conception, et six
+touchent des fichiers modifiés depuis, donc leurs numéros de ligne ne valent plus.
+
+| N° | Verdict | Constat dans le code actuel |
+|---|---|---|
+| #10 | valable | `render/glass.rs` inchangé depuis l'audit |
+| #11 | valable | `glass.rs` et `glass.frag` inchangés |
+| #12 | valable | 15 appels `GetError`/`GetIntegerv` toujours dans `glass.rs` |
+| #13 | **bug confirmé, à faire en premier** | `damage_since` rend `self.geometry` (relatif à la sortie) alors que Smithay attend un rectangle relatif à l'élément (doc de `Element::damage_since`). Correctif d'une ligne : `Rectangle::from_size(self.geometry.size)` |
+| #14 | choix à rediscuter | toujours « coupé pour de bon » (`game.rs`, `Boost::scanout_failed`), mais c'est une décision écrite et testée, pas un oubli. À trancher sur le matériel |
+| #15 | valable | `commit` modifié depuis (verrouillage, glisser-déposer), toujours sans test de visibilité avant de redessiner |
+| #16 | à revérifier | `decoration/paint.rs` modifié depuis (Alt+Tab sur GPU, icônes) |
+| #17 | atténué | `identity` ne relit plus le catalogue que pour une appli inconnue dont l'empreinte a changé (quelques `stat`) ; fond d'écran et capture toujours sur le fil principal |
+| #18 | valable | `Handle::from_rgba` toujours dans `view()` (`ui/bar.rs`, `ui/toasts.rs`) |
+| #19 | valable | `installed.rs` relit toutes les 3 s, rétroéclairage toutes les 2 s |
+| #20 | valable | une bulle permanente (« sticky ») garde le minuteur de 250 ms actif sans fin |
+| #21 | atténué | l'accueil spatial ne s'ouvre plus que sur les écrans libres (`ab01308`) ; recalculs dans `view()` non revus |
+| #22 | valable | `load_audio_sinks` (deux `pactl` bloquants) à chaque état du compositeur (`settings/src/app.rs`) |
+| #23 | à revérifier | `backend/udev.rs` très modifié depuis (`7ef9e11` : redessin par écran) |
+| #24 | à revérifier | `render/scene.rs` modifié 7 fois depuis |
+| #25 | valable | `broadcast` fait un `write_all` sur une socket non bloquante : un dock momentanément lent (`WouldBlock`) est déconnecté |
+| #26 | valable | `model/src/desk.rs` inchangé |
+| #27 | valable | `persist.rs` écrit sur le fil principal ; `cursor.rs`, `steam.rs`, `xwayland.rs` inchangés |
+| #28 | partiel | zombies : valable (= ticket 10) ; jetons xdg-activation jamais utilisés : jamais purgés ; mémoire des notifications : bornée depuis (`MAX_BODY`…), à revérifier |
+| #29 | valable | `needs_sync` toujours absent de `udev.rs` |
+| #30 | à revérifier | `paint.rs` modifié depuis |
+| #31 | valable | `SwashCache` et la table `fitted` de `paint.rs` sans borne |
+| #32 | presque réglé | la fonctionnalité `mundy` a disparu des `Cargo.toml` ; l'agent polkit ne garde de l'état que le thème et l'accent (coût négligeable) |
+| #33 | valable | trousseau : `/proc/<pid>` sondé chaque seconde ; rétroéclairage toutes les 2 s |
+| #34 | non revu | petits nettoyages |
+
+Ordre conseillé : **#13** (une ligne, bug réel), **#25** (fiabilité du dock),
+**#22** et **#20** (simples, visibles), puis le lot GPU (#10, #11, #12)
+à mesurer sur le matériel avant et après.
+
+---
+
 ## Lots prioritaires suggérés
 
 - **Lot Jeu / Multi-écrans / VRR** : `#1`, `#2`, `#3`, `#4`, `#14`, `#15`
