@@ -7,8 +7,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use coquille_config::{
-    Array, Change, DockPlace, PerScreen, Settings, ShellMode, Value, apply, docks_for_mode,
-    with_value,
+    Array, DockPlace, PerScreen, Settings, ShellMode, Value, docks_for_mode, with_value,
 };
 pub use coquille_config::{default_path, update};
 use coquille_ipc::ThemeName;
@@ -174,11 +173,6 @@ pub fn with_drawer_width(text: &str, width: u32) -> Option<String> {
 /// The file with another height for the horizontal launcher.
 pub fn with_drawer_height(text: &str, height: u32) -> Option<String> {
     with_value(text, &["drawer", "height"], i64::from(height).into())
-}
-
-/// The file with another theme.
-pub fn with_theme(text: &str, theme: ThemeName) -> Option<String> {
-    apply(text, &Change::Theme(theme))
 }
 
 pub fn load(path: &Path) -> Config {
@@ -419,27 +413,8 @@ pinned = ["firefox", "mpv"]
     }
 
     #[test]
-    fn changing_the_theme_keeps_its_comment_and_its_place() {
-        let changed = with_theme(FILE, ThemeName::Light).unwrap();
-
-        assert_eq!(parse(&changed).theme, Some(ThemeName::Light));
-        assert!(changed.starts_with("# Ma configuration.\ntheme = \"light\""));
-        assert!(changed.contains("[dock]"));
-    }
-
-    #[test]
-    fn a_theme_is_added_before_the_sections() {
-        let changed = with_theme("[outputs]\nleft = \"DP-1\"\n", ThemeName::Dark).unwrap();
-
-        // A general setting written after a section would belong to it.
-        assert!(changed.find("theme").unwrap() < changed.find("[outputs]").unwrap());
-        assert_eq!(parse(&changed).theme, Some(ThemeName::Dark));
-    }
-
-    #[test]
     fn a_broken_file_is_never_rewritten() {
         assert_eq!(with_favorites("theme = \n[dock", &names(&["kitty"])), None);
-        assert_eq!(with_theme("= 3", ThemeName::Dark), None);
     }
 
     #[test]

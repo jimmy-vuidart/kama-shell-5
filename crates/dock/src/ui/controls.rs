@@ -212,11 +212,7 @@ pub fn control_center_body<'a>(
         )
     };
     let (network, bluetooth) = (state(&dock.network), state(&dock.bluetooth));
-    let (quiet, night, dark) = (
-        plain(dock.do_not_disturb),
-        plain(dock.night_light),
-        plain(palette.dark),
-    );
+    let (quiet, night) = (plain(dock.do_not_disturb), plain(dock.night_light));
     let tile = |glyph, name, (detail, on, available): (String, bool, bool), toggle| {
         switch(glyph, name, detail, on, available, toggle, palette)
     };
@@ -239,7 +235,6 @@ pub fn control_center_body<'a>(
             Toggle::DoNotDisturb,
         ),
         tile(Glyph::Moon, "Éclairage nocturne", night, Toggle::NightLight),
-        tile(Glyph::Contrast, "Thème sombre", dark, Toggle::DarkTheme),
         syncthing_tile,
     ]
     .into_iter();

@@ -19,7 +19,6 @@ pub enum Glyph {
     Bluetooth,
     DoNotDisturb,
     Moon,
-    Contrast,
     Sliders,
     Logout,
     Restart,
@@ -117,9 +116,6 @@ impl Glyph {
             Self::Bluetooth => r#"<path d="m7 7.5 10 9-5 4.5V3l5 4.5-10 9"/>"#,
             Self::DoNotDisturb => r#"<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>"#,
             Self::Moon => r#"<path d="M20.5 13.5A8.5 8.5 0 1 1 10.5 3.5a6.8 6.8 0 0 0 10 10z"/>"#,
-            Self::Contrast => {
-                r#"<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="black"/>"#
-            }
             Self::Sliders => {
                 r#"<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>"#
             }
@@ -332,7 +328,6 @@ mod tests {
             Glyph::Bluetooth,
             Glyph::DoNotDisturb,
             Glyph::Moon,
-            Glyph::Contrast,
             Glyph::Sliders,
             Glyph::Logout,
             Glyph::Restart,

@@ -76,7 +76,8 @@ les mesures.
     croix), « Tout effacer », défilement ; une cloche quand il n'y en a pas ;
   - **centre de contrôle**, dans une carte (`card`), le même dans les deux
     lanceurs : cinq bascules deux par deux (Réseau, Bluetooth, Ne pas
-    déranger, Éclairage nocturne, Thème sombre ; activée = fond d'accent),
+    déranger, Éclairage nocturne, Syncthing ; activée = fond d'accent ;
+    le thème se choisit dans « Paramètres »),
     curseurs Volume (une flèche ouvre le mixeur) et Luminosité (« 3
     écrans ») l'un sous l'autre, puis l'utilisateur (avatar, nom, batterie)
     sur sa ligne, et dessous Capture, Paramètres, Se déconnecter, Veille,

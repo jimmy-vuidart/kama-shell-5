@@ -163,7 +163,7 @@ L'écran « Paramètres » écrit dans le même fichier (`theme`, `accent`,
 `[dock.screens]`) ; le dock le relit quand le compositeur l'en prévient.
 
 Le dock **réécrit ce fichier** quand on change à la souris les favoris
-(épingler, retirer, réordonner), le thème ou la taille du lanceur : seule la ligne concernée
+(épingler, retirer, réordonner) ou la taille du lanceur : seule la ligne concernée
 change, les commentaires restent. Un fichier qui n'est pas du TOML valide
 n'est jamais réécrit.
 

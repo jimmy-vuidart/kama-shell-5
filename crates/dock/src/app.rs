@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local};
 use coquille_config::ShellMode;
-use coquille_ipc::{Command, Event, GlassShape, MediaKey, ScreenshotTarget, Snapshot, ThemeName};
+use coquille_ipc::{Command, Event, GlassShape, MediaKey, ScreenshotTarget, Snapshot};
 use coquille_model::OutputRole;
 use iced::widget::operation;
 use iced::{Color, Element, Point, Size, Subscription, Task, keyboard, window};
@@ -264,7 +264,6 @@ pub enum Toggle {
     Bluetooth,
     DoNotDisturb,
     NightLight,
-    DarkTheme,
 }
 
 #[to_layer_message(multi)]
@@ -3217,14 +3216,6 @@ impl Dock {
                     // Kept for when there is a night light: for now it only
                     // remembers its position.
                     Toggle::NightLight => self.night_light = !self.night_light,
-                    Toggle::DarkTheme => {
-                        let theme = match self.snapshot.theme {
-                            ThemeName::Dark => ThemeName::Light,
-                            ThemeName::Light => ThemeName::Dark,
-                        };
-                        self.send(Command::SetTheme { theme });
-                        self.save_config(move |text| config::with_theme(text, theme));
-                    }
                 }
                 // Simulated, the theme already changed.
                 self.follow_icon_style()
