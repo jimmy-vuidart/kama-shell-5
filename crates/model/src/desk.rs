@@ -232,6 +232,9 @@ pub struct Desk {
     /// Windows the user brought over the game that holds their screen:
     /// shown above it until the game is clicked again.
     over_game: Vec<WindowId>,
+    /// Windows a game opened itself (its web pages, its dialogs), with that
+    /// game: they stay over it while it anchors their screen.
+    of_game: BTreeMap<WindowId, WindowId>,
     /// Spatial mode: normal windows open maximized edge-to-edge on each screen.
     spatial: bool,
 }
@@ -250,6 +253,7 @@ impl Desk {
             last_side: None,
             asked: Vec::new(),
             over_game: Vec::new(),
+            of_game: BTreeMap::new(),
             spatial: false,
         }
     }
@@ -407,7 +411,9 @@ impl Desk {
         // A window the game being played opens itself (a web page of a
         // gacha, a launcher's news) belongs to it: it floats over the game,
         // on its screen, instead of being sent to a side screen.
+        let anchors = |window: WindowId| self.screens.iter().any(|s| s.anchored() == Some(window));
         let companion = match (&app, asked, request.parent) {
+            (_, _, Some(parent)) => Some(parent).filter(|parent| anchors(*parent)),
             (Some(app), None, None) => self.anchoring_window_of(app),
             _ => None,
         };
@@ -425,6 +431,7 @@ impl Desk {
             let screen = &mut self.screens[screen];
             screen.push_floating(id, rect);
             self.over_game.push(id);
+            self.of_game.insert(id, game);
             Placement::Floating {
                 output: screen.id(),
                 rect,
@@ -546,6 +553,8 @@ impl Desk {
         self.focus_order.retain(|window| *window != id);
         self.minimized.retain(|window| *window != id);
         self.over_game.retain(|window| *window != id);
+        self.of_game.remove(&id);
+        self.of_game.retain(|_, game| *game != id);
         self.forget_over_game();
         self.settle();
 
@@ -1079,8 +1088,9 @@ impl Desk {
         // anchored. It stays floating over the game.
         let app = self.windows.get(&id).and_then(|record| record.app.as_ref());
         let game = self.screens[to].anchored().filter(|game| *game != id);
-        if let (Some(app), Some(game)) = (app, game) {
-            if self.anchoring_window_of(app) == Some(game) {
+        if let Some(game) = game {
+            let same_app = app.is_some_and(|app| self.anchoring_window_of(app) == Some(game));
+            if same_app || self.of_game.get(&id) == Some(&game) {
                 return Err(ModelError::Anchored(self.screens[to].id()));
             }
         }
@@ -1095,6 +1105,13 @@ impl Desk {
         }
         self.screens[to].set_anchored(Some(id));
         self.mark_focused(id);
+        // What the game opened comes back over it.
+        let screen = &self.screens[to];
+        for (window, _) in self.of_game.iter().filter(|(_, game)| **game == id) {
+            if screen.contains(*window) && !self.over_game.contains(window) {
+                self.over_game.push(*window);
+            }
+        }
         Ok(())
     }
 
@@ -1572,7 +1589,9 @@ impl Desk {
             .iter()
             .find(|screen| screen.anchored() == Some(id))
         {
-            self.over_game.retain(|window| !screen.contains(*window));
+            let of_game = &self.of_game;
+            self.over_game
+                .retain(|window| !screen.contains(*window) || of_game.get(window) == Some(&id));
         }
 
         if let Some((index, spot)) = self.locate(id) {

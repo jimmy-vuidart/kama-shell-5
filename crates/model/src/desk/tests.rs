@@ -3104,3 +3104,35 @@ fn a_window_of_the_game_asking_fullscreen_leaves_the_game_anchored() {
     assert!(geo(&desk, 2).visible);
     desk.check_invariants().unwrap();
 }
+
+#[test]
+fn a_dialog_of_the_anchored_game_stays_over_it() {
+    let mut desk = desk().with_spatial(true);
+    open(&mut desk, 1, "steam_app_123", LEFT);
+    desk.set_anchored(WindowId(1), true).unwrap();
+
+    // The news page, a dialog of the game (`WM_TRANSIENT_FOR`).
+    let page = desk
+        .open_window(
+            WindowId(2),
+            Some(AppKey::new("steam_app_123")),
+            OpenRequest::at(CENTER).with_parent(WindowId(1)),
+        )
+        .unwrap();
+    assert_eq!(floating_output(page), CENTER);
+    assert!(desk.is_over_game(WindowId(2)));
+
+    // It may not take the screen, and the game asking fullscreen again, or
+    // being clicked, leaves it shown.
+    assert!(desk.set_fullscreen(WindowId(2), None).is_err());
+    desk.set_fullscreen(WindowId(1), None).unwrap();
+    desk.focus(WindowId(1)).unwrap();
+    assert!(geo(&desk, 2).visible);
+    assert!(geo(&desk, 1).anchored);
+
+    // Left fullscreen and back: the page comes back over the game.
+    desk.set_anchored(WindowId(1), false).unwrap();
+    desk.set_anchored(WindowId(1), true).unwrap();
+    assert!(desk.is_over_game(WindowId(2)));
+    desk.check_invariants().unwrap();
+}
