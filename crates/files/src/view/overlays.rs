@@ -2,6 +2,7 @@
 //! modals (New Folder, Rename, Confirm Delete, Properties), and feedback toast.
 
 use coquille_ui::glyph::{Glyph, glyph};
+use coquille_ui::shine;
 use coquille_ui::style::{self, Palette};
 use iced::widget::{
     Column, button, column, container, mouse_area, row, space, text, text_input, toggler,
@@ -670,20 +671,16 @@ fn subtle_btn<'a>(label: &'a str, palette: Palette, msg: Message) -> Element<'a,
 }
 
 fn primary_btn<'a>(label: &'a str, palette: Palette, msg: Message) -> Element<'a, Message> {
-    button(
+    let primary = button(
         text(label)
             .size(12.5)
             .font(style::SEMIBOLD)
-            .color(palette.on_accent()),
+            .color(palette.active_text()),
     )
     .padding(Padding::from([7.0, 16.0]))
     .on_press(msg)
-    .style(style::tinted(
-        palette.accent,
-        style::mix(palette.accent, Color::WHITE, 0.12),
-        8.0,
-    ))
-    .into()
+    .style(style::active_button(palette, 8.0));
+    shine::button(primary, palette, 8.0, true).into()
 }
 
 fn danger_btn<'a>(label: &'a str, _palette: Palette, msg: Message) -> Element<'a, Message> {

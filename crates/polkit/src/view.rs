@@ -4,6 +4,7 @@
 //! « Authentifier ».
 
 use coquille_ui::glyph::{Glyph, glyph};
+use coquille_ui::shine;
 use coquille_ui::style::{self, Palette};
 use iced::widget::{Column, button, column, container, row, space, text, text_input};
 use iced::{Alignment, Border, Color, Element, Length, Padding};
@@ -54,13 +55,17 @@ pub fn dialog<'a>(prompt: &'a Prompt, dialog: &'a Dialog) -> Element<'a, Message
         body = body.push(text(waiting).size(12).color(palette.muted));
     }
 
-    let card = container(body)
-        .width(WIDTH)
-        .padding(24)
-        .style(move |_| container::Style {
-            shadow: palette.shadow(),
-            ..style::outlined(palette.glass_strong, palette.rim, RADIUS)
-        });
+    let card = shine::panel(
+        container(body)
+            .width(WIDTH)
+            .padding(24)
+            .style(move |_| container::Style {
+                shadow: palette.shadow(),
+                ..style::outlined(palette.glass_strong, palette.rim, RADIUS)
+            }),
+        palette,
+        RADIUS,
+    );
     container(card)
         .center(Length::Fill)
         .style(move |_| style::fill(palette.scrim, 0.0))
@@ -192,15 +197,20 @@ fn answers<'a>(palette: Palette, busy: bool) -> Element<'a, Message> {
         text(verb)
             .size(13)
             .font(style::SEMIBOLD)
-            .color(palette.on_accent()),
+            .color(palette.active_text()),
     )
     .padding(Padding::from([10.0, 16.0]))
-    .on_press_maybe((!busy).then_some(Message::Submit))
-    .style(style::tinted(
-        accent,
-        style::mix(accent, Color::BLACK, 0.12),
-        10.0,
-    ));
+    .on_press_maybe((!busy).then_some(Message::Submit));
+    let confirm = if palette.metal.is_some() {
+        confirm.style(style::active_button(palette, 10.0))
+    } else {
+        confirm.style(style::tinted(
+            accent,
+            style::mix(accent, Color::BLACK, 0.12),
+            10.0,
+        ))
+    };
+    let confirm = shine::button(confirm, palette, 10.0, true);
     row![space().width(Length::Fill), cancel, confirm]
         .spacing(10)
         .into()

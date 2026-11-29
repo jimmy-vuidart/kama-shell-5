@@ -8,6 +8,7 @@ use crate::model::Side;
 use crate::ui::controls::{self, ControlView};
 use crate::ui::opaque::opaque;
 use crate::ui::style::{self, Palette};
+use coquille_ui::shine;
 
 pub const POPOVER_WIDTH: f32 = 348.0;
 pub const NOTIFICATIONS_HEIGHT: f32 = 420.0;
@@ -69,7 +70,7 @@ pub fn view<'a>(
         }
     };
 
-    let popover_card = opaque(
+    let popover_card = opaque(shine::panel(
         container(body)
             .width(POPOVER_WIDTH)
             .padding(POPOVER_PADDING)
@@ -77,7 +78,9 @@ pub fn view<'a>(
                 shadow: palette.shadow(),
                 ..style::outlined(palette.glass_strong, palette.rim, POPOVER_RADIUS)
             }),
-    );
+        palette,
+        POPOVER_RADIUS,
+    ));
 
     let show_mixer = popover.kind == SpatialPopoverKind::Controls && popover.mixer;
     let content: Element<'a, Message> = if show_mixer {

@@ -3,4 +3,5 @@
 
 pub mod compositor;
 pub mod glyph;
+pub mod shine;
 pub mod style;

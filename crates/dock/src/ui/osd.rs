@@ -1,6 +1,7 @@
 //! The indicator of the hardware keys: a small pill of glass with a symbol,
 //! the words and, for a level, a gauge in the accent color.
 
+use coquille_ui::shine;
 use iced::widget::{Space, container, row, stack, text};
 use iced::{Alignment, Element, Length};
 
@@ -43,11 +44,15 @@ pub fn view<'a>(reading: Reading, palette: Palette) -> Element<'a, Message> {
         content = content.push(stack![track, filled]);
     }
     let radius = HEIGHT as f32 / 2.0;
-    container(content)
-        .width(WIDTH as f32)
-        .height(HEIGHT as f32)
-        .padding([0.0, 18.0])
-        .center_y(HEIGHT as f32)
-        .style(move |_| style::outlined(palette.glass_strong, palette.rim, radius))
-        .into()
+    shine::panel(
+        container(content)
+            .width(WIDTH as f32)
+            .height(HEIGHT as f32)
+            .padding([0.0, 18.0])
+            .center_y(HEIGHT as f32)
+            .style(move |_| style::outlined(palette.glass_strong, palette.rim, radius)),
+        palette,
+        radius,
+    )
+    .into()
 }

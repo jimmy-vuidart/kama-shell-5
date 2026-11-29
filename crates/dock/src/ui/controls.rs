@@ -16,6 +16,7 @@ use crate::model::Side;
 use crate::model::mixer;
 use crate::model::notify::{self, Notice};
 use coquille_ipc::ScreenshotTarget;
+use coquille_ui::shine;
 
 pub const MIXER_WIDTH: f32 = 292.0;
 
@@ -108,8 +109,9 @@ fn tile_button<'a>(
     on_press: Message,
     palette: Palette,
 ) -> Element<'a, Message> {
+    let active = on && available;
     let (idle, color) = match (on, available) {
-        (true, true) => (palette.accent, palette.on_accent()),
+        (true, true) => (palette.accent, palette.active_text()),
         (_, false) => (
             style::alpha(palette.card, palette.card.a * 0.5),
             palette.muted,
@@ -117,11 +119,8 @@ fn tile_button<'a>(
         (false, true) => (palette.glass_strong, palette.text),
     };
     let hover = style::mix(idle, palette.text, 0.08);
-    let border = if on && available {
-        Border {
-            radius: 10.0.into(),
-            ..Border::default()
-        }
+    let border = if active {
+        palette.active_border(10.0)
     } else {
         Border {
             color: palette.rim,
@@ -150,18 +149,21 @@ fn tile_button<'a>(
         .height(54)
         .padding(Padding::from([0.0, 9.0]))
         .style(move |_, status| {
-            let color = match status {
-                button::Status::Hovered | button::Status::Pressed => hover,
-                button::Status::Active | button::Status::Disabled => idle,
+            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            let background = match (active, palette.metal, hovered) {
+                // Brushed metal stays even: its light is the moving beam.
+                (true, Some(_), _) => palette.active_fill(),
+                (_, _, true) => Background::Color(hover),
+                (_, _, false) => Background::Color(idle),
             };
             button::Style {
-                background: Some(Background::Color(color)),
+                background: Some(background),
                 border,
                 ..button::Style::default()
             }
         });
     if available {
-        tile.on_press(on_press).into()
+        shine::button(tile.on_press(on_press), palette, 10.0, active).into()
     } else {
         tile.into()
     }
@@ -288,6 +290,7 @@ pub fn control_center_body<'a>(
     )
     .padding(Padding::from([6.0, 10.0]))
     .style(move |_| style::fill(palette.card, 8.0));
+    let screens_pill = shine::button(screens_pill, palette, 8.0, false);
     let brightness: Element<'_, Message> = match dock.brightness {
         Some(value) => level(value, palette, Message::Brightness),
         None => space().width(Length::Fill).into(),
@@ -298,7 +301,7 @@ pub fn control_center_body<'a>(
     // Above a lying bar, the mixer is always under the control center.
     if view.show_mixer_toggle {
         let (mixer_idle, mixer_fg) = if view.mixer_open {
-            (palette.accent, palette.on_accent())
+            (palette.accent, palette.active_text())
         } else {
             (palette.card, palette.text)
         };
@@ -313,13 +316,17 @@ pub fn control_center_body<'a>(
                 .width(30)
                 .height(30)
                 .padding(0)
-                .on_press(Message::ToggleMixer)
-                .style(style::tinted(
-                    mixer_idle,
-                    style::mix(mixer_idle, palette.text, 0.08),
-                    8.0,
-                ));
-        volume = volume.push(mixer_toggle);
+                .on_press(Message::ToggleMixer);
+        let mixer_toggle = if view.mixer_open {
+            mixer_toggle.style(style::active_button(palette, 8.0))
+        } else {
+            mixer_toggle.style(style::tinted(
+                mixer_idle,
+                style::mix(mixer_idle, palette.text, 0.08),
+                8.0,
+            ))
+        };
+        volume = volume.push(shine::button(mixer_toggle, palette, 8.0, view.mixer_open));
     }
     let light = row![
         container(icons::glyph(Glyph::Sun, 18.0, palette.text)).center_x(30),
@@ -350,10 +357,14 @@ pub fn control_center<'a>(
     view: ControlView<'a>,
     palette: Palette,
 ) -> Element<'a, Message> {
-    container(control_center_body(dock, view, palette))
-        .padding(12)
-        .style(move |_| style::fill(palette.card, 14.0))
-        .into()
+    shine::panel(
+        container(control_center_body(dock, view, palette))
+            .padding(12)
+            .style(move |_| style::fill(palette.card, 14.0)),
+        palette,
+        14.0,
+    )
+    .into()
 }
 
 /// Renders the notifications history header and list (or empty state) without
@@ -375,8 +386,8 @@ pub fn notifications_body<'a>(dock: &'a Dock, palette: Palette) -> Element<'a, M
         )
         .padding(Padding::from([4.0, 8.0]))
         .on_press(Message::ClearNotices)
-        .style(style::flat(palette.hover, 8.0));
-        header = header.push(clear);
+        .style(style::tinted(palette.card, palette.hover, 8.0));
+        header = header.push(shine::button(clear, palette, 8.0, false));
     }
     let header = container(header.align_y(Alignment::Center)).height(28);
 
@@ -423,11 +434,15 @@ pub fn notifications_body<'a>(dock: &'a Dock, palette: Palette) -> Element<'a, M
 /// center beside it: a click opens one, its cross closes it, « Tout
 /// effacer » closes them all.
 pub fn notifications<'a>(dock: &'a Dock, palette: Palette) -> Element<'a, Message> {
-    container(notifications_body(dock, palette))
-        .height(Length::Fill)
-        .padding(12)
-        .style(move |_| style::fill(palette.card, 14.0))
-        .into()
+    shine::panel(
+        container(notifications_body(dock, palette))
+            .height(Length::Fill)
+            .padding(12)
+            .style(move |_| style::fill(palette.card, 14.0)),
+        palette,
+        14.0,
+    )
+    .into()
 }
 
 /// One notice: its icon, its summary and a cross; under them the
@@ -496,6 +511,7 @@ fn notice_card<'a>(
         })
         .on_press(Message::NoticeOpen(id))
         .style(style::tinted(palette.card, palette.hover, 10.0));
+    let open = shine::section(open, palette, 10.0);
     let close = button(icons::glyph(Glyph::Close, 12.0, palette.muted))
         .padding(5)
         .on_press(Message::NoticeDismiss(id))
@@ -561,10 +577,10 @@ fn session<'a>(dock: &'a Dock, note: Option<&'a str>, palette: Palette) -> Eleme
         .take(2)
         .flat_map(char::to_uppercase)
         .collect();
-    let avatar_text = palette.on_accent();
+    let avatar_text = palette.active_text();
     let avatar = container(text(initials).size(13).font(style::BOLD).color(avatar_text))
         .center(36)
-        .style(move |_| style::fill(palette.accent, 18.0));
+        .style(move |_| style::active(palette, 18.0));
     // A laptop says how its battery is doing there.
     let battery = dock
         .battery
@@ -596,12 +612,17 @@ fn session<'a>(dock: &'a Dock, note: Option<&'a str>, palette: Palette) -> Eleme
             (palette.card, palette.text)
         };
         let hover = style::mix(idle, color, 0.12);
-        button(container(icons::glyph(glyph, 18.0, color)).center(Length::Fill))
-            .width(Length::FillPortion(1))
-            .height(34)
-            .padding(0)
-            .on_press(message)
-            .style(style::tinted(idle, hover, 10.0))
+        shine::button(
+            button(container(icons::glyph(glyph, 18.0, color)).center(Length::Fill))
+                .width(Length::FillPortion(1))
+                .height(34)
+                .padding(0)
+                .on_press(message)
+                .style(style::tinted(idle, hover, 10.0)),
+            palette,
+            10.0,
+            false,
+        )
     };
     let actions = row![
         action(Glyph::Camera, Message::ScreenshotMenu, false),
@@ -830,11 +851,15 @@ pub fn mixer_card<'a>(dock: &'a Dock, palette: Palette) -> Element<'a, Message> 
                 .scroller_width(4)
                 .spacing(4),
         ));
-    container(column![mixer_header(dock, palette), lines].spacing(10))
-        .height(Length::Fill)
-        .padding(12)
-        .style(move |_| style::fill(palette.card, 14.0))
-        .into()
+    shine::panel(
+        container(column![mixer_header(dock, palette), lines].spacing(10))
+            .height(Length::Fill)
+            .padding(12)
+            .style(move |_| style::fill(palette.card, 14.0)),
+        palette,
+        14.0,
+    )
+    .into()
 }
 
 /// The mixer beside an upright bar: the general volume, then one line per
@@ -856,9 +881,13 @@ pub fn mixer_panel<'a>(dock: &'a Dock, palette: Palette) -> Element<'a, Message>
     ]
     .spacing(10)
     .align_y(Alignment::Center);
-    let general = container(general)
-        .padding(Padding::from([10.0, 12.0]))
-        .style(move |_| style::fill(palette.card, 10.0));
+    let general = shine::section(
+        container(general)
+            .padding(Padding::from([10.0, 12.0]))
+            .style(move |_| style::fill(palette.card, 10.0)),
+        palette,
+        10.0,
+    );
 
     let top = column![mixer_header(dock, palette), general].spacing(10);
     let mut lines = column![top, mixer_lines(dock, palette)].spacing(10);
@@ -872,12 +901,16 @@ pub fn mixer_panel<'a>(dock: &'a Dock, palette: Palette) -> Element<'a, Message>
     .spacing(10);
     lines = lines.push(rule(palette)).push(note);
 
-    container(lines)
-        .width(MIXER_WIDTH)
-        .padding(16)
-        .style(move |_| container::Style {
-            shadow: palette.shadow(),
-            ..style::outlined(palette.glass_strong, palette.rim, 16.0)
-        })
-        .into()
+    shine::panel(
+        container(lines)
+            .width(MIXER_WIDTH)
+            .padding(16)
+            .style(move |_| container::Style {
+                shadow: palette.shadow(),
+                ..style::outlined(palette.glass_strong, palette.rim, 16.0)
+            }),
+        palette,
+        16.0,
+    )
+    .into()
 }

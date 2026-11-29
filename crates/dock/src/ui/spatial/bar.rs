@@ -2,6 +2,7 @@
 
 use chrono::{DateTime, Datelike, Local, Timelike, Weekday};
 use coquille_model::OutputRole;
+use coquille_ui::shine;
 use iced::alignment::{Horizontal, Vertical};
 use iced::border::Radius;
 use iced::widget::{
@@ -377,7 +378,12 @@ fn launcher_button<'a>(
     });
 
     let mark = active.then(|| outer_edge_bar(side, palette.accent));
-    wrap_with_outer_mark(btn.into(), mark, side, 0.0, metrics)
+    let btn: Element<'a, Message> = if active {
+        shine::button(btn, palette, metrics.btn_radius, false).into()
+    } else {
+        btn.into()
+    };
+    wrap_with_outer_mark(btn, mark, side, 0.0, metrics)
 }
 
 fn clock_block<'a>(
@@ -764,10 +770,15 @@ fn split_pill<'a>(
         .align_x(Alignment::Center)
         .width(metrics.btn_size);
 
-    container(pill_inner)
-        .width(metrics.btn_size)
-        .style(move |_| style::outlined(palette.card, palette.rim, metrics.pill_radius))
-        .into()
+    shine::button(
+        container(pill_inner)
+            .width(metrics.btn_size)
+            .style(move |_| style::outlined(palette.card, palette.rim, metrics.pill_radius)),
+        palette,
+        metrics.pill_radius,
+        false,
+    )
+    .into()
 }
 
 fn pill_zone_style(

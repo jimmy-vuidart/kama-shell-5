@@ -8,6 +8,7 @@ use coquille_config::{
 use coquille_ipc::ThemeName;
 use coquille_model::{LayoutKind, OutputRole};
 use coquille_ui::glyph::{Glyph, glyph};
+use coquille_ui::shine;
 use coquille_ui::style::{self, Palette, parse_color};
 use iced::overlay::menu;
 use iced::widget::{
@@ -92,7 +93,14 @@ fn page_button<'a>(page: Page, current: bool, palette: Palette) -> Element<'a, M
     } else {
         (palette.muted, style::MEDIUM)
     };
-    let mark_color = if current {
+    // On metal, the page shown is in brushed gold: no mark beside it.
+    let gold = current && palette.metal.is_some();
+    let (color, font) = if gold {
+        (palette.active_text(), font)
+    } else {
+        (color, font)
+    };
+    let mark_color = if current && !gold {
         palette.accent
     } else {
         Color::TRANSPARENT
@@ -110,12 +118,21 @@ fn page_button<'a>(page: Page, current: bool, palette: Palette) -> Element<'a, M
     } else {
         (Color::TRANSPARENT, palette.hover)
     };
-    button(line)
+    let entry = button(line)
         .width(Length::Fill)
         .padding(Padding::from([9.0, 8.0]))
-        .on_press(Message::Page(page))
-        .style(style::tinted(idle, hover, 8.0))
+        .on_press(Message::Page(page));
+    if gold {
+        shine::button(
+            entry.style(style::active_button(palette, 8.0)),
+            palette,
+            8.0,
+            true,
+        )
         .into()
+    } else {
+        entry.style(style::tinted(idle, hover, 8.0)).into()
+    }
 }
 
 fn page<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
@@ -661,12 +678,17 @@ fn api_token_control<'a>(
             text("Enregistrer")
                 .size(12)
                 .font(style::MEDIUM)
-                .color(palette.on_accent()),
+                .color(palette.active_text()),
         )
         .padding(Padding::from([6.0, 12.0]))
         .on_press(on_submit)
         .style(style::tinted(palette.accent, palette.accent, 6.0));
-        control = control.push(save_btn);
+        let save_btn = if palette.metal.is_some() {
+            save_btn.style(style::active_button(palette, 6.0))
+        } else {
+            save_btn
+        };
+        control = control.push(shine::button(save_btn, palette, 6.0, true));
     } else if !saved.is_empty() {
         let clear_btn = button(
             text("Effacer")
@@ -959,7 +981,7 @@ fn audio<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
                 text("Actif")
                     .size(11)
                     .font(style::SEMIBOLD)
-                    .color(palette.on_accent()),
+                    .color(palette.active_text()),
             )
             .padding(Padding::from([2.0, 7.0]))
             .style(move |_| style::fill(palette.accent, 6.0));
@@ -1035,12 +1057,17 @@ fn audio<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
                 text("Enregistrer")
                     .size(12)
                     .font(style::MEDIUM)
-                    .color(palette.on_accent()),
+                    .color(palette.active_text()),
             )
             .padding(Padding::from([6.0, 12.0]))
             .on_press(Message::AudioNickSubmit(sink.name.clone()))
             .style(style::tinted(palette.accent, palette.accent, 6.0));
-            control = control.push(save_btn);
+            let save_btn = if palette.metal.is_some() {
+                save_btn.style(style::active_button(palette, 6.0))
+            } else {
+                save_btn
+            };
+            control = control.push(shine::button(save_btn, palette, 6.0, true));
         } else if !saved_nick.is_empty() {
             let reset_btn = button(
                 text("Effacer")
@@ -1572,10 +1599,14 @@ fn card<'a>(rows: Vec<Element<'a, Message>>, palette: Palette) -> Element<'a, Me
         }
         lines = lines.push(container(row).padding(Padding::from([14.0, 16.0])));
     }
-    container(lines)
-        .width(Length::Fill)
-        .style(move |_| style::outlined(palette.card, palette.rim, 10.0))
-        .into()
+    shine::section(
+        container(lines)
+            .width(Length::Fill)
+            .style(move |_| style::outlined(palette.card, palette.rim, 10.0)),
+        palette,
+        10.0,
+    )
+    .into()
 }
 
 /// The name of a setting and what it does.
@@ -1629,10 +1660,16 @@ fn switch<'a>(
             } else {
                 style::alpha(palette.muted, 0.45)
             };
-            let track = if hovered {
-                style::mix(track, palette.text, 0.14)
-            } else {
-                track
+            // On metal, a switch that is on is in brushed gold.
+            let track_fill = match (toggled, palette.metal) {
+                (true, Some(_)) => palette.active_fill(),
+                _ => track.into(),
+            };
+            let track_fill = match (hovered, track_fill) {
+                (true, iced::Background::Color(track)) => {
+                    style::mix(track, palette.text, 0.14).into()
+                }
+                (_, fill) => fill,
             };
             let (knob, knob_border, knob_border_width) = if toggled {
                 (palette.on_accent(), Color::TRANSPARENT, 0.0)
@@ -1642,7 +1679,7 @@ fn switch<'a>(
                 (Color::WHITE, palette.rim, 1.0)
             };
             toggler::Style {
-                background: track.into(),
+                background: track_fill,
                 background_border_width: 0.0,
                 background_border_color: Color::TRANSPARENT,
                 foreground: knob.into(),
@@ -1667,15 +1704,19 @@ fn segmented<'a, T: Copy + PartialEq>(
     for (value, name) in options {
         let taken = *value == chosen;
         let (idle, hover, color) = if taken {
-            (palette.accent, palette.accent, palette.on_accent())
+            (palette.accent, palette.accent, palette.active_text())
         } else {
             (Color::TRANSPARENT, palette.hover, palette.text)
         };
         let choice = button(text(*name).size(13).font(style::MEDIUM).color(color))
             .padding(Padding::from([6.0, 12.0]))
-            .on_press(on_pick(*value))
-            .style(style::tinted(idle, hover, 6.0));
-        line = line.push(choice);
+            .on_press(on_pick(*value));
+        let choice = if taken && palette.metal.is_some() {
+            choice.style(style::active_button(palette, 6.0))
+        } else {
+            choice.style(style::tinted(idle, hover, 6.0))
+        };
+        line = line.push(shine::button(choice, palette, 6.0, taken));
     }
     container(line)
         .padding(3)

@@ -420,5 +420,7 @@ impl App {
 }
 
 fn read(options: &Options) -> Settings {
-    Settings::parse(&std::fs::read_to_string(&options.config).unwrap_or_default())
+    let settings = Settings::parse(&std::fs::read_to_string(&options.config).unwrap_or_default());
+    coquille_ui::shine::set_motion(settings.animations());
+    settings
 }

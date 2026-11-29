@@ -2,12 +2,16 @@
 //! « Vie quotidienne », « Tâches des projets », « Jeux » (with inline editable notes),
 //! and « Agenda · 7 jours ».
 
+use coquille_ui::shine;
+use iced::gradient::Linear;
 use iced::widget::text::Wrapping;
 use iced::widget::{
     Column, Row, button, column, container, image, mouse_area, row, scrollable, space, stack, text,
     text_input,
 };
-use iced::{Alignment, Border, Color, ContentFit, Element, Length, Padding};
+use iced::{
+    Alignment, Background, Border, Color, ContentFit, Element, Gradient, Length, Padding, Radians,
+};
 
 use crate::app::{Dock, Message};
 use crate::model::widgets::{
@@ -54,9 +58,20 @@ fn card_pager<'a>(
             .height(22)
             .padding(0)
             .style(style::flat(palette.hover, 7.0));
-        match target {
+        let btn = match target {
             Some(page) => btn.on_press(Message::SpatialCardPage(card, page)),
             None => btn,
+        };
+        // On metal, the arrows are little buttons of their own.
+        if palette.metal.is_some() {
+            Element::from(shine::button(
+                btn.style(style::tinted(palette.card, palette.hover, 7.0)),
+                palette,
+                7.0,
+                false,
+            ))
+        } else {
+            btn.into()
         }
     };
     let label = text(format!("{} / {pages}", page + 1))
@@ -158,16 +173,20 @@ fn glass_card<'a>(
         header = header.push(pager);
     }
 
-    container(column![header, body].spacing(10))
-        .width(Length::Fill)
-        .height(if fill_height {
-            Length::Fill
-        } else {
-            Length::Shrink
-        })
-        .padding(Padding::from([14.0, 18.0]))
-        .style(move |_| style::outlined(palette.glass, palette.rim, 20.0))
-        .into()
+    shine::panel(
+        container(column![header, body].spacing(10))
+            .width(Length::Fill)
+            .height(if fill_height {
+                Length::Fill
+            } else {
+                Length::Shrink
+            })
+            .padding(Padding::from([14.0, 18.0]))
+            .style(move |_| style::outlined(palette.glass, palette.rim, 20.0)),
+        palette,
+        20.0,
+    )
+    .into()
 }
 
 /// « Vie quotidienne » tasks checklist card.
@@ -269,10 +288,10 @@ fn remaining_label(remaining: usize) -> String {
 fn daily_task_row<'a>(task: &'a DailyTask, palette: Palette) -> Element<'a, Message> {
     let done = task.done;
     let checkbox: Element<'a, Message> = if done {
-        container(icons::glyph(Glyph::Check, 11.0, palette.on_accent()))
+        container(icons::glyph(Glyph::Check, 11.0, palette.active_text()))
             .center_x(17)
             .center_y(17)
-            .style(move |_| style::fill(palette.accent, 8.5))
+            .style(move |_| style::active(palette, 8.5))
             .into()
     } else {
         container(space().width(17).height(17))
@@ -305,19 +324,27 @@ fn daily_task_row<'a>(task: &'a DailyTask, palette: Palette) -> Element<'a, Mess
         line = line.push(text(&task.meta).size(11.5).color(meta_color));
     }
 
-    if task.read_only {
+    // On metal, a task is a lit row of its own.
+    let idle = if palette.metal.is_some() {
+        palette.card
+    } else {
+        Color::TRANSPARENT
+    };
+    let row: Element<'a, Message> = if task.read_only {
         container(line)
             .width(Length::Fill)
             .padding(Padding::from([8.0, 10.0]))
+            .style(move |_| style::fill(idle, 12.0))
             .into()
     } else {
         button(line)
             .width(Length::Fill)
             .padding(Padding::from([8.0, 10.0]))
             .on_press(Message::DailyTaskToggle(task.id.clone()))
-            .style(style::flat(palette.hover, 12.0))
+            .style(style::tinted(idle, palette.hover, 12.0))
             .into()
-    }
+    };
+    shine::section(row, palette, 12.0).into()
 }
 
 /// « Tâches des projets » Kama-Foundry project tickets card.
@@ -456,7 +483,13 @@ fn project_task_row<'a>(task: &'a ProjectTask, palette: Palette) -> Element<'a, 
 
     let left = column![top, title].spacing(2).width(Length::Fill);
 
-    let badge_color = project_status_color(&task.status, palette);
+    // On metal, a ticket waiting for me stands out in gold.
+    let waiting = palette.metal.is_some() && task.status == ProjectStatus::WaitingHuman;
+    let badge_color = if waiting {
+        palette.active_text()
+    } else {
+        project_status_color(&task.status, palette)
+    };
     let pill = container(
         text(task.status.label())
             .size(11)
@@ -464,21 +497,36 @@ fn project_task_row<'a>(task: &'a ProjectTask, palette: Palette) -> Element<'a, 
             .color(badge_color),
     )
     .padding(Padding::from([3.0, 9.0]))
-    .style(move |_| style::fill(style::alpha(badge_color, 0.16), 999.0));
+    .style(move |_| {
+        if waiting {
+            style::active(palette, 999.0)
+        } else {
+            style::fill(style::alpha(badge_color, 0.16), 999.0)
+        }
+    });
+    let row_bg = move |hovered: bool| -> Background {
+        match (waiting, hovered) {
+            (true, false) => Background::Gradient(Gradient::Linear(
+                Linear::new(Radians(90f32.to_radians()))
+                    .add_stop(0.0, style::alpha(palette.accent, 0.14))
+                    .add_stop(0.62, palette.card)
+                    .add_stop(1.0, palette.card),
+            )),
+            (_, true) => palette.hover.into(),
+            (false, false) => palette.card.into(),
+        }
+    };
 
     let content = row![left, pill].spacing(10).align_y(Alignment::Center);
-    if let Some(url) = &task.url {
+    let row: Element<'a, Message> = if let Some(url) = &task.url {
         button(content)
             .width(Length::Fill)
             .padding(Padding::from([7.0, 12.0]))
             .on_press(Message::OpenProjectTask(url.clone()))
             .style(move |_, status| {
-                let bg = match status {
-                    button::Status::Hovered | button::Status::Pressed => palette.hover,
-                    _ => palette.card,
-                };
+                let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
                 button::Style {
-                    background: Some(bg.into()),
+                    background: Some(row_bg(hovered)),
                     border: Border {
                         color: palette.separator,
                         width: 1.0,
@@ -492,9 +540,13 @@ fn project_task_row<'a>(task: &'a ProjectTask, palette: Palette) -> Element<'a, 
         container(content)
             .width(Length::Fill)
             .padding(Padding::from([7.0, 12.0]))
-            .style(move |_| style::outlined(palette.card, palette.separator, 12.0))
+            .style(move |_| container::Style {
+                background: Some(row_bg(false)),
+                ..style::outlined(palette.card, palette.separator, 12.0)
+            })
             .into()
-    }
+    };
+    shine::section(row, palette, 12.0).into()
 }
 
 /// « Jeux » started games card with compact Steam cover banners and inline editable notes.
@@ -555,10 +607,22 @@ fn game_tile<'a>(dock: &'a Dock, game: StartedGame, palette: Palette) -> Element
     .padding(Padding::from([2.0, 7.0]))
     .style(|_| style::fill(Color::from_rgba(0.06, 0.05, 0.12, 0.58), 999.0));
 
-    let play_badge = container(icons::glyph(Glyph::Play, 9.5, Color::WHITE))
+    // On metal, « Jouer » is a little gold button.
+    let play_color = if palette.metal.is_some() {
+        palette.active_text()
+    } else {
+        Color::WHITE
+    };
+    let play_badge = container(icons::glyph(Glyph::Play, 9.5, play_color))
         .center_x(22)
         .center_y(22)
-        .style(|_| style::fill(Color::from_rgba(0.06, 0.05, 0.12, 0.58), 11.0));
+        .style(move |_| {
+            if palette.metal.is_some() {
+                style::active(palette, 11.0)
+            } else {
+                style::fill(Color::from_rgba(0.06, 0.05, 0.12, 0.58), 11.0)
+            }
+        });
 
     let top_row =
         row![meta_pill, space().width(Length::Fill), play_badge].align_y(Alignment::Center);
@@ -717,16 +781,19 @@ pub fn calendar_card<'a>(
     let (events, page, pages) = paginate(events, dock.calendar_page, columns * CALENDAR_ROWS);
     let cells: Vec<Element<'a, Message>> = events
         .into_iter()
-        .map(|ev| calendar_event_tile(ev, today, palette))
+        .enumerate()
+        .map(|(index, ev)| calendar_event_tile(ev, today, page == 0 && index == 0, palette))
         .collect();
     let body = grid(cells, columns, 8.0);
     let pager = card_pager(CardKind::Calendar, page, pages, palette);
     glass_card("AGENDA · 7 JOURS", meta, pager, body, fill_height, palette)
 }
 
+/// `next`: the next event to come, lit on metal (the « hero » tile).
 fn calendar_event_tile<'a>(
     ev: &'a CalendarEvent,
     today: chrono::NaiveDate,
+    next: bool,
     palette: Palette,
 ) -> Element<'a, Message> {
     let is_today = ev.day_offset == 0;
@@ -761,11 +828,29 @@ fn calendar_event_tile<'a>(
 
     let details = column![top, title].spacing(2).width(Length::Fill);
 
-    container(row![stripe, details].spacing(10).align_y(Alignment::Center))
+    let tile = container(row![stripe, details].spacing(10).align_y(Alignment::Center))
         .width(Length::FillPortion(1))
         .padding(Padding::from([9.0, 11.0]))
-        .style(move |_| style::outlined(palette.card, border_color, 13.0))
+        .style(move |_| style::outlined(palette.card, border_color, 13.0));
+    if next && palette.metal.is_some() {
+        let hero = Background::Gradient(Gradient::Linear(
+            Linear::new(Radians(135f32.to_radians()))
+                .add_stop(0.0, style::alpha(palette.accent, 0.17))
+                .add_stop(1.0, palette.card),
+        ));
+        let border = style::alpha(palette.accent, 0.44);
+        shine::section(
+            tile.style(move |_| container::Style {
+                background: Some(hero),
+                ..style::outlined(palette.card, border, 13.0)
+            }),
+            palette,
+            13.0,
+        )
         .into()
+    } else {
+        tile.into()
+    }
 }
 
 fn grid<'a>(cells: Vec<Element<'a, Message>>, columns: usize, gap: f32) -> Element<'a, Message> {

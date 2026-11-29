@@ -279,6 +279,7 @@ impl App {
     pub fn new(options: LaunchOptions) -> (Self, Task<Message>) {
         let settings =
             Settings::parse(&std::fs::read_to_string(&options.config_path).unwrap_or_default());
+        coquille_ui::shine::set_motion(settings.animations());
         let home = fs::home_dir();
         let state_path = FilesState::default_path();
         let prefs = FilesState::load(&state_path);
@@ -484,6 +485,7 @@ impl App {
     fn reload_settings(&mut self) {
         self.settings =
             Settings::parse(&std::fs::read_to_string(&self.config_path).unwrap_or_default());
+        coquille_ui::shine::set_motion(self.settings.animations());
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {

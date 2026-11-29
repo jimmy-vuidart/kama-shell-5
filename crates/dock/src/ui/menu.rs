@@ -1,6 +1,7 @@
 //! The menu opened by a right click on an application of the bar.
 
 use coquille_model::OutputRole;
+use coquille_ui::shine;
 use iced::widget::text::Wrapping;
 use iced::widget::{Column, button, column, container, row, space, text};
 use iced::{Alignment, Color, Element, Length, Padding};
@@ -121,12 +122,16 @@ pub fn view<'a>(dock: &'a Dock, entry: &'a Entry) -> Element<'a, Message> {
         content = content.push(item(action.clone(), palette));
     }
 
-    container(content)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .padding(PADDING)
-        .style(move |_| style::outlined(palette.glass_strong, palette.rim, 14.0))
-        .into()
+    shine::panel(
+        container(content)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding(PADDING)
+            .style(move |_| style::outlined(palette.glass_strong, palette.rim, 14.0)),
+        palette,
+        14.0,
+    )
+    .into()
 }
 
 /// One of the screens an application can be opened on: a small picture of
@@ -179,7 +184,7 @@ fn screen_tile<'a>(
     } else {
         Color::TRANSPARENT
     };
-    button(content)
+    let tile = button(content)
         .width(Length::Fill)
         .height(Length::Fill)
         .padding(0)
@@ -189,8 +194,8 @@ fn screen_tile<'a>(
             look.border.color = outline;
             look.border.width = 1.5;
             look
-        })
-        .into()
+        });
+    shine::button(tile, palette, 10.0, false).into()
 }
 
 fn item<'a>(action: MenuAction, palette: Palette) -> Element<'a, Message> {

@@ -1,8 +1,9 @@
 //! Trash contextual banner and XDG `FileChooser` dialog header/footer bars.
 
+use coquille_ui::shine;
 use coquille_ui::style::{self, Palette};
 use iced::widget::{button, container, pick_list, row, space, text, text_input};
-use iced::{Alignment, Color, Element, Length, Padding};
+use iced::{Alignment, Element, Length, Padding};
 
 use crate::app::{App, Message, PickerState};
 use crate::model::tab::Location;
@@ -124,15 +125,12 @@ pub fn footer<'a>(picker: &'a PickerState, palette: Palette) -> Element<'a, Mess
         text(&picker.request.accept_label)
             .size(12.5)
             .font(style::SEMIBOLD)
-            .color(palette.on_accent()),
+            .color(palette.active_text()),
     )
     .padding(Padding::from([7.0, 16.0]))
     .on_press(Message::PickerAccept)
-    .style(style::tinted(
-        palette.accent,
-        style::mix(palette.accent, Color::WHITE, 0.12),
-        8.0,
-    ));
+    .style(style::active_button(palette, 8.0));
+    let accept = shine::button(accept, palette, 8.0, true);
 
     bar = bar.push(cancel).push(accept);
 

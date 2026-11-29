@@ -1,5 +1,6 @@
 //! The contextual popup menu for a system tray item, populated from its DBusMenu.
 
+use coquille_ui::shine;
 use iced::widget::{Column, button, column, container, row, space, text};
 use iced::{Alignment, Element, Length, Padding};
 use system_tray::menu::{MenuItem, MenuType, ToggleState, ToggleType};
@@ -92,12 +93,16 @@ pub fn view<'a>(dock: &'a Dock, item: &'a TrayItem) -> Element<'a, Message> {
         content = content.push(open_btn);
     }
 
-    container(content)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .padding(PADDING)
-        .style(move |_| style::outlined(palette.glass_strong, palette.rim, 12.0))
-        .into()
+    shine::panel(
+        container(content)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding(PADDING)
+            .style(move |_| style::outlined(palette.glass_strong, palette.rim, 12.0)),
+        palette,
+        12.0,
+    )
+    .into()
 }
 
 fn menu_item_row<'a>(

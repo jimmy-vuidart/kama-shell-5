@@ -2,6 +2,7 @@
 //! the pointer, or a row on the bottom edge that names the icon under it.
 
 use chrono::{DateTime, Datelike, Local, Timelike};
+use coquille_ui::shine;
 use iced::widget::{
     Column, Row, column, container, image, mouse_area, row, space, stack, svg, text,
 };
@@ -820,17 +821,17 @@ fn lying_launcher<'a>(
     let (side, radius) = metrics.lying_tile();
     let (color, look) = if open {
         (
-            palette.on_accent(),
+            palette.active_text(),
             container::Style {
                 shadow: iced::Shadow {
                     color: Color {
-                        a: 0.35,
+                        a: if palette.metal.is_some() { 0.18 } else { 0.35 },
                         ..palette.accent
                     },
                     offset: iced::Vector::new(0.0, 2.0),
                     blur_radius: 6.0,
                 },
-                ..style::fill(palette.accent, radius)
+                ..style::active(palette, radius)
             },
         )
     } else {
@@ -843,10 +844,15 @@ fn lying_launcher<'a>(
         )
     };
     let glyph = icons::glyph(Glyph::Launcher, (side * 0.6).round(), color);
-    let tile = container(glyph)
-        .center_x(side)
-        .center_y(side)
-        .style(move |_| look);
+    let tile = shine::button(
+        container(glyph)
+            .center_x(side)
+            .center_y(side)
+            .style(move |_| look),
+        palette,
+        radius,
+        open,
+    );
     mouse_area(
         container(tile)
             .center_x(metrics.lying_slot)

@@ -3,6 +3,7 @@
 //! an upright bar it is a drawer as high as the screen; above a lying bar, a
 //! drawer as wide as the screen.
 
+use coquille_ui::shine;
 use iced::widget::text::Wrapping;
 use iced::widget::{
     Column, Row, button, column, container, image, mouse_area, row, space, stack, text, text_input,
@@ -218,19 +219,23 @@ fn panel<'a>(
         ),
     };
 
-    container(inside)
-        .width(drawer.width)
-        .height(Length::Fill)
-        .style(move |_| container::Style {
-            border: Border {
-                color: palette.rim,
-                width: 1.0,
-                radius,
-            },
-            shadow: palette.shadow(),
-            ..style::fill(palette.glass, 0.0)
-        })
-        .into()
+    shine::panel(
+        container(inside)
+            .width(drawer.width)
+            .height(Length::Fill)
+            .style(move |_| container::Style {
+                border: Border {
+                    color: palette.rim,
+                    width: 1.0,
+                    radius,
+                },
+                shadow: palette.shadow(),
+                ..style::fill(palette.glass, 0.0)
+            }),
+        palette,
+        18.0,
+    )
+    .into()
 }
 
 fn search<'a>(drawer: &'a Drawer, palette: Palette) -> Element<'a, Message> {
@@ -251,19 +256,23 @@ fn search<'a>(drawer: &'a Drawer, palette: Palette) -> Element<'a, Message> {
     let line = row![icons::glyph(Glyph::Search, 18.0, palette.muted), field]
         .spacing(12)
         .align_y(Alignment::Center);
-    container(line)
-        .height(drawer::SEARCH_HEIGHT)
-        .align_y(Alignment::Center)
-        .padding(Padding::from([0.0, 16.0]))
-        .style(move |_| container::Style {
-            border: Border {
-                color: palette.accent,
-                width: 1.5,
-                radius: 12.0.into(),
-            },
-            ..style::fill(palette.card, 12.0)
-        })
-        .into()
+    shine::panel(
+        container(line)
+            .height(drawer::SEARCH_HEIGHT)
+            .align_y(Alignment::Center)
+            .padding(Padding::from([0.0, 16.0]))
+            .style(move |_| container::Style {
+                border: Border {
+                    color: palette.accent,
+                    width: 1.5,
+                    radius: 12.0.into(),
+                },
+                ..style::fill(palette.card, 12.0)
+            }),
+        palette,
+        12.0,
+    )
+    .into()
 }
 
 /// The pinned applications, each with the place it opens in, in a column
@@ -690,18 +699,22 @@ fn lying<'a>(dock: &'a Dock, drawer: &'a Drawer, palette: Palette) -> Element<'a
         Some(state) => super::bar::still(dock, state, palette),
         None => space().height(bar_room).into(),
     };
-    let panel = container(column![content, bar])
-        .width(Length::Fill)
-        .clip(true)
-        .style(move |_| container::Style {
-            border: Border {
-                color: palette.rim,
-                width: 1.0,
-                radius: border::Radius::default().top_left(18).top_right(18),
-            },
-            shadow: palette.shadow(),
-            ..style::fill(palette.glass, 0.0)
-        });
+    let panel = shine::panel(
+        container(column![content, bar])
+            .width(Length::Fill)
+            .clip(true)
+            .style(move |_| container::Style {
+                border: Border {
+                    color: palette.rim,
+                    width: 1.0,
+                    radius: border::Radius::default().top_left(18).top_right(18),
+                },
+                shadow: palette.shadow(),
+                ..style::fill(palette.glass, 0.0)
+            }),
+        palette,
+        18.0,
+    );
 
     // Its top edge is dragged to make it higher or lower.
     let color = if drawer.resizing {

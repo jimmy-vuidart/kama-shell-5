@@ -4161,6 +4161,7 @@ fn drawer_apps(catalog: &Catalog) -> Vec<App> {
 /// Reads the configuration of the dock.
 fn read_config(path: &Path, catalog: &Catalog, games: &[Game]) -> Config {
     let mut config = config::load(path);
+    coquille_ui::shine::set_motion(config.animations);
     // A favorite written twice under two names would show once and break
     // the count: keep the first name of each application.
     let mut seen = Vec::new();

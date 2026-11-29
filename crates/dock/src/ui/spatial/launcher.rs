@@ -2,6 +2,7 @@
 
 use coquille_ipc::Window;
 use coquille_model::OutputRole;
+use coquille_ui::shine;
 use iced::mouse;
 use iced::widget::text::Wrapping;
 use iced::widget::{
@@ -165,12 +166,16 @@ fn search_bar<'a>(
         line = line.push(clear);
     }
 
-    container(line)
-        .width(Length::Fill)
-        .max_width(SEARCH_MAX_WIDTH)
-        .padding(Padding::from([10.0, 14.0]))
-        .style(move |_| style::outlined(palette.glass, palette.rim, 16.0))
-        .into()
+    shine::panel(
+        container(line)
+            .width(Length::Fill)
+            .max_width(SEARCH_MAX_WIDTH)
+            .padding(Padding::from([10.0, 14.0]))
+            .style(move |_| style::outlined(palette.glass, palette.rim, 16.0)),
+        palette,
+        16.0,
+    )
+    .into()
 }
 
 const ROW_1_HEIGHT: f32 = 248.0;
@@ -277,7 +282,7 @@ fn apps_section<'a>(
     for number in drawer::page_buttons(current_page, pages) {
         let active = number == current_page;
         let color = if active {
-            palette.on_accent()
+            palette.active_text()
         } else {
             palette.text
         };
@@ -295,14 +300,18 @@ fn apps_section<'a>(
             .size(12.5)
             .font(style::SEMIBOLD)
             .color(color);
-        pager = pager.push(
-            button(container(label).center(Length::Fill))
-                .width(28)
-                .height(28)
-                .padding(0)
-                .on_press(Message::SpatialPage(target, number))
-                .style(style::tinted(idle, hover, 8.0)),
-        );
+        let page = button(container(label).center(Length::Fill))
+            .width(28)
+            .height(28)
+            .padding(0)
+            .on_press(Message::SpatialPage(target, number));
+        let page = if active && palette.metal.is_some() {
+            page.style(style::active_button(palette, 8.0))
+        } else {
+            page.style(style::tinted(idle, hover, 8.0))
+        };
+        // On metal, every page is a little lit button.
+        pager = pager.push(shine::button(page, palette, 8.0, active));
     }
     pager = pager.push(arrow(Glyph::ChevronRight, true, current_page + 1 < pages));
 
