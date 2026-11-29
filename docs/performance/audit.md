@@ -22,7 +22,7 @@ touchent des fichiers modifiés depuis, donc leurs numéros de ligne ne valent p
 | #10 | valable | `render/glass.rs` inchangé depuis l'audit |
 | #11 | valable | `glass.rs` et `glass.frag` inchangés |
 | #12 | valable | 15 appels `GetError`/`GetIntegerv` toujours dans `glass.rs` |
-| #13 | **bug confirmé, à faire en premier** | `damage_since` rend `self.geometry` (relatif à la sortie) alors que Smithay attend un rectangle relatif à l'élément (doc de `Element::damage_since`). Correctif d'une ligne : `Rectangle::from_size(self.geometry.size)` |
+| #13 | réglé | `damage_since` rend `self.geometry` (relatif à la sortie) alors que Smithay attend un rectangle relatif à l'élément (doc de `Element::damage_since`). Correctif d'une ligne : `Rectangle::from_size(self.geometry.size)` |
 | #14 | choix à rediscuter | toujours « coupé pour de bon » (`game.rs`, `Boost::scanout_failed`), mais c'est une décision écrite et testée, pas un oubli. À trancher sur le matériel |
 | #15 | valable | `commit` modifié depuis (verrouillage, glisser-déposer), toujours sans test de visibilité avant de redessiner |
 | #16 | à revérifier | `decoration/paint.rs` modifié depuis (Alt+Tab sur GPU, icônes) |
@@ -147,7 +147,7 @@ Ordre conseillé : **#13** (une ligne, bug réel), **#25** (fiabilité du dock),
   - **Impact** : Casse `mesa_glthread` sur Intel et sérialise le pipeline GL à chaque capture de flou.
   - **Piste** : Régler `glTexParameteri` une seule fois dans `ensure()` ; limiter `glGetError` au mode debug ou à la détection d'erreur ; supprimer les lectures d'état doublées.
 
-- [ ] **#13 — `[Avéré]` Bug de coordonnées dans `GlassElement::damage_since`**
+- [x] **#13 — `[Avéré]` Bug de coordonnées dans `GlassElement::damage_since`**
   - **Où** : `crates/compositor/src/render/glass.rs:341-351`
   - **Cause** : Retourne `self.geometry` en coordonnées sortie alors que Smithay attend des coordonnées locales à l'élément et y ajoute `element_loc` (double décalage à `(2*x, 2*y)`).
   - **Impact** : Dégâts parasites hors zone (re-flous inutiles ailleurs) ou défauts de rafraîchissement.
