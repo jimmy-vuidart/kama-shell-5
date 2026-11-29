@@ -29,7 +29,7 @@ Ce fichier ne contient que des consignes stables. Pour le reste :
 - **Règle d'or de la souris** : sans `Super`, la souris ne fait que ce que fait l'application. Dans un jeu ancré, tous les boutons appartiennent au jeu.
 - **Le jeu passe avant tout** : un écran en plein écran est ancré (aucun geste ni décor du shell, affichage direct, VRR, ne pas déranger). Rien ne s'ouvre devant le jeu ni ne lui vole le clavier.
 - **Les fenêtres laissées flottantes ne créent aucune habitude** ; seul ce que je range est mémorisé, par application.
-- **Apparence** : Fluent / verre liquide, rayon 12 px, espacement 8 px. Une refonte change les matières, **jamais les dispositions ni les métriques**. Les maquettes de `docs/maquettes/` sont à ouvrir avant de toucher au rendu (leur `README.md` dit ce qui y est encore vrai). L'accent or métallique a été abandonné : ne pas y revenir sans demande.
+- **Apparence** : Fluent / verre liquide, rayon 12 px, espacement 8 px. Une refonte change les matières, **jamais les dispositions ni les métriques**. Les maquettes de `docs/maquettes/` sont à ouvrir avant de toucher au rendu (leur `README.md` dit ce qui y est encore vrai). Un troisième thème, **`gold` (« Or métallique »)**, est voulu et en cours d'implémentation : y travailler est autorisé et demandé (spec `docs/nouveau_design/specification_design_coquille.md`, plan `docs/nouveau_design/plan-theme-or.md`). Il ne reprend que les matières du nouveau design, pas sa §5 (dispositions). Seul l'ancien accent or posé sur les thèmes clair et sombre (commits `18374c1` à `1ad7eaa`) reste abandonné.
 
 ## Architecture
 
