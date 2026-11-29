@@ -16,6 +16,7 @@ use smithay::input::pointer::{
 use std::time::Duration;
 
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Point, SERIAL_COUNTER};
 use smithay::wayland::compositor::RegionAttributes;
@@ -764,9 +765,6 @@ impl State {
     /// window has the focus, the pointer is on its surface, and the user did
     /// not free the pointer from it.
     pub fn refresh_constraint(&mut self) {
-        if self.is_locked() || self.pointer_freed.is_some() || self.gesture.is_some() {
-            return;
-        }
         let hit = self.hit_test(self.pointer_location());
         self.refresh_constraint_with(Some(hit));
     }
@@ -777,33 +775,56 @@ impl State {
         let Some(pointer) = self.seat.get_pointer() else {
             return;
         };
-        if self.is_locked() || self.pointer_freed.is_some() || self.gesture.is_some() {
-            return;
-        }
         let location = pointer.current_location();
         let Some(Hit {
-            window: Some(window),
+            window,
             surface: Some((surface, origin)),
             ..
         }) = hit
         else {
             return;
         };
-        if self.shell.desk.focused() != Some(window)
-            || pointer.current_focus().as_ref() != Some(&surface)
-        {
+        let local = (location - origin).to_i32_round::<i32>();
+        // `None`: no constraint waiting on this surface, nothing to say.
+        let waiting = with_pointer_constraint(&surface, &pointer, |constraint| {
+            constraint.map(|constraint| {
+                let in_region = constraint
+                    .region()
+                    .is_none_or(|region| region.contains(local));
+                (constraint.is_active(), in_region)
+            })
+        });
+        let Some((false, in_region)) = waiting else {
+            return;
+        };
+        let refusal = if self.is_locked() {
+            Some("session locked")
+        } else if self.pointer_freed.is_some() {
+            Some("pointer freed by the shell modifier")
+        } else if self.gesture.is_some() {
+            Some("shell gesture in progress")
+        } else if window.is_none() {
+            Some("surface is not a window")
+        } else if self.shell.desk.focused() != window {
+            Some("window does not have the focus")
+        } else if pointer.current_focus().as_ref() != Some(&surface) {
+            Some("pointer focus is another surface")
+        } else if !in_region {
+            Some("pointer outside the constraint region")
+        } else {
+            None
+        };
+        if let Some(reason) = refusal {
+            if self.constraint_refusal != Some(reason) {
+                info!(?window, surface = ?surface.id(), reason, "pointer constraint left inactive");
+                self.constraint_refusal = Some(reason);
+            }
             return;
         }
-        let local = (location - origin).to_i32_round::<i32>();
+        self.constraint_refusal = None;
+        info!(?window, "pointer held by its window");
         with_pointer_constraint(&surface, &pointer, |constraint| {
-            let Some(constraint) = constraint else {
-                return;
-            };
-            let in_region = constraint
-                .region()
-                .is_none_or(|region| region.contains(local));
-            if !constraint.is_active() && in_region {
-                debug!(?window, "pointer held by its window");
+            if let Some(constraint) = constraint {
                 constraint.activate();
             }
         });

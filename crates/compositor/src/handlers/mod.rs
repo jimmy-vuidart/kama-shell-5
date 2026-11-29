@@ -25,7 +25,7 @@ use smithay::wayland::idle_inhibit::IdleInhibitHandler;
 use smithay::wayland::idle_notify::{IdleNotifierHandler, IdleNotifierState};
 use smithay::wayland::output::OutputHandler;
 use smithay::wayland::pointer_constraints::{
-    ConstraintRemove, PointerConstraint, PointerConstraintsHandler,
+    ConstraintRemove, PointerConstraint, PointerConstraintsHandler, with_pointer_constraint,
 };
 use smithay::wayland::selection::{SelectionHandler, SelectionSource, SelectionTarget};
 use smithay::wayland::selection::data_device::{
@@ -41,7 +41,7 @@ use smithay::input::keyboard::LedState;
 use smithay::wayland::shell::xdg::ToplevelSurface;
 use smithay::wayland::shell::xdg::decoration::XdgDecorationHandler;
 
-use tracing::debug;
+use tracing::{debug, info};
 
 use crate::backend::Backend;
 use crate::focus::KeyFocus;
@@ -83,7 +83,15 @@ impl TabletSeatHandler for State {
 
 /// Games lock the pointer in place, or confine it to their window.
 impl PointerConstraintsHandler for State {
-    fn new_constraint(&mut self, _surface: &WlSurface, _pointer: &PointerHandle<Self>) {
+    fn new_constraint(&mut self, surface: &WlSurface, pointer: &PointerHandle<Self>) {
+        let kind = with_pointer_constraint(surface, pointer, |constraint| {
+            constraint.map(|constraint| match &*constraint {
+                PointerConstraint::Locked(_) => "lock",
+                PointerConstraint::Confined(_) => "confine",
+            })
+        });
+        info!(surface = ?surface.id(), kind, "pointer constraint requested");
+        self.constraint_refusal = None;
         self.refresh_constraint();
     }
 
@@ -93,6 +101,11 @@ impl PointerConstraintsHandler for State {
         pointer: &PointerHandle<Self>,
         removed: ConstraintRemove,
     ) {
+        let why = match &removed {
+            ConstraintRemove::Destroyed(_) => "destroyed by the client",
+            ConstraintRemove::PointerLeave(_) => "pointer left the surface",
+        };
+        info!(surface = ?surface.id(), why, "pointer constraint removed");
         // Only when the client lets go by itself: on a pointer leave, the
         // pointer is in the middle of a move and must be left alone.
         let ConstraintRemove::Destroyed(PointerConstraint::Locked(locked)) = removed else {

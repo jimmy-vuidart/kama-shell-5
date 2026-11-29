@@ -168,6 +168,9 @@ pub struct State {
     /// The window the user freed the pointer from with a tap of the shell
     /// modifier: it may not hold the pointer again before the next click.
     pub pointer_freed: Option<WindowId>,
+    /// Why the pointer constraint under the pointer was last left inactive,
+    /// logged once per change so it does not repeat at every motion.
+    pub constraint_refusal: Option<&'static str>,
     /// Nested: where the host said its pointer was last, to tell clients
     /// how far it went.
     pub last_absolute: Option<Point<f64, Logical>>,
@@ -403,6 +406,7 @@ impl State {
             mod_key: options.mod_key,
             mod_tap: ModTap::default(),
             pointer_freed: None,
+            constraint_refusal: None,
             last_absolute: None,
             sticky_edges: StickyEdges::default(),
             sticky_edges_ms: options.sticky_edges_ms,
