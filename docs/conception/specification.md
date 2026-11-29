@@ -1,6 +1,6 @@
 # Spécification : modèle « Centre + compagnons » et apparence
 
-Sortie de `CLAUDE.md` le 29 novembre 2026. Fait référence pour le comportement attendu ; à tenir à jour quand une décision change.
+Fait référence pour le comportement attendu ; à tenir à jour quand une décision change. Le matériel visé est dans [`materiel.md`](materiel.md).
 
 ## Mes usages (ils guident toutes les décisions)
 

@@ -6,7 +6,7 @@ Cibles matérielles prises en compte :
 - **Bureau** : 3 écrans (`DP-1` 1920×1080, `DP-2` 3440×1440 VRR centre, `HDMI-A-1` 1920×1080), NVIDIA RTX 4070 Ti SUPER, souris haute fréquence, jeux Proton/XWayland.
 - **Portable** : 1 écran 4K (`eDP`, 200 %), iGPU Intel, batterie.
 
-Cocher `[x]` au fur et à mesure que les points sont traités.
+Cocher `[x]` au fur et à mesure que les points sont traités. Certains points recoupent des tickets (01, 02, 05, 06, 08, 10, 18) : régler l'un, c'est mettre à jour l'autre. Les numéros de ligne sont ceux du commit `5331cc8`.
 
 ---
 

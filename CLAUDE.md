@@ -5,8 +5,9 @@ Compositeur Wayland construit sur **Smithay**, avec son shell (dock, paramètres
 Ce fichier ne contient que des consignes stables. Pour le reste :
 
 - comportement attendu (modèle « Centre + compagnons », mode jeu, apparence) : `docs/conception/specification.md`, plus `capsules.md` et `dock.md` ;
-- pourquoi le code est comme il est (pièges rencontrés, lancement, installation) : `docs/conception/decisions-techniques.md` ;
-- ce qui reste à faire : `docs/tickets/README.md` et `docs/phase-5.md` ;
+- pourquoi le code est comme il est : `docs/conception/decisions-techniques.md` ; les machines visées : `docs/conception/materiel.md` ;
+- lancer, vérifier, installer : `docs/developpement.md` ;
+- ce qui reste à faire : `docs/tickets/README.md`, `docs/phase-5.md`, `docs/performance/audit.md` ;
 - ce qui est fait : **lire le code**. `docs/etat.md` est un instantané qui peut être faux.
 
 ## Langue et conventions
@@ -73,7 +74,7 @@ Même chose par l'outil MCP `codegraph_explore`. Le graphe s'arrête au dépôt 
 - Imbriqué : `scripts/debug.sh` (`left` pour un seul écran, `--mock` pour un dock simulé, `-- <options>` pour le reste). En imbriqué, **`Alt` remplace `Super`**.
 - Vérifier sans regarder : `--screenshot f.png --screenshot-delay 3000`, `--debug-input "…"` pour rejouer des entrées (syntaxe dans `crates/compositor/src/debug.rs`), `--animation-slowdown N`. Relire les captures.
 - Journaux de session : `~/.local/state/coquille/*.log`.
-- Options et détails de chaque programme : `crates/*/README.md`, `--help`.
+- Tout le détail (options, raccourcis, clients de test, installation) : `docs/developpement.md` et `crates/*/README.md`.
 
 ## Sécurité
 

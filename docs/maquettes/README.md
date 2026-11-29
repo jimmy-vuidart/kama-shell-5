@@ -32,5 +32,6 @@ avec le centre », le menu de disposition (les dispositions se choisissent
 dans « Paramètres » : plein écran, 2 colonnes, 3 colonnes, maître / esclave),
 « Tout envoyer vers l'écran… » et « Mémoriser cette disposition ».
 
-Les notifications de la maquette 7 (qui évitent l'écran du jeu) restent une
-piste pour la phase 5 (`docs/phase-5.md`, étape 1), pas une décision.
+Les notifications de la maquette 7, qui évitent l'écran du jeu, ont cédé la
+place au « ne pas déranger » automatique pendant le jeu (voir la
+spécification, « Mode jeu »).

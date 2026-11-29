@@ -1,31 +1,14 @@
 # État d'avancement
 
-Instantané sorti de `CLAUDE.md` le 29 novembre 2026, **peut être obsolète** : le code et `docs/tickets/` font foi.
+Instantané au 29 novembre 2026, **peut être obsolète** : le code et [`tickets/`](tickets/README.md) font foi. Chaque section distingue ce qui est vérifié en imbriqué de ce qui n'a jamais tourné sur le matériel ; corriger ou supprimer une section dès qu'elle est fausse.
 
-## Matériel et environnement
-
-- Distribution : **CachyOS** (base Arch Linux), gestionnaire de paquets `pacman`/`paru`.
-- Trois écrans, **tous en paysage** :
-  - gauche : 16:9
-  - centre : **21:9 ultra-large** (l'écran principal)
-  - droite : 16:9
-- Souris avec **boutons latéraux** (avant / arrière). Usage majoritairement souris, pas d'un workflow clavier.
-- Carte graphique : **NVIDIA RTX 4070 Ti SUPER**, pilote propriétaire (`nvidia_drm modeset=Y`). Les trois écrans y sont branchés : DP-1 (1920×1080), DP-2 (3440×1440, centre), HDMI-A-1 (1920×1080). Un iGPU AMD Radeon 610M existe aussi, sans écran. Conséquences :
-  - backend udev : prendre la NVIDIA comme GPU principal, ignorer l'iGPU ;
-  - synchronisation explicite (`linux-drm-syncobj`) indispensable ;
-  - direct scanout sur plans overlay plus restreint que sur AMD/Intel : à valider, pas acquis ;
-  - VRR : d'après `--probe`, seul le centre (DP-2) se dit capable (`vrr_capable`), et le pilote expose l'interrupteur `VRR_ENABLED`.
-- Beaucoup de jeux tournent via **Proton / XWayland** : le support XWayland n'est pas optionnel.
-- **Second poste : un portable à écran 4K, un seul écran** (connecteur `eDP`), avec pavé tactile, rétroéclairage et batterie. Son écran unique prend le rôle **centre** ; il se règle à 200 % (`[scale]`). Un seul GPU, **Intel** (pas d'hybride, pas de PRIME) : coquille prend celui du démarrage, sans rien à choisir. Contrairement à la NVIDIA, ses plans overlay ne sont pas écartés (`light` dans `backend/udev.rs`) : le compositeur DRM de Smithay peut y poser des éléments, chemin jamais essayé.
-
-
-### État de la phase 2
+## État de la phase 2
 
 Terminée : trois écrans réels, flottant par défaut à la taille choisie par l'appli, glisser-déposer vers les emplacements, onglets (depuis en capsules au-dessus des emplacements), mémoire par appli, écran libre, barre de rangement (retirée depuis), redimensionnement des flottantes, ratio à la souris, bouton « réduire ». L'échange avec le centre (⇄), la disposition « Onglets », puis l'écran libre et les raccourcis `Mod+1` à `5` ont été retirés depuis (dispositions adaptatives, voir plus bas).
 
 La disposition d'un écran se change dans « Paramètres ».
 
-### État de la phase 3
+## État de la phase 3
 
 Fait, **vérifié en imbriqué** (essais scriptés, captures relues) et par tests unitaires :
 
@@ -52,7 +35,7 @@ Limites connues :
 - avec le VRR, un pointeur visible qui bouge fait remonter la fréquence (il n'est pas sur un plan matériel) ;
 - bords collants inopérants en imbriqué avec la vraie souris : l'hôte possède le pointeur, rien ne peut le retenir ;
 
-### État de la phase 4 (dock)
+## État de la phase 4 (dock)
 
 Fait, **vérifié en imbriqué** (essais scriptés, captures relues) et par tests unitaires :
 
@@ -68,7 +51,7 @@ Intégration à la session : écrite, **essayée en imbriqué et dans un dossier
 
 Pas fait : les messages non lus réels ; glisser une icône du tiroir vers un écran (ticket 28). Limites du dock : `crates/dock/README.md`.
 
-### État de l'écran « Paramètres »
+## État de l'écran « Paramètres »
 
 Fait, **vérifié en imbriqué** (essais scriptés, captures relues en clair et en sombre) et par tests unitaires : cinq pages (Apparence, Écrans et dock, Mode jeu, Souris, Système) ; chaque changement est écrit aussitôt dans `config.toml` et appliqué à chaud (thème, accent, disposition et sens du dock par écran, vitesse du pointeur, profil d'accélération, défilement naturel, inversion des boutons, disposition du clavier) ; le thème changé depuis le dock se reflète dans la fenêtre ; hors de coquille, la fenêtre règle le fichier pour le prochain démarrage.
 
@@ -80,7 +63,7 @@ Limites connues :
 - les dispositions du clavier portent leur nom anglais (celui de XKB) ;
 - la disposition donnée par `--keyboard-layout` l'emporte sur le fichier : la changer dans l'écran est alors sans effet jusqu'au prochain démarrage sans l'option ;
 
-### État des capsules
+## État des capsules
 
 Fait, **vérifié en imbriqué** (essais scriptés, captures relues en clair et en sombre) et par tests unitaires : groupes par emplacement, clic, survol, réduire, restaurer, fermer une fenêtre affichée ou non, glisser une capsule vers un autre emplacement, groupes qui suivent le ratio, disparition sur un écran ancré, « Au centre ». Jamais vu sur les trois vrais écrans.
 
@@ -90,7 +73,7 @@ Limites connues :
 - pas de réordonnancement des capsules à la souris ;
 - au-delà de ce que la bande peut montrer en icônes seules, les dernières capsules sont coupées.
 
-### État des fenêtres maximisées
+## État des fenêtres maximisées
 
 Fait, **vérifié en imbriqué** (essais scriptés, captures relues en clair et en sombre) et par tests unitaires (modèle : pile maximisée, recouvrement, retour à la place d'avant, mémoire ; compositeur : géométrie des capsules et de l'écart entre groupes, double-clic) : demande xdg-shell (double-clic et bouton d'une appli GTK), demande X11 (bouton d'une appli GTK sous XWayland), double-clic sur la barre du shell, boutons « agrandir » de la barre d'une flottante et des capsules, retour au partage par une capsule d'emplacement, recouvrement par la capsule maximisée, restauration dans la colonne, réouverture maximisée par la mémoire, demandes faites à l'ouverture ignorées (kitty, éditeur GTK), groupe d'emplacement écarté du groupe maximisé en `Full`. Jamais vu sur les trois vrais écrans.
 
@@ -100,7 +83,7 @@ Limites connues :
 - une appli qui redemande son état d'avant plus d'une seconde après avoir dessiné est prise au mot ;
 - le canal du shell ne dit pas qu'une fenêtre ou une habitude est maximisée (le dock n'en a pas l'usage).
 
-### État des dispositions adaptatives
+## État des dispositions adaptatives
 
 Fait, **vérifié en imbriqué** (essais scriptés, captures relues) et par tests unitaires : quatre dispositions par écran, choisies dans « Paramètres » et relues à chaud (passer de 3 à 2 colonnes empile la troisième en onglet dans la deuxième) ; 1, 2, 3 fenêtres rangées → tout l'écran, moitiés, tiers, la suivante en onglet ; colonne fermée → les autres s'élargissent ; zones de dépôt avec la nouvelle colonne à droite ; séparations des 3 colonnes réglées à la souris et retrouvées à la session suivante. Jamais vu sur les trois vrais écrans.
 
@@ -110,7 +93,7 @@ Limites connues :
 - une nouvelle colonne s'ouvre toujours à droite en `Super + glisser` (la mémoire, elle, rouvre une colonne à sa place) : pour réordonner, on déplace une fenêtre ;
 - la colonne maître est toujours à gauche.
 
-### État du trousseau
+## État du trousseau
 
 Fait, **vérifié sur un bus D-Bus isolé** (`dbus-run-session`, rien ne touche au trousseau de la session) et par tests unitaires :
 
@@ -130,7 +113,7 @@ Limites connues :
 - si gnome-keyring prend le nom avant lui (activé par D-Bus entre son arrêt et le démarrage du trousseau), le trousseau attend son tour (`waiting for it to leave` dans `keyring.log`) ;
 - ni agent SSH, ni interfaces propres à gnome-keyring (Seahorse).
 
-### État de l'agent polkit
+## État de l'agent polkit
 
 Fait, **vérifié dans la vraie session coquille** avec Jimmy (bus système, polkit 128, agent lancé à la main, `setsid pkexec true` sans terminal) : bon mot de passe (`pkexec` rend 0), mauvais (erreur, nouvel essai), « Annuler » (`Request dismissed`, et rien de compté par faillock), demande annulée quand l'appli abandonne, deux demandes à la fois montrées l'une après l'autre. **En imbriqué** (`--demo`, captures relues) : mauvais mot de passe (erreur, champ qui reprend le clavier), « Vérification… », `Échap`, choix du compte ; demande sur l'écran latéral pendant un jeu au centre, par-dessus le jeu sur un écran seul. Tests unitaires : la logique de l'agent, le protocole de l'assistant, les comptes.
 
@@ -142,7 +125,7 @@ Limites connues :
 - un lecteur d'empreintes n'est pas pris en charge : l'assistant ne démarre qu'au mot de passe validé ;
 - un agent qui tombe n'est pas relancé ; ni icône de l'action ni détails dépliables.
 
-### État des animations
+## État des animations
 
 Fait, **vérifié en imbriqué** (captures ralenties par `--animation-slowdown`, relues) et par tests unitaires (courbes, ressort qui ne dépasse jamais, reprise d'un mouvement en cours, zone du dock) : ouverture, fermeture, réduction vers la barre du dock, maximiser, ranger par `Mod+glisser`, zones de dépôt et Alt+Tab en fondu, barre du dock qui glisse depuis son bord au démarrage ; dans le dock, tiroir qui sort de derrière une barre verticale et monte de derrière une barre horizontale, puis y rentre, icône qui saute au lancement, tuile qui grandit à l'ouverture d'une appli. Jamais vu sur les trois vrais écrans.
 
@@ -155,7 +138,7 @@ Limites connues :
 - le tiroir qui rentre garde le clavier et les clics jusqu'à ce qu'il soit fermé (200 ms) ;
 - pendant une animation, tous les écrans sont redessinés à chaque image, même ceux où rien ne bouge (images vides, peu coûteuses).
 
-### État du portable (mise à l'échelle, écran unique)
+## État du portable (mise à l'échelle, écran unique)
 
 Fait, **vérifié en imbriqué** (essais scriptés, captures relues) et par tests unitaires :
 
@@ -172,7 +155,7 @@ Limites connues :
 - capot fermé avec un écran externe : rien n'est fait (branchement d'un nouvel écran, ticket 32) ;
 - pas de gestes du pavé (balayage à trois doigts).
 
-### État de la session autonome (phase 5, étapes 3, 4 et 7)
+## État de la session autonome (phase 5, étapes 3, 4 et 7)
 
 Fait le 29 novembre 2026 (tickets 03, 22, 23 et 35, détail et vérifications restantes dans chacun), **vérifié par tests et en imbriqué seulement** :
 
@@ -182,7 +165,7 @@ Fait le 29 novembre 2026 (tickets 03, 22, 23 et 35, détail et vérifications re
 - **Verrouillage** (`lock.rs`) : `ext-session-lock-v1` avec un locker externe (`lock_command`, sinon hyprlock puis swaylock, **aucun n'est installé ici**) ; rien du bureau n'est dessiné ni ne reçoit d'entrée ; un locker mort laisse la session verrouillée, `Mod+L` en relance un. Ne jamais démonter les saisies (`unset_grab`) dans le gestionnaire `lock` : c'est différé (`insert_idle`) ;
 - **Touches multimédia** : transmises au dock (`Event::Media`), qui pilote `pactl` et `playerctl` et affiche la pastille `coquille-osd` ; volume et luminosité se répètent quand on tient la touche (minuteur du compositeur, 400 puis 80 ms).
 
-### État du mode spatial
+## État du mode spatial
 
 Mode alternatif activé au démarrage par `mode = "spatial"` dans `config.toml` (ou `--spatial` passé au compositeur ; sélecteur dans « Paramètres » → *Écrans et dock*, avec mention « Au prochain démarrage » ; le mode classique reste le défaut et inchangé).
 
@@ -198,28 +181,11 @@ Limites connues :
 - les cartes « Tâches des projets » et « Agenda · 7 jours » affichent des données simulées en attente de sources réelles (« Vie quotidienne » est en lecture seule tant que l'API ne propose que `GET`) ;
 - jamais encore exécuté sur les trois écrans réels ni sur le portable.
 
-### Backend matériel : ce qui est fait et ce qui ne l'est pas
+## Backend matériel : ce qui est fait et ce qui ne l'est pas
 
 - Un seul GPU : celui du démarrage (la NVIDIA). Écrans et rôles fixés **au démarrage** : un écran connu qui s'éteint et se rallume (DisplayPort) est retrouvé (`backend/hotplug.rs`, ticket 03), un nouvel écran est ignoré (ticket 32).
 - Rôles des écrans : `[outputs]` du fichier de configuration, sinon le plus large au centre (un écran seul est le centre). Placés côte à côte selon leur taille logique (à leur échelle), alignés en haut. Le pointeur passe d'un écran à son voisin à la même proportion de la hauteur (`outputs::cross`) : le bas du centre (1440 px) mène au bas d'un écran latéral (1080 px), sans mur. Le chemin n'a jamais été essayé sur les vrais écrans : en imbriqué, ils ont tous la même hauteur.
 - Tout est composé par le GPU, sauf l'écran d'un jeu (affichage direct et VRR, voir l'état de la phase 3). Pas de plan matériel pour le curseur, pas de plans overlay. Synchronisation explicite activée quand le pilote la propose.
 - Je (Claude) ne peux pas tester ce backend moi-même : la session en cours possède les écrans. Seuls `--probe` et le mode imbriqué sont vérifiables sans l'utilisateur.
 
-### Références à étudier avant de coder
-
-- **anvil**, le compositeur d'exemple du dépôt Smithay : structure de base, backends winit et udev.
-- **niri** (Rust, Smithay) : multi-écrans, direct scanout, VRR, XWayland, finitions.
-- **cosmic-comp** (Rust, Smithay) : tiling et gestion de plusieurs écrans.
-
-## Feuille de route
-
-On avance **par phases**, en s'arrêtant à la fin de chacune pour que je teste.
-
-- **Phase 0 — Socle** : workspace, crate `model` avec types et tests (dispositions, emplacements, placement, onglets, mémoire), CI locale (`fmt`, `clippy`, `test`).
-- **Phase 1 — Compositeur imbriqué** : backend **winit** (fenêtre dans ma session actuelle), xdg-shell, une sortie simulée, dispositions `Full` / `Columns`, décorations serveur, focus et anneau d'accent. Test avec `foot` ou `alacritty`.
-- **Phase 2 — Trois écrans réels** : backend **udev** (DRM/KMS, GBM, libinput, libseat), trois sorties dont le 21:9 central, glisser-déposer vers les emplacements, flottant par défaut, onglets, ⇄, mémoire par appli, `Free`.
-- **Phase 3 — Jeu** : XWayland, détection du plein écran, écran ancré, direct scanout, VRR, pointer-constraints, relative-pointer, bords collants.
-- **Phase 4 — Shell** : le **dock** (barre, tiroir, centre de contrôle, mixeur), son intégration à la session et l'écran « Paramètres ». Terminée ; ses restes sont des tickets (26 à 29), les notifications passent à la phase 5. Abandonnés : les barres latérales et le lanceur des maquettes d'origine, le saut de curseur au bouton latéral.
-- **Phase 5 — Session autonome** : coquille sera le seul bureau installé. Reconstruire ce que Plasma ou GNOME fournissent encore : notifications, agent polkit, portails et démarrage automatique, veille et verrouillage, capture pour le partage d'écran, thème des applis, touches multimédia, écran de connexion, pont des icônes X11. Détail et ordre dans `docs/phase-5.md`.
-- **Plus tard** : calque par-dessus le jeu (performances, son par appli, capture), vignettes vivantes.
-
+## Références à étudier avant de coder
