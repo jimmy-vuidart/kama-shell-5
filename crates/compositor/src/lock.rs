@@ -293,7 +293,7 @@ impl SessionLockHandler for State {
                     self.lock.surfaces.clear();
                     // Not from this request handler: ending a pointer grab
                     // from a client request locks the compositor up (see
-                    // CLAUDE.md, phase 3 limits). Done right after dispatch.
+                    // CLAUDE.md, « Pièges permanents »). Done right after dispatch.
                     self.loop_handle.insert_idle(|state| {
                         if state.is_locked() {
                             state.tear_down_for_lock();

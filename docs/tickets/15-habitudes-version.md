@@ -45,4 +45,4 @@ Tests unitaires dans `persist.rs` :
 
 ## Liens
 
-- À faire avant de donner une forme aux instantanés (règle 6 de `CLAUDE.md`).
+- À faire avant de donner une forme aux instantanés (règle 6 de `docs/conception/specification.md`).

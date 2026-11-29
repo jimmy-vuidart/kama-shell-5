@@ -51,7 +51,7 @@ Ce qu'il faut changer dans le dépôt avant :
    `~/.config/coquille/config.toml` manque.
 3. L'entrée de menu imbriquée de `install.sh` (`coquille.desktop`) : la
    garder dans le paquet ou non (elle sert au développement).
-4. `install.sh` reste pour le développement ; le dire dans `CLAUDE.md`.
+4. `install.sh` reste pour le développement ; le dire dans `docs/conception/decisions-techniques.md`.
 
 ## Terminé quand
 

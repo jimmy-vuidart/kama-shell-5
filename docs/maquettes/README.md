@@ -1,7 +1,7 @@
 # Maquettes
 
 Les ouvrir avant de toucher au rendu. Aucune n'est à jour sur tout : ce
-tableau dit ce que chacune montre encore de juste. `CLAUDE.md` (« Apparence »)
+tableau dit ce que chacune montre encore de juste. `docs/conception/specification.md` (« Apparence »)
 l'emporte sur elles.
 
 | Dossier | Ce que c'est | Fait référence pour |

@@ -8,7 +8,7 @@ de contrôle** en pied de tiroir et le **mixeur** par application.
 Ce document garde l'intention de départ (12 octobre 2026) et la façon de lire
 les maquettes. Ce que fait le dock aujourd'hui, ses options et ses limites
 sont dans `crates/dock/README.md` ; les règles d'apparence communes
-(verre, liserés, ombres, alphas) dans `CLAUDE.md`. **Le code fait foi** pour
+(verre, liserés, ombres, alphas) dans `specification.md`. **Le code fait foi** pour
 les mesures.
 
 ## Lire les maquettes (`docs/maquettes/dock/`)

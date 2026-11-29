@@ -8,7 +8,7 @@
 
 ## Constat
 
-`CLAUDE.md` (« Règle d'or de la souris ») promet qu'en secouant la souris,
+`docs/conception/specification.md` (« Règle d’or de la souris ») promet qu'en secouant la souris,
 un halo entoure le curseur pour le retrouver sur trois écrans. Rien ne le
 fait : aucun code ne détecte la secousse.
 

@@ -10,7 +10,7 @@
 
 La mise à l'échelle, l'écran unique, le pavé tactile, le rétroéclairage, la
 batterie et la veille sont faits (voir « État du portable » dans
-`CLAUDE.md`). Le backend matériel ne s'essaie que sur la vraie machine.
+`docs/etat.md`). Le backend matériel ne s'essaie que sur la vraie machine.
 
 ## À essayer, dans l'ordre
 

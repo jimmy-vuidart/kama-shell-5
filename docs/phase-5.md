@@ -70,7 +70,7 @@ gros morceau (la capture pour le partage d'écran) ensuite.
       morceau de la phase. Attention aux écrans ancrés : la capture d'un jeu
       ne doit pas casser l'affichage direct ni le VRR.
 - [x] 6. **Clair / sombre et thèmes des applis.** Fait le 18 octobre 2026
-      (voir « Thème des applis » dans `CLAUDE.md`) : réglages GNOME
+      (voir « Thème des applis » dans `docs/conception/decisions-techniques.md`) : réglages GNOME
       (`color-scheme`, `gtk-theme`, `icon-theme` s'il a deux variantes),
       `settings.ini` de GTK, portail gtk pour les réglages, Qt par sa
       platform theme `gtk3`. Vérifié en imbriqué sur un bus isolé : Dolphin,
@@ -97,8 +97,8 @@ gros morceau (la capture pour le partage d'écran) ensuite.
 - [ ] 8. **Écran de connexion.**
       - Remplacer plasma-login-manager (SDDM seul, ou greetd avec un
         greeter) en reportant `pam_gnome_keyring` dans sa configuration PAM.
-        Ne rien changer sans l'accord de Jimmy (voir « Sécurité pendant le
-        développement » dans `CLAUDE.md`).
+        Ne rien changer sans l'accord de Jimmy (voir « Sécurité » dans
+        `CLAUDE.md`).
       - [x] Pont des icônes X11 : fait, le dock est la zone de notification
         XEmbed (`dock/src/backend/xembed.rs`), `xembedsniproxy` n'est plus
         lancé.
