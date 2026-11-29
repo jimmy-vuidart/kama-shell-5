@@ -602,7 +602,7 @@ impl State {
             Some(accent) => theme.with_accent(accent),
             None => theme,
         };
-        // The default wallpaper has a night version.
+        // The default wallpaper has a night and a gold version.
         self.refresh_wallpapers();
         self.redraw_whole();
         self.shell_changed();
