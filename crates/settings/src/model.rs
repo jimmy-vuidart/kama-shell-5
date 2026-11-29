@@ -623,8 +623,24 @@ pub fn parse_audio_sinks(
         .collect()
 }
 
-/// Loads the audio sinks currently available on the system using `pactl`.
-pub fn load_audio_sinks(settings: &Settings) -> Vec<AudioDeviceCard> {
+/// What `pactl` says about the audio outputs, before matching with the settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PactlSinks {
+    /// The output of `pactl -f json list sinks`.
+    pub json: String,
+    /// The name of the default sink.
+    pub default_sink: Option<String>,
+}
+
+impl PactlSinks {
+    /// The audio outputs matched with the settings.
+    pub fn cards(&self, settings: &Settings) -> Vec<AudioDeviceCard> {
+        parse_audio_sinks(&self.json, self.default_sink.as_deref(), settings)
+    }
+}
+
+/// Asks `pactl` for the audio outputs. Blocking: never call it on the UI thread.
+pub fn query_audio_sinks() -> PactlSinks {
     let default_sink = std::process::Command::new("pactl")
         .args(["-f", "json", "info"])
         .output()
@@ -633,13 +649,13 @@ pub fn load_audio_sinks(settings: &Settings) -> Vec<AudioDeviceCard> {
             let info: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
             info["default_sink_name"].as_str().map(str::to_owned)
         });
-    let sinks_json = std::process::Command::new("pactl")
+    let json = std::process::Command::new("pactl")
         .args(["-f", "json", "list", "sinks"])
         .output()
         .ok()
         .and_then(|out| String::from_utf8(out.stdout).ok())
         .unwrap_or_default();
-    parse_audio_sinks(&sinks_json, default_sink.as_deref(), settings)
+    PactlSinks { json, default_sink }
 }
 
 /// A group of keyboard shortcuts shown on the shortcuts page.
