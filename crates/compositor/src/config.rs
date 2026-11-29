@@ -485,6 +485,13 @@ mod tests {
     }
 
     #[test]
+    fn the_gold_theme_is_read() {
+        let config = parse("theme = \"gold\"\n").unwrap();
+
+        assert_eq!(config.theme, Some(ThemeKind::Gold));
+    }
+
+    #[test]
     fn the_sections_of_the_dock_are_accepted_whatever_they_hold() {
         let config = parse(
             r#"
@@ -636,6 +643,7 @@ mod tests {
         use coquille_ipc::ThemeName;
 
         let changes = [
+            Change::Theme(ThemeName::Gold),
             Change::Theme(ThemeName::Dark),
             Change::ShellMode(ConfigShellMode::Spatial),
             Change::Accent(Some("#ff8800".into())),

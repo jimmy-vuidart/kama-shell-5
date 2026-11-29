@@ -131,11 +131,7 @@ pub fn parse(text: &str) -> Config {
         })
         .unwrap_or_default();
     Config {
-        theme: match text_of("theme") {
-            Some("dark") => Some(ThemeName::Dark),
-            Some("light") => Some(ThemeName::Light),
-            _ => None,
-        },
+        theme: text_of("theme").and_then(ThemeName::from_name),
         accent: text_of("accent").map(str::to_owned),
         places: settings.docks,
         pinned: names("drawer", "pinned").unwrap_or_else(|| favorites.clone()),

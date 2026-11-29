@@ -1,9 +1,11 @@
 //! Colors, fonts and the few shapes every view of the shell shares.
 
 use coquille_ipc::ThemeName;
+pub use coquille_theme::ThemeKind;
 use iced::font::{Family, Weight};
+use iced::gradient::Linear;
 use iced::widget::{button, container};
-use iced::{Background, Border, Color, Font, Shadow, Vector};
+use iced::{Background, Border, Color, Font, Gradient, Radians, Shadow, Vector};
 
 pub const FIGTREE: &[&[u8]] = &[
     include_bytes!("../assets/fonts/Figtree-Regular.ttf"),
@@ -33,6 +35,8 @@ pub const LEVEL: Color = Color::from_rgb8(0x3f, 0xb9, 0x50);
 /// The colors of a theme.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Palette {
+    pub kind: coquille_theme::ThemeKind,
+    /// Whether the theme is dark (dark or gold).
     pub dark: bool,
     pub accent: Color,
     /// The bar and its menu.
@@ -58,17 +62,62 @@ pub struct Palette {
     pub rim: Color,
     pub rim_bright: Color,
     pub shadow: Color,
+    /// Text and icons on an accent fill.
+    ink: Color,
+    /// Secondary text: between `text` and `muted`.
+    pub text_secondary: Color,
+    /// The brushed metal of the gold theme (`docs/nouveau_design/`).
+    pub metal: Option<Metal>,
+}
+
+/// The metal of a theme, in iced colors (see `coquille_theme::Metal`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Metal {
+    pub border_dim: Color,
+    pub border_mid: Color,
+    pub shine_peak: Color,
+    pub btn_shine_edge: Color,
+    pub btn_shine_core: Color,
+    pub active_shine_core: Color,
+    pub active_base: [Color; 2],
+    pub active_text: Color,
+    pub active_sub: Color,
+    pub active_border: Color,
+    pub accent_soft: Color,
+}
+
+fn to_iced(c: coquille_theme::Color) -> Color {
+    Color::from_rgba8(c.r, c.g, c.b, f32::from(c.a) / 255.0)
+}
+
+impl From<coquille_theme::Metal> for Metal {
+    fn from(metal: coquille_theme::Metal) -> Self {
+        Self {
+            border_dim: to_iced(metal.border_dim),
+            border_mid: to_iced(metal.border_mid),
+            shine_peak: to_iced(metal.shine_peak),
+            btn_shine_edge: to_iced(metal.btn_shine_edge),
+            btn_shine_core: to_iced(metal.btn_shine_core),
+            active_shine_core: to_iced(metal.active_shine_core),
+            active_base: metal.active_base.map(to_iced),
+            active_text: to_iced(metal.active_text),
+            active_sub: to_iced(metal.active_sub),
+            active_border: to_iced(metal.active_border),
+            accent_soft: to_iced(metal.accent_soft),
+        }
+    }
 }
 
 impl Palette {
+    /// The colors of `theme`, with the accent the user chose (ignored by
+    /// the gold theme, which imposes its own).
     pub fn new(theme: ThemeName, accent: Option<Color>) -> Self {
-        let kind = match theme {
-            ThemeName::Dark => coquille_theme::ThemeKind::Dark,
-            ThemeName::Light => coquille_theme::ThemeKind::Light,
-        };
+        let kind = coquille_theme::ThemeKind::from(theme);
         let tokens = coquille_theme::Tokens::new(kind);
-        let to_iced =
-            |c: coquille_theme::Color| Color::from_rgba8(c.r, c.g, c.b, f32::from(c.a) / 255.0);
+        let accent = match kind {
+            coquille_theme::ThemeKind::Gold => None,
+            _ => accent,
+        };
         let glass = to_iced(tokens.glass);
         let glass_strong = to_iced(tokens.glass_strong);
         let rim = to_iced(tokens.rim);
@@ -82,7 +131,8 @@ impl Palette {
         let scrim = to_iced(tokens.scrim);
         let shadow = to_iced(tokens.shadow);
         Self {
-            dark: kind == coquille_theme::ThemeKind::Dark,
+            kind,
+            dark: kind.is_dark(),
             accent: accent.unwrap_or_else(|| to_iced(tokens.accent)),
             bar: glass,
             bar_border: rim,
@@ -100,6 +150,11 @@ impl Palette {
             rim,
             rim_bright,
             shadow,
+            ink: to_iced(tokens.on_accent),
+            text_secondary: tokens
+                .metal
+                .map_or(text, |metal| to_iced(metal.text_secondary)),
+            metal: tokens.metal.map(Metal::from),
         }
     }
 
@@ -146,10 +201,88 @@ impl Palette {
 
     /// A color the accent can be read on.
     pub fn on_accent(&self) -> Color {
-        if self.dark {
-            Color::from_rgb8(0x0f, 0x12, 0x18)
-        } else {
-            Color::WHITE
+        self.ink
+    }
+
+    /// What fills an active or chosen element: brushed metal in a metallic
+    /// theme (one even surface, its only shine is the moving beam of
+    /// `crate::shine`), the accent elsewhere.
+    pub fn active_fill(&self) -> Background {
+        match self.metal {
+            Some(metal) => brushed(metal),
+            None => Background::Color(self.accent),
+        }
+    }
+
+    /// The edge of an active element: a light rim on metal, none elsewhere.
+    pub fn active_border(&self, radius: f32) -> Border {
+        Border {
+            color: self
+                .metal
+                .map_or(Color::TRANSPARENT, |metal| metal.active_border),
+            width: if self.metal.is_some() { 1.0 } else { 0.0 },
+            radius: radius.into(),
+        }
+    }
+
+    /// Text on an active element (see `active_fill`).
+    pub fn active_text(&self) -> Color {
+        self.metal.map_or(self.ink, |metal| metal.active_text)
+    }
+
+    /// Secondary text on an active element.
+    pub fn active_sub(&self) -> Color {
+        self.metal
+            .map_or(alpha(self.ink, 0.8), |metal| metal.active_sub)
+    }
+
+    /// The halo of a focused field: `accent_soft` on metal.
+    pub fn focus_halo(&self) -> Color {
+        self.metal
+            .map_or(alpha(self.accent, 0.35), |metal| metal.accent_soft)
+    }
+}
+
+/// Brushed metal: 135° from the edge tone to the middle one and back. (The
+/// fine brushing of the design, under 3 % alpha, is left out.)
+fn brushed(metal: Metal) -> Background {
+    let [edge, middle] = metal.active_base;
+    Background::Gradient(Gradient::Linear(
+        Linear::new(Radians(135f32.to_radians()))
+            .add_stop(0.0, edge)
+            .add_stop(0.5, middle)
+            .add_stop(1.0, edge),
+    ))
+}
+
+/// A container filled like an active element (see `Palette::active_fill`).
+pub fn active(palette: Palette, radius: f32) -> container::Style {
+    container::Style {
+        background: Some(palette.active_fill()),
+        border: palette.active_border(radius),
+        text_color: Some(palette.active_text()),
+        ..container::Style::default()
+    }
+}
+
+/// A button filled like an active element, a little lighter under the
+/// pointer.
+pub fn active_button(
+    palette: Palette,
+    radius: f32,
+) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        let background = match (palette.metal, hovered) {
+            (Some(_), _) => palette.active_fill(),
+            (None, true) => Background::Color(mix(palette.accent, Color::WHITE, 0.12)),
+            (None, false) => Background::Color(palette.accent),
+        };
+        button::Style {
+            background: Some(background),
+            border: palette.active_border(radius),
+            text_color: palette.active_text(),
+            ..button::Style::default()
         }
     }
 }
@@ -284,6 +417,32 @@ mod tests {
         let palette = Palette::new(ThemeName::Dark, accent);
 
         assert_eq!(palette.accent, Color::from_rgb8(0xff, 0x88, 0x00));
+    }
+
+    #[test]
+    fn the_gold_theme_keeps_its_gold_and_writes_dark_on_it() {
+        let gold = Palette::new(ThemeName::Gold, parse_color("#ff8800"));
+
+        assert!(gold.dark);
+        assert_eq!(gold.accent, Color::from_rgb8(0xf5, 0xc9, 0x6a));
+        assert_eq!(gold.on_accent(), Color::from_rgb8(0x14, 0x10, 0x09));
+        assert_eq!(gold.active_text(), Color::from_rgb8(0x14, 0x10, 0x09));
+        assert!(matches!(gold.active_fill(), Background::Gradient(_)));
+        assert!(gold.metal.is_some());
+    }
+
+    #[test]
+    fn the_plain_themes_fill_active_elements_with_the_accent() {
+        let dark = Palette::new(ThemeName::Dark, None);
+
+        assert_eq!(dark.active_fill(), Background::Color(dark.accent));
+        assert_eq!(dark.active_text(), dark.on_accent());
+        assert_eq!(dark.on_accent(), Color::from_rgb8(0x0f, 0x12, 0x18));
+        assert_eq!(
+            Palette::new(ThemeName::Light, None).on_accent(),
+            Color::WHITE
+        );
+        assert!(dark.metal.is_none());
     }
 
     #[test]

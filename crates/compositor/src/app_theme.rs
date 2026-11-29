@@ -52,8 +52,12 @@ impl AppTheme {
     pub fn start(initial: AppAppearance) -> Option<Self> {
         // Activate the GTK4 stylesheet synchronously before child applications
         // spawn so even the very first window launched sees coquille's theme.
-        if let Err(error) = coquille_apps::sync_gtk4_theme(initial.accent, initial.glass_blur, true)
-        {
+        if let Err(error) = coquille_apps::sync_gtk4_theme(
+            initial.kind.tokens(),
+            initial.accent,
+            initial.glass_blur,
+            true,
+        ) {
             warn!(%error, "cannot activate GTK4 theme at startup");
         }
 

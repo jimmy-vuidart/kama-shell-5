@@ -151,6 +151,7 @@ impl From<ThemeKind> for ThemeName {
         match kind {
             ThemeKind::Light => Self::Light,
             ThemeKind::Dark => Self::Dark,
+            ThemeKind::Gold => Self::Gold,
         }
     }
 }
@@ -160,6 +161,7 @@ impl From<ThemeName> for ThemeKind {
         match name {
             ThemeName::Light => Self::Light,
             ThemeName::Dark => Self::Dark,
+            ThemeName::Gold => Self::Gold,
         }
     }
 }

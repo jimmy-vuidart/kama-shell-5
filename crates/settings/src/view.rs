@@ -176,7 +176,8 @@ fn appearance<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
     let current = app.theme();
     let themes = row![
         theme_tile(ThemeName::Light, "Clair", current, custom, palette),
-        theme_tile(ThemeName::Dark, "Sombre", current, custom, palette)
+        theme_tile(ThemeName::Dark, "Sombre", current, custom, palette),
+        theme_tile(ThemeName::Gold, "Or métallique", current, custom, palette)
     ]
     .spacing(12);
     let theme = column![
@@ -185,27 +186,39 @@ fn appearance<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
     ]
     .spacing(12);
 
-    // The accent of the theme first, then the ones offered.
+    // The accent of the theme first, then the ones offered. The gold theme
+    // imposes its own: the choice stays, greyed, for the other themes.
+    let locked = current == ThemeName::Gold;
     let usual = Palette::new(current, None).accent;
-    let mut swatches: Row<'_, Message> =
-        row![usual_accent(usual, app.file.accent.is_none(), palette)]
-            .spacing(8)
-            .align_y(Alignment::Center);
+    let mut swatches: Row<'_, Message> = row![usual_accent(
+        usual,
+        locked || app.file.accent.is_none(),
+        locked,
+        palette
+    )]
+    .spacing(8)
+    .align_y(Alignment::Center);
     for accent in model::ACCENTS {
-        let chosen = app
-            .file
-            .accent
-            .as_deref()
-            .is_some_and(|set| set.eq_ignore_ascii_case(accent));
-        let change = Change::Accent(Some(accent.to_owned()));
+        let chosen = !locked
+            && app
+                .file
+                .accent
+                .as_deref()
+                .is_some_and(|set| set.eq_ignore_ascii_case(accent));
+        let change = (!locked).then(|| Change::Accent(Some(accent.to_owned())));
         if let Some(color) = parse_color(accent) {
+            let color = if locked {
+                style::alpha(color, 0.3)
+            } else {
+                color
+            };
             swatches = swatches.push(swatch(color, chosen, change, palette));
         }
     }
     let typed = &app.accent_text;
     let wrong = !typed.is_empty() && parse_color(typed).is_none();
     let field = text_input("#rrggbb", typed)
-        .on_input(Message::AccentText)
+        .on_input_maybe((!locked).then_some(Message::AccentText))
         .size(13)
         .font(style::MEDIUM)
         .width(104)
@@ -232,7 +245,11 @@ fn appearance<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
     let accent = column![
         words(
             "Couleur d'accent",
-            "L'anneau de la fenêtre active et les repères du dock.",
+            if locked {
+                "L'or est l'accent de ce thème."
+            } else {
+                "L'anneau de la fenêtre active et les repères du dock."
+            },
             palette
         ),
         row![swatches, space().width(Length::Fill), field].align_y(Alignment::Center)
@@ -475,10 +492,10 @@ fn theme_tile<'a>(
         });
     let dock = container(space().width(6).height(Length::Fill))
         .style(move |_| style::fill(style::alpha(look.muted, 0.45), 3.0));
-    let scene_bg = if look.dark {
-        Color::from_rgb8(0x18, 0x18, 0x1c)
-    } else {
-        style::alpha(look.block, 1.0)
+    let scene_bg = match look.kind {
+        style::ThemeKind::Gold => Color::from_rgb8(0x14, 0x10, 0x0b),
+        _ if look.dark => Color::from_rgb8(0x18, 0x18, 0x1c),
+        _ => style::alpha(look.block, 1.0),
     };
     let scene = container(row![dock, pane].spacing(6))
         .width(176)
@@ -515,7 +532,12 @@ fn theme_tile<'a>(
 }
 
 /// The choice that leaves the accent to the theme.
-fn usual_accent<'a>(color: Color, chosen: bool, palette: Palette) -> Element<'a, Message> {
+fn usual_accent<'a>(
+    color: Color,
+    chosen: bool,
+    locked: bool,
+    palette: Palette,
+) -> Element<'a, Message> {
     let dot = container(space().width(14).height(14)).style(move |_| style::fill(color, 7.0));
     let name = text("Celle du thème")
         .size(13)
@@ -525,7 +547,7 @@ fn usual_accent<'a>(color: Color, chosen: bool, palette: Palette) -> Element<'a,
     button(container(line).center_y(Length::Fill))
         .height(30)
         .padding(Padding::from([0.0, 12.0]))
-        .on_press(Message::Change(Change::Accent(None)))
+        .on_press_maybe((!locked).then_some(Message::Change(Change::Accent(None))))
         .style(move |_, status| {
             let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
             let line = match (chosen, hovered) {
@@ -550,7 +572,7 @@ fn usual_accent<'a>(color: Color, chosen: bool, palette: Palette) -> Element<'a,
 fn swatch<'a>(
     color: Color,
     chosen: bool,
-    change: Change,
+    change: Option<Change>,
     palette: Palette,
 ) -> Element<'a, Message> {
     let mark: Element<'a, Message> = if chosen {
@@ -562,7 +584,7 @@ fn swatch<'a>(
         .width(30)
         .height(30)
         .padding(0)
-        .on_press(Message::Change(change))
+        .on_press_maybe(change.map(Message::Change))
         .style(move |_, status| {
             let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
             let line = if chosen || hovered {

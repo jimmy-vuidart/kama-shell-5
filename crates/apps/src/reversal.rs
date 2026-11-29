@@ -46,7 +46,7 @@ pub fn icon_theme_for(kind: ThemeKind, accent: Color) -> String {
 /// brightness of the theme, else in the other one.
 fn choose(installed: &[String], kind: ThemeKind, accent: Color) -> Option<String> {
     let colors = by_nearness(accent);
-    let dark = kind == ThemeKind::Dark;
+    let dark = kind.is_dark();
     let names = |dark: bool| colors.iter().map(move |color| name(color, dark));
     names(dark)
         .chain(names(!dark))

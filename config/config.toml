@@ -6,12 +6,14 @@
 # Les réglages généraux viennent d'abord : en TOML, tout ce qui suit un titre
 # de section comme [outputs] appartient à cette section.
 
-# Thème des décorations et du dock : "light" ou "dark". La bascule « Thème
-# sombre » du centre de contrôle réécrit cette ligne.
+# Thème des décorations, du dock et des applis : "light" (clair), "dark"
+# (sombre) ou "gold" (or métallique, sombre pour les applis). La page
+# Apparence de « Paramètres » réécrit cette ligne.
 # theme = "light"
 
 # Couleur d'accent (anneau de la fenêtre active, dock), en #rrggbb ; par
-# défaut celle du thème : #5b63e6 en clair, #8f97ff en sombre.
+# défaut celle du thème : #5b63e6 en clair, #8f97ff en sombre. Le thème
+# "gold" impose son or (#f5c96a) et ignore ce réglage.
 # accent = "#5b63e6"
 
 # Terminal ouvert par Super+Entrée ; par défaut le premier trouvé parmi

@@ -217,13 +217,13 @@ struct Cli {
     /// Installe/met à jour le thème GTK4 de coquille dans
     /// `~/.local/share/coquille/gtk-4.0/coquille.css` (et l'active dans
     /// `~/.config/gtk-4.0/gtk.css` uniquement si la session courante est
-    /// coquille), puis quitte.
+    /// coquille), ainsi que le thème GTK 3 `Coquille-Gold`, puis quitte.
     #[arg(long)]
     install_gtk_theme: bool,
 
     /// Retire l'import du thème GTK4 de coquille dans
-    /// `~/.config/gtk-4.0/gtk.css` (isolation avec GNOME / Plasma), puis
-    /// quitte.
+    /// `~/.config/gtk-4.0/gtk.css` et remplace le thème GTK 3 `Coquille-Gold`
+    /// par un thème sombre (isolation avec GNOME / Plasma), puis quitte.
     #[arg(long)]
     cleanup_gtk_theme: bool,
 
@@ -256,12 +256,15 @@ fn main() -> anyhow::Result<()> {
     }
     if cli.cleanup_gtk_theme {
         coquille_apps::deactivate_gtk4_theme().context("cannot clean up GTK4 theme")?;
+        coquille_apps::forget_gold_gtk_theme();
         return Ok(());
     }
     if cli.install_gtk_theme {
         let activate = coquille_apps::running_in_coquille();
-        coquille_apps::sync_gtk4_theme(config.accent(), config.glass.blur, activate)
+        let kind = config.theme.unwrap_or(ThemeKind::Light).tokens();
+        coquille_apps::sync_gtk4_theme(kind, config.accent(), config.glass.blur, activate)
             .context("cannot install GTK4 theme")?;
+        coquille_apps::install_gold_gtk3_theme().context("cannot install the gold GTK 3 theme")?;
         return Ok(());
     }
     if cli.probe {

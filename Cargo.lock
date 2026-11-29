@@ -969,6 +969,7 @@ name = "coquille-ipc"
 version = "0.1.0"
 dependencies = [
  "coquille-model",
+ "coquille-theme",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

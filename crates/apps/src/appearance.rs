@@ -8,7 +8,8 @@
 use std::path::{Path, PathBuf};
 
 use coquille_theme::{
-    Color, Gtk4Options, ThemeKind, Tokens, nearest_gnome_accent_name, render_gtk4_css,
+    Color, Gtk4Options, ThemeKind, effective_accent, nearest_gnome_accent_name, render_gtk3_css,
+    render_gtk4_css,
 };
 
 use crate::catalog::data_directories;
@@ -19,6 +20,12 @@ const SCHEMA: &str = "org.gnome.desktop.interface";
 const ADW_GTK3: &str = "adw-gtk3";
 /// Built into GTK 3, in both brightnesses: always there.
 const ADWAITA: &str = "Adwaita";
+/// The GTK 3 theme of the gold theme, written by the session from its
+/// tokens (`render_gtk3_css`) under `$XDG_DATA_HOME/themes/`.
+pub const GOLD_GTK_THEME: &str = "Coquille-Gold";
+/// GTK's own dark Adwaita, imported by the gold theme without adw-gtk3.
+const ADWAITA_DARK_RESOURCE: &str =
+    "resource:///org/gtk/libgtk/theme/Adwaita/gtk-contained-dark.css";
 
 const MARKER_START: &str = "/* coquille:start */";
 const MARKER_END: &str = "/* coquille:end */";
@@ -26,15 +33,26 @@ const MARKER_END: &str = "/* coquille:end */";
 /// Tells the applications the theme of the shell. Blocking (it runs
 /// `gsettings` and writes files): to call off the compositor's thread.
 pub fn tell_applications(kind: ThemeKind, accent: Option<Color>, glass_blur: bool) {
-    let dark = kind == ThemeKind::Dark;
+    let dark = kind.is_dark();
     let scheme = if dark { "prefer-dark" } else { "prefer-light" };
     set_setting("color-scheme", scheme);
 
-    let effective_accent = accent.unwrap_or_else(|| Tokens::new(kind).accent);
+    let effective_accent = effective_accent(kind, accent);
     set_setting("accent-color", nearest_gnome_accent_name(effective_accent));
 
-    let current = get_setting("gtk-theme");
-    let gtk_theme = gtk_theme_for(current.as_deref(), dark, &|name| gtk_installed(name));
+    // Our own gold theme is not a choice of the user's to keep.
+    let current = get_setting("gtk-theme").filter(|name| name != GOLD_GTK_THEME);
+    let gtk_theme = if kind == ThemeKind::Gold {
+        match install_gold_gtk3_theme() {
+            Ok(()) => GOLD_GTK_THEME.to_owned(),
+            Err(error) => {
+                tracing::warn!(%error, "cannot write the gold GTK 3 theme");
+                gtk_theme_for(current.as_deref(), dark, &|name| gtk_installed(name))
+            }
+        }
+    } else {
+        gtk_theme_for(current.as_deref(), dark, &|name| gtk_installed(name))
+    };
     set_setting("gtk-theme", &gtk_theme);
 
     // An icon theme in two brightnesses follows the theme; any other one is
@@ -62,7 +80,7 @@ pub fn tell_applications(kind: ThemeKind, accent: Option<Color>, glass_blur: boo
         }
     }
 
-    if let Err(error) = sync_gtk4_theme(accent, glass_blur, true) {
+    if let Err(error) = sync_gtk4_theme(kind, accent, glass_blur, true) {
         tracing::warn!(%error, "cannot write GTK4 theme");
     }
 
@@ -81,7 +99,10 @@ pub fn tell_applications(kind: ThemeKind, accent: Option<Color>, glass_blur: boo
 /// also ensures `~/.config/gtk-4.0/gtk.css` imports it inside
 /// `/* coquille:start */ ... /* coquille:end */` markers (at the top of the
 /// file, as CSS requires for `@import`, preserving any user rules below).
+/// Its dark block is drawn in the colors of `kind` when it is a dark theme
+/// (gold: obsidian and gold), else in those of the dark theme.
 pub fn sync_gtk4_theme(
+    kind: ThemeKind,
     accent: Option<Color>,
     glass_blur: bool,
     activate: bool,
@@ -92,6 +113,11 @@ pub fn sync_gtk4_theme(
     let content = render_gtk4_css(Gtk4Options {
         accent,
         translucent: glass_blur,
+        dark: if kind.is_dark() {
+            kind
+        } else {
+            ThemeKind::Dark
+        },
     });
     write_atomic(&css_path, &content)?;
 
@@ -116,6 +142,69 @@ pub fn deactivate_gtk4_theme() -> std::io::Result<()> {
         return Ok(());
     };
     deactivate_import(&user_css)
+}
+
+/// Writes the GTK 3 theme of the gold theme, `Coquille-Gold`, over
+/// adw-gtk3-dark when it is installed (its colors bear libadwaita's names),
+/// else over GTK's own dark Adwaita.
+pub fn install_gold_gtk3_theme() -> std::io::Result<()> {
+    let directory = data_home()
+        .ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::NotFound, "HOME / XDG_DATA_HOME not set")
+        })?
+        .join("themes")
+        .join(GOLD_GTK_THEME);
+    let adw_gtk3 = theme_directories("themes", ".themes")
+        .into_iter()
+        .map(|themes| themes.join("adw-gtk3-dark/gtk-3.0/gtk.css"))
+        .find(|css| css.is_file());
+    let css = match &adw_gtk3 {
+        Some(base) => render_gtk3_css(ThemeKind::Gold, &file_uri(base), true),
+        None => render_gtk3_css(ThemeKind::Gold, ADWAITA_DARK_RESOURCE, false),
+    };
+    write_atomic(&directory.join("gtk-3.0/gtk.css"), &css)?;
+    write_atomic(&directory.join("index.theme"), GOLD_INDEX_THEME)
+}
+
+const GOLD_INDEX_THEME: &str = "[Desktop Entry]\n\
+Type=X-GNOME-Metatheme\n\
+Name=Coquille-Gold\n\
+Comment=Or métallique, généré par coquille\n\
+Encoding=UTF-8\n\
+\n\
+[X-GNOME-Metatheme]\n\
+GtkTheme=Coquille-Gold\n";
+
+/// Outside a coquille session (run by the autostart guard): the gold GTK 3
+/// theme would leak into GNOME or Plasma; a dark theme of the user's takes
+/// its place. Blocking (`gsettings`).
+pub fn forget_gold_gtk_theme() {
+    if get_setting("gtk-theme").as_deref() != Some(GOLD_GTK_THEME) {
+        return;
+    }
+    let replacement = gtk_theme_for(None, true, &|name| gtk_installed(name));
+    set_setting("gtk-theme", &replacement);
+    for version in ["gtk-3.0", "gtk-4.0"] {
+        if let Some(path) = config_home().map(|home| home.join(version).join("settings.ini")) {
+            let named_gold = std::fs::read_to_string(&path).is_ok_and(|text| names_gold(&text));
+            if named_gold {
+                if let Err(error) =
+                    write_settings_ini(&path, &[("gtk-theme-name", replacement.as_str())])
+                {
+                    tracing::warn!(path = %path.display(), %error, "cannot tell GTK the theme");
+                }
+            }
+        }
+    }
+}
+
+/// Whether a GTK `settings.ini` names the gold theme.
+fn names_gold(text: &str) -> bool {
+    text.lines().any(|line| {
+        line.split_once('=').is_some_and(|(key, value)| {
+            key.trim() == "gtk-theme-name" && value.trim() == GOLD_GTK_THEME
+        })
+    })
 }
 
 /// Whether the current environment belongs to a coquille desktop session.
@@ -532,6 +621,13 @@ mod tests {
         assert_eq!(with_import_block(&combined, uri), combined);
         // Removing restores exact user content.
         assert_eq!(without_import_block(&combined), user_css);
+    }
+
+    #[test]
+    fn the_gold_theme_is_found_in_settings_ini() {
+        assert!(names_gold("[Settings]\ngtk-theme-name = Coquille-Gold\n"));
+        assert!(names_gold("[Settings]\ngtk-theme-name=Coquille-Gold"));
+        assert!(!names_gold("[Settings]\ngtk-theme-name=adw-gtk3-dark\n"));
     }
 
     #[test]

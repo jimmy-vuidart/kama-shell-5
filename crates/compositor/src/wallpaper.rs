@@ -162,7 +162,8 @@ fn expand_path(path_str: &str) -> PathBuf {
 }
 
 /// Looks for default wallpapers in standard asset and data directories:
-/// `glass-dark-*` in the dark theme, falling back on the light `glass-*`.
+/// `glass-dark-*` in the dark theme, `gold-*` in the gold one, falling back
+/// on the darker ones then on the light `glass-*`.
 fn resolve_default_wallpaper(
     screen_size: Size,
     kind: ThemeKind,
@@ -170,6 +171,7 @@ fn resolve_default_wallpaper(
 ) -> Option<PathBuf> {
     let dirs = wallpaper_search_dirs();
     let prefixes: &[&str] = match kind {
+        ThemeKind::Gold => &["gold-", "glass-dark-", "glass-"],
         ThemeKind::Dark => &["glass-dark-", "glass-"],
         ThemeKind::Light => &["glass-"],
     };

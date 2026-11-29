@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use coquille_ipc::ThemeName;
-use coquille_theme::{Color as Rgb, ThemeKind, Tokens};
+use coquille_theme::{Color as Rgb, ThemeKind};
 pub use coquille_ui::glyph::{Glyph, glyph};
 use iced::widget::{container, image, space, stack, svg, text};
 use iced::{Color, ContentFit, Element, Length};
@@ -38,12 +38,11 @@ pub type IconStyle = (ThemeKind, Rgb);
 /// The style of a theme and an accent as the compositor tells them; an
 /// accent that is not a color is the one of the theme.
 pub fn style(theme: ThemeName, accent: &str) -> IconStyle {
-    let kind = match theme {
-        ThemeName::Light => ThemeKind::Light,
-        ThemeName::Dark => ThemeKind::Dark,
-    };
-    let accent = Rgb::parse(accent).unwrap_or(Tokens::new(kind).accent);
-    (kind, accent)
+    let kind = ThemeKind::from(theme);
+    (
+        kind,
+        coquille_theme::effective_accent(kind, Rgb::parse(accent)),
+    )
 }
 
 /// The icons of applications, found once per theme and accent, and kept.
@@ -192,10 +191,15 @@ mod tests {
     #[test]
     fn the_icons_follow_the_accent_of_the_theme_when_none_is_set() {
         let dark = style(ThemeName::Dark, "");
-        assert_eq!(dark, (ThemeKind::Dark, Tokens::new(ThemeKind::Dark).accent));
+        let theirs = coquille_theme::Tokens::new(ThemeKind::Dark).accent;
+        assert_eq!(dark, (ThemeKind::Dark, theirs));
 
         let chosen = style(ThemeName::Light, "#2f6fed");
         assert_eq!(chosen, (ThemeKind::Light, Rgb::rgb(0x2f_6f_ed)));
+
+        // Gold keeps its gold, and takes the dark icons.
+        let gold = style(ThemeName::Gold, "#2f6fed");
+        assert_eq!(gold, (ThemeKind::Gold, Rgb::rgb(0xf5_c9_6a)));
     }
 
     #[test]

@@ -24,6 +24,51 @@ pub enum ThemeName {
     #[default]
     Light,
     Dark,
+    /// « Or métallique ».
+    Gold,
+}
+
+impl ThemeName {
+    pub const ALL: [Self; 3] = [Self::Light, Self::Dark, Self::Gold];
+
+    /// The name written in `config.toml` (`theme = "gold"`).
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+            Self::Gold => "gold",
+        }
+    }
+
+    /// The theme a name of `config.toml` stands for.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|theme| theme.as_str() == name)
+    }
+
+    /// Whether applications, icons and wallpapers take their dark variant.
+    pub fn is_dark(self) -> bool {
+        coquille_theme::ThemeKind::from(self).is_dark()
+    }
+}
+
+impl From<ThemeName> for coquille_theme::ThemeKind {
+    fn from(name: ThemeName) -> Self {
+        match name {
+            ThemeName::Light => Self::Light,
+            ThemeName::Dark => Self::Dark,
+            ThemeName::Gold => Self::Gold,
+        }
+    }
+}
+
+impl From<coquille_theme::ThemeKind> for ThemeName {
+    fn from(kind: coquille_theme::ThemeKind) -> Self {
+        match kind {
+            coquille_theme::ThemeKind::Light => Self::Light,
+            coquille_theme::ThemeKind::Dark => Self::Dark,
+            coquille_theme::ThemeKind::Gold => Self::Gold,
+        }
+    }
 }
 
 /// Everything the shell shows of the compositor's state.
@@ -451,6 +496,18 @@ mod tests {
         assert!(MediaKey::VolumeDown.repeats());
         assert!(!MediaKey::Mute.repeats());
         assert!(!MediaKey::PlayPause.repeats());
+    }
+
+    #[test]
+    fn the_gold_theme_is_written_gold() {
+        let command = Command::SetTheme {
+            theme: ThemeName::Gold,
+        };
+        let line = encode(&command);
+        assert!(line.contains("\"theme\":\"gold\""), "{line}");
+        assert_eq!(decode::<Command>(&line).unwrap(), command);
+        assert!(ThemeName::Gold.is_dark());
+        assert!(!ThemeName::Light.is_dark());
     }
 
     #[test]

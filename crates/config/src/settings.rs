@@ -390,11 +390,9 @@ impl Settings {
             })
             .unwrap_or_default();
         Self {
-            theme: match text_of(&["theme"]).as_deref() {
-                Some("dark") => Some(ThemeName::Dark),
-                Some("light") => Some(ThemeName::Light),
-                _ => None,
-            },
+            theme: text_of(&["theme"])
+                .as_deref()
+                .and_then(ThemeName::from_name),
             accent: text_of(&["accent"]).filter(|accent| is_color(accent)),
             terminal: name_of(&["terminal"]),
             xwayland: switch(&["xwayland"]),
@@ -660,13 +658,7 @@ pub fn apply(text: &str, change: &Change) -> Option<String> {
         None => without(text, path),
     };
     match change {
-        Change::Theme(theme) => {
-            let name = match theme {
-                ThemeName::Light => "light",
-                ThemeName::Dark => "dark",
-            };
-            with_value(text, &["theme"], name.into())
-        }
+        Change::Theme(theme) => with_value(text, &["theme"], theme.as_str().into()),
         Change::Accent(accent) => {
             let accent = accent.clone().filter(|accent| is_color(accent));
             text_or_nothing(
@@ -1043,6 +1035,14 @@ mod tests {
             text.contains("# left = \"vertical\"\ncenter = \"horizontal\"\n# right = \"off\"\n")
         );
         assert!(text.starts_with("# Configuration de coquille"));
+    }
+
+    #[test]
+    fn every_theme_is_written_then_read_back() {
+        for theme in ThemeName::ALL {
+            let text = apply(SAMPLE, &Change::Theme(theme)).unwrap();
+            assert_eq!(Settings::parse(&text).theme, Some(theme), "{theme:?}");
+        }
     }
 
     #[test]

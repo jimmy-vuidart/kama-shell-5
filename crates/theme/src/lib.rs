@@ -4,12 +4,52 @@
 
 pub mod gtk4;
 
-pub use gtk4::{Gtk4Options, nearest_gnome_accent_name, render_gtk4_css};
+pub use gtk4::{Gtk4Options, nearest_gnome_accent_name, render_gtk3_css, render_gtk4_css};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ThemeKind {
     Light,
     Dark,
+    /// « Or métallique »: warm obsidian, smoked glass and brushed gold. A
+    /// dark theme for the applications.
+    Gold,
+}
+
+impl ThemeKind {
+    pub const ALL: [Self; 3] = [Self::Light, Self::Dark, Self::Gold];
+
+    /// Whether applications, icons and wallpapers take their dark variant.
+    pub const fn is_dark(self) -> bool {
+        matches!(self, Self::Dark | Self::Gold)
+    }
+}
+
+/// The accent a theme shows: the gold theme imposes its own (the theme *is*
+/// the accent); the others take the one the user chose, if any.
+pub const fn effective_accent(kind: ThemeKind, chosen: Option<Color>) -> Color {
+    match (kind, chosen) {
+        (ThemeKind::Gold, _) | (_, None) => Tokens::new(kind).accent,
+        (_, Some(chosen)) => chosen,
+    }
+}
+
+/// WCAG relative luminance of an opaque sRGB color, in `0.0..=1.0`.
+pub fn relative_luminance(color: Color) -> f32 {
+    let channel = |value: u8| {
+        let c = f32::from(value) / 255.0;
+        if c <= 0.039_28 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b)
+}
+
+/// WCAG contrast ratio between two opaque colors, from 1 to 21.
+pub fn contrast_ratio(a: Color, b: Color) -> f32 {
+    let (la, lb) = (relative_luminance(a), relative_luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
 }
 
 /// A straight (non-premultiplied) sRGB color with an alpha channel.
@@ -159,6 +199,61 @@ pub struct Tokens {
     pub button_hover: Color,
     /// Close button hover background.
     pub close_hover: Color,
+    /// Text and icons laid on an accent fill.
+    pub on_accent: Color,
+    /// The brushed metal of the gold theme; `None` for the plain themes.
+    pub metal: Option<Metal>,
+}
+
+/// The extra materials of a metallic theme (`docs/nouveau_design/`): edges
+/// lit by a specular shine that follows the pointer, active surfaces in
+/// brushed metal with dark text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Metal {
+    /// Secondary text, between `text` and `muted`.
+    pub text_secondary: Color,
+    /// The ends of a lit edge, far from the shine.
+    pub border_dim: Color,
+    /// A lit edge around the shine.
+    pub border_mid: Color,
+    /// The peak of the shine.
+    pub shine_peak: Color,
+    /// The faint glow under a lit edge.
+    pub bloom: Color,
+    /// The diagonal sheen of a button: its edges, then its core.
+    pub btn_shine_edge: Color,
+    pub btn_shine_core: Color,
+    /// The single beam across an active surface.
+    pub active_shine_core: Color,
+    /// An active surface: a 135° gradient from `active_base[0]` to
+    /// `active_base[1]` in the middle and back.
+    pub active_base: [Color; 2],
+    /// Text and secondary text on an active surface.
+    pub active_text: Color,
+    pub active_sub: Color,
+    /// The edge of an active surface.
+    pub active_border: Color,
+    /// The halo of a focused field.
+    pub accent_soft: Color,
+}
+
+impl Metal {
+    /// Brushed gold.
+    pub const GOLD: Self = Self {
+        text_secondary: Color::rgba(244, 234, 214, 219),
+        border_dim: Color::rgba(158, 111, 30, 87),
+        border_mid: Color::rgba(212, 164, 66, 158),
+        shine_peak: Color::rgb(0xff_f8_dc),
+        bloom: Color::rgba(245, 201, 106, 8),
+        btn_shine_edge: Color::rgba(245, 201, 106, 23),
+        btn_shine_core: Color::rgba(255, 248, 220, 61),
+        active_shine_core: Color::rgba(255, 250, 224, 189),
+        active_base: [Color::rgb(0xb5_85_2a), Color::rgb(0xcf_9f_3e)],
+        active_text: Color::rgb(0x14_10_09),
+        active_sub: Color::rgba(20, 16, 9, 199),
+        active_border: Color::rgba(255, 245, 212, 173),
+        accent_soft: Color::rgba(245, 201, 106, 51),
+    };
 }
 
 impl Tokens {
@@ -188,6 +283,8 @@ impl Tokens {
                     disabled: Color::rgb(0xb3_b9_c5),
                     button_hover: hover,
                     close_hover: Color::rgb(0xe5_48_4d),
+                    on_accent: Color::WHITE,
+                    metal: None,
                 }
             }
             ThemeKind::Dark => {
@@ -214,6 +311,38 @@ impl Tokens {
                     disabled: Color::rgb(0x50_54_60),
                     button_hover: hover,
                     close_hover: Color::rgb(0xe5_48_4d),
+                    on_accent: Color::rgb(0x0f_12_18),
+                    metal: None,
+                }
+            }
+            ThemeKind::Gold => {
+                // `docs/nouveau_design/specification_design_coquille.md`,
+                // § 2.2; shadows capped by the alpha rule.
+                let glass = Color::rgba(22, 18, 13, 189);
+                let hover = Color::rgba(255, 243, 196, 27);
+                Self {
+                    kind,
+                    backdrop: Color::rgb(0x0b_09_07),
+                    glass,
+                    glass_strong: Color::rgba(22, 18, 13, 235),
+                    glass_clear: Color::rgba(22, 18, 13, 77),
+                    rim: Color::rgba(212, 164, 66, 71),
+                    rim_bright: Color::rgba(212, 164, 66, 158),
+                    card: Color::rgba(255, 243, 196, 15),
+                    hover,
+                    separator: Color::rgba(255, 243, 196, 33),
+                    text: Color::rgb(0xfb_f7_ef),
+                    muted: Color::rgb(0x96_8a_73),
+                    shadow: Color::rgba(0, 0, 0, 45),
+                    scrim: Color::rgba(11, 9, 7, 45),
+                    accent: Color::rgb(0xf5_c9_6a),
+                    surface: Color::rgb(0x16_12_0d),
+                    titlebar: glass,
+                    disabled: Color::rgb(0x5a_50_40),
+                    button_hover: hover,
+                    close_hover: Color::rgb(0xe5_48_4d),
+                    on_accent: Color::rgb(0x14_10_09),
+                    metal: Some(Metal::GOLD),
                 }
             }
         }
@@ -231,8 +360,49 @@ mod tests {
     }
 
     #[test]
+    fn gold_is_a_dark_theme_with_its_own_metal() {
+        assert!(ThemeKind::Gold.is_dark());
+        assert!(ThemeKind::Dark.is_dark());
+        assert!(!ThemeKind::Light.is_dark());
+        assert_eq!(Tokens::new(ThemeKind::Gold).accent, Color::rgb(0xf5_c9_6a));
+        assert_eq!(Tokens::new(ThemeKind::Gold).metal, Some(Metal::GOLD));
+        assert_eq!(Tokens::new(ThemeKind::Light).metal, None);
+        assert_eq!(Tokens::new(ThemeKind::Dark).metal, None);
+    }
+
+    #[test]
+    fn gold_imposes_its_accent() {
+        let red = Some(Color::rgb(0xff_00_00));
+        assert_eq!(
+            effective_accent(ThemeKind::Gold, red),
+            Color::rgb(0xf5_c9_6a)
+        );
+        assert_eq!(
+            effective_accent(ThemeKind::Dark, red),
+            Color::rgb(0xff_00_00)
+        );
+        assert_eq!(
+            effective_accent(ThemeKind::Light, None),
+            Color::rgb(0x5b_63_e6)
+        );
+    }
+
+    #[test]
+    fn text_on_gold_is_readable() {
+        let metal = Metal::GOLD;
+        for base in metal.active_base {
+            let ratio = contrast_ratio(metal.active_text, base);
+            assert!(ratio >= 4.5, "active text on {base:?}: {ratio}");
+        }
+        let gold = Tokens::new(ThemeKind::Gold);
+        assert!(contrast_ratio(gold.on_accent, gold.accent) >= 7.0);
+        assert!(contrast_ratio(gold.text, gold.surface) >= 7.0);
+        assert!(contrast_ratio(gold.muted, gold.surface) >= 4.5);
+    }
+
+    #[test]
     fn alpha_rule_for_translucent_surfaces() {
-        for kind in [ThemeKind::Light, ThemeKind::Dark] {
+        for kind in ThemeKind::ALL {
             let tokens = Tokens::new(kind);
             // Scrim and shadows must stay under 0.18 alpha
             assert!(

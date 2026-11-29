@@ -9,7 +9,8 @@ mod icons;
 mod reversal;
 
 pub use appearance::{
-    deactivate_gtk4_theme, running_in_coquille, sync_gtk4_theme, tell_applications,
+    GOLD_GTK_THEME, deactivate_gtk4_theme, forget_gold_gtk_theme, install_gold_gtk3_theme,
+    running_in_coquille, sync_gtk4_theme, tell_applications,
 };
 pub use catalog::{
     App, AppAction, Catalog, command_of, data_directories, fingerprint, languages, parse_entry,

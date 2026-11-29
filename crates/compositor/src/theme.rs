@@ -1,4 +1,5 @@
-//! Light and dark colors of the shell chrome (see `docs/maquettes/`).
+//! Light, dark and gold colors of the shell chrome (see `docs/maquettes/`
+//! and `docs/nouveau_design/`).
 
 use clap::ValueEnum;
 
@@ -9,14 +10,28 @@ pub use coquille_theme::Color as Rgba;
 pub enum ThemeKind {
     Light,
     Dark,
+    Gold,
+}
+
+impl ThemeKind {
+    /// The kind of the pure tokens.
+    pub const fn tokens(self) -> coquille_theme::ThemeKind {
+        match self {
+            ThemeKind::Light => coquille_theme::ThemeKind::Light,
+            ThemeKind::Dark => coquille_theme::ThemeKind::Dark,
+            ThemeKind::Gold => coquille_theme::ThemeKind::Gold,
+        }
+    }
+
+    /// Whether applications, icons and wallpapers take their dark variant.
+    pub const fn is_dark(self) -> bool {
+        self.tokens().is_dark()
+    }
 }
 
 impl From<ThemeKind> for coquille_theme::ThemeKind {
     fn from(kind: ThemeKind) -> Self {
-        match kind {
-            ThemeKind::Light => coquille_theme::ThemeKind::Light,
-            ThemeKind::Dark => coquille_theme::ThemeKind::Dark,
-        }
+        kind.tokens()
     }
 }
 
@@ -50,15 +65,15 @@ pub struct Theme {
     pub card: Rgba,
     /// Soft shadows.
     pub shadow: Rgba,
+    /// Text laid on an accent fill.
+    pub on_accent: Rgba,
+    /// The brushed metal of the gold theme.
+    pub metal: Option<coquille_theme::Metal>,
 }
 
 impl Theme {
     pub const fn new(kind: ThemeKind) -> Self {
-        let theme_kind = match kind {
-            ThemeKind::Light => coquille_theme::ThemeKind::Light,
-            ThemeKind::Dark => coquille_theme::ThemeKind::Dark,
-        };
-        let tokens = coquille_theme::Tokens::new(theme_kind);
+        let tokens = coquille_theme::Tokens::new(kind.tokens());
         Self {
             kind,
             backdrop: tokens.backdrop,
@@ -77,12 +92,15 @@ impl Theme {
             rim: tokens.rim,
             card: tokens.card,
             shadow: tokens.shadow,
+            on_accent: tokens.on_accent,
+            metal: tokens.metal,
         }
     }
 
-    /// The same theme with the accent the user chose.
+    /// The same theme with the accent the user chose, unless the theme
+    /// imposes its own (gold).
     pub const fn with_accent(mut self, accent: Rgba) -> Self {
-        self.accent = accent;
+        self.accent = coquille_theme::effective_accent(self.kind.tokens(), Some(accent));
         self
     }
 }
@@ -111,6 +129,8 @@ mod tests {
 
     #[test]
     fn the_accent_of_a_theme_can_be_replaced() {
+        let gold = Theme::new(ThemeKind::Gold).with_accent(Rgba::rgb(0xff_00_00));
+        assert_eq!(gold.accent, Theme::new(ThemeKind::Gold).accent);
         let theme = Theme::new(ThemeKind::Dark).with_accent(Rgba::rgb(0xff_00_00));
 
         assert_eq!(theme.accent, Rgba::rgb(0xff_00_00));

@@ -1,5 +1,6 @@
 //! GTK4 and libadwaita CSS theme generated directly from coquille's design
-//! tokens (`Tokens`, `DANGER`, `LEVEL`).
+//! tokens (`Tokens`, `DANGER`, `LEVEL`), and the GTK 3 theme of the gold
+//! theme (« Coquille-Gold ») built from the same palette.
 //!
 //! Libadwaita 1.10+ ignores `gtk-theme-name` and `GTK_THEME`, but always loads
 //! `~/.config/gtk-4.0/gtk.css` at user priority on top of its built-in
@@ -8,7 +9,7 @@
 
 use std::fmt::Write;
 
-use crate::{Color, DANGER, LEVEL, ThemeKind, Tokens};
+use crate::{Color, DANGER, LEVEL, ThemeKind, Tokens, effective_accent, relative_luminance};
 
 /// Options controlling the generated GTK4 / libadwaita stylesheet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,6 +22,9 @@ pub struct Gtk4Options {
     /// Dual Kawase alpha mask threshold) so the compositor blurs behind them.
     /// When `false`, all surfaces are composited opaque.
     pub translucent: bool,
+    /// The theme of the dark block (`prefers-color-scheme: dark`): `Dark`,
+    /// or `Gold` while the gold theme is chosen (obsidian and gold).
+    pub dark: ThemeKind,
 }
 
 impl Default for Gtk4Options {
@@ -28,6 +32,7 @@ impl Default for Gtk4Options {
         Self {
             accent: None,
             translucent: true,
+            dark: ThemeKind::Dark,
         }
     }
 }
@@ -37,7 +42,12 @@ impl Default for Gtk4Options {
 /// from [`Tokens`].
 pub fn render_gtk4_css(options: Gtk4Options) -> String {
     let light = PaletteCss::new(ThemeKind::Light, options);
-    let dark = PaletteCss::new(ThemeKind::Dark, options);
+    let dark_kind = if options.dark.is_dark() {
+        options.dark
+    } else {
+        ThemeKind::Dark
+    };
+    let dark = PaletteCss::new(dark_kind, options);
 
     let mut css = String::with_capacity(8192);
     css.push_str(
@@ -65,6 +75,111 @@ pub fn render_gtk4_css(options: Gtk4Options) -> String {
     css.push_str(COMPONENT_RULES);
     css
 }
+
+/// The GTK 3 stylesheet of a theme: `base` (a `url()` target: adw-gtk3-dark,
+/// whose colors bear libadwaita's names, or GTK's own Adwaita) imported, then
+/// its named colors redefined with the palette of `kind`. With GTK's Adwaita,
+/// which paints with literal colors, a few rules repaint the main surfaces.
+/// Opaque: GTK 3 windows are not glass.
+pub fn render_gtk3_css(kind: ThemeKind, base: &str, adw_gtk3: bool) -> String {
+    let palette = PaletteCss::new(
+        kind,
+        Gtk4Options {
+            accent: None,
+            translucent: false,
+            dark: kind,
+        },
+    );
+    let mut css = String::with_capacity(4096);
+    css.push_str(
+        "/* Generated automatically by coquille from crates/theme.\n\
+         * Do not edit by hand: it is rewritten whenever the theme changes.\n\
+         */\n\n",
+    );
+    let _ = writeln!(css, "@import url(\"{base}\");\n");
+    for (name, color) in palette.define_pairs() {
+        let _ = writeln!(css, "@define-color {name} {};", fmt_color(color));
+    }
+    // GTK 3 has no oklab(): the accent as text is the accent itself.
+    let _ = writeln!(
+        css,
+        "@define-color accent_color {};",
+        fmt_color(palette.accent_bg)
+    );
+    let gtk3_names = [
+        ("theme_bg_color", palette.window_bg),
+        ("theme_fg_color", palette.window_fg),
+        ("theme_base_color", palette.view_bg),
+        ("theme_text_color", palette.view_fg),
+        ("theme_selected_bg_color", palette.accent_bg),
+        ("theme_selected_fg_color", palette.accent_fg),
+        ("theme_unfocused_bg_color", palette.window_bg),
+        ("theme_unfocused_base_color", palette.window_bg),
+        ("theme_unfocused_selected_bg_color", palette.accent_bg),
+        ("theme_unfocused_selected_fg_color", palette.accent_fg),
+        ("borders", palette.rim),
+        ("unfocused_borders", palette.separator),
+    ];
+    for (name, color) in gtk3_names {
+        let _ = writeln!(css, "@define-color {name} {};", fmt_color(color));
+    }
+    if !adw_gtk3 {
+        css.push_str(GTK3_ADWAITA_RULES);
+    }
+    css
+}
+
+/// Where GTK's own Adwaita paints with literal colors: its main surfaces,
+/// repainted with the named colors.
+const GTK3_ADWAITA_RULES: &str = r#"
+.background {
+  background-color: @window_bg_color;
+  color: @window_fg_color;
+}
+
+.view,
+treeview.view,
+textview text,
+iconview {
+  background-color: @view_bg_color;
+  color: @view_fg_color;
+}
+
+headerbar,
+.titlebar:not(headerbar) {
+  background: @headerbar_bg_color;
+  color: @headerbar_fg_color;
+  border-color: @headerbar_border_color;
+  box-shadow: none;
+}
+
+.sidebar,
+stacksidebar,
+placessidebar {
+  background-color: @sidebar_bg_color;
+  color: @sidebar_fg_color;
+}
+
+menu,
+.menu,
+.context-menu,
+popover.background {
+  background-color: @popover_bg_color;
+  color: @popover_fg_color;
+}
+
+*:selected,
+selection {
+  background-color: @accent_bg_color;
+  color: @accent_fg_color;
+}
+
+button.suggested-action {
+  background: @accent_bg_color;
+  color: @accent_fg_color;
+  border-color: @accent_bg_color;
+}
+"#;
 
 /// Closest GNOME `org.gnome.desktop.interface accent-color` enum value for an
 /// RGB color (`blue`, `teal`, `green`, `yellow`, `orange`, `red`, `pink`,
@@ -138,18 +253,6 @@ fn hue_distance(a: f32, b: f32) -> f32 {
     d.min(360.0 - d)
 }
 
-fn relative_luminance(c: Color) -> f32 {
-    let linear = |channel: u8| -> f32 {
-        let s = f32::from(channel) / 255.0;
-        if s <= 0.03928 {
-            s / 12.92
-        } else {
-            ((s + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
-}
-
 fn fmt_color(c: Color) -> String {
     if c.a == 0xff {
         c.hex()
@@ -210,8 +313,12 @@ struct PaletteCss {
 impl PaletteCss {
     fn new(kind: ThemeKind, options: Gtk4Options) -> Self {
         let tokens = Tokens::new(kind);
-        let accent_bg = options.accent.unwrap_or(tokens.accent);
-        let accent_fg = on_accent(accent_bg);
+        let accent_bg = effective_accent(kind, options.accent);
+        let accent_fg = if tokens.metal.is_some() {
+            tokens.on_accent
+        } else {
+            on_accent(accent_bg)
+        };
         let danger = Color::from_array(DANGER);
         let success = Color::from_array(LEVEL);
 
@@ -308,8 +415,13 @@ impl PaletteCss {
                     standalone_oklab: "min(l, 0.5) a b",
                 }
             }
-            ThemeKind::Dark => {
-                let view_opaque = Color::rgb(0x16_14_20);
+            ThemeKind::Dark | ThemeKind::Gold => {
+                let gold = kind == ThemeKind::Gold;
+                let view_opaque = if gold {
+                    Color::rgb(0x11_0e_0a)
+                } else {
+                    Color::rgb(0x16_14_20)
+                };
                 let header_opaque = blend_over(tokens.surface, tokens.glass_strong.with_alpha(96));
                 let sec_sidebar_opaque =
                     blend_over(tokens.backdrop, tokens.surface.with_alpha(150));
@@ -388,7 +500,11 @@ impl PaletteCss {
                     separator: tokens.separator,
                     hover: tokens.hover,
                     shadow: tokens.shadow,
-                    active_toggle_bg: Color::rgba(255, 255, 255, 42),
+                    active_toggle_bg: if gold {
+                        Color::rgba(255, 243, 196, 42)
+                    } else {
+                        Color::rgba(255, 255, 255, 42)
+                    },
                     active_toggle_fg: tokens.text,
                     muted: tokens.muted,
                     standalone_oklab: "max(l, 0.85) a b",
@@ -398,7 +514,19 @@ impl PaletteCss {
     }
 
     fn write_define_colors(&self, out: &mut String, indent: &str) {
-        let pairs = [
+        for (name, color) in self.define_pairs() {
+            let _ = writeln!(out, "{indent}@define-color {name} {};", fmt_color(color));
+        }
+        let _ = writeln!(
+            out,
+            "{indent}@define-color accent_color oklab(from @accent_bg_color {});",
+            self.standalone_oklab
+        );
+    }
+
+    /// libadwaita's named colors, as `@define-color` gives them.
+    fn define_pairs(&self) -> [(&'static str, Color); 41] {
+        [
             ("accent_bg_color", self.accent_bg),
             ("accent_fg_color", self.accent_fg),
             ("destructive_bg_color", self.destructive_bg),
@@ -443,15 +571,7 @@ impl PaletteCss {
             ("thumbnail_bg_color", self.thumbnail_bg),
             ("thumbnail_fg_color", self.window_fg),
             ("shade_color", self.shade),
-        ];
-        for (name, color) in pairs {
-            let _ = writeln!(out, "{indent}@define-color {name} {};", fmt_color(color));
-        }
-        let _ = writeln!(
-            out,
-            "{indent}@define-color accent_color oklab(from @accent_bg_color {});",
-            self.standalone_oklab
-        );
+        ]
     }
 
     fn write_root_vars(&self, out: &mut String, indent: &str) {
@@ -678,6 +798,7 @@ mod tests {
         let css = render_gtk4_css(Gtk4Options {
             accent: Some(custom),
             translucent: true,
+            dark: ThemeKind::Dark,
         });
         assert!(css.contains("--accent-bg-color: #2f9e63;"));
         assert!(!css.contains("#5b63e6"));
@@ -689,6 +810,7 @@ mod tests {
         let css = render_gtk4_css(Gtk4Options {
             accent: None,
             translucent: true,
+            dark: ThemeKind::Dark,
         });
         assert!(css.contains("--sidebar-bg-color: rgba("));
         assert!(css.contains("--headerbar-bg-color: rgba("));
@@ -698,9 +820,53 @@ mod tests {
         let opaque = render_gtk4_css(Gtk4Options {
             accent: None,
             translucent: false,
+            dark: ThemeKind::Dark,
         });
         assert!(opaque.contains("--sidebar-bg-color: #"));
         assert!(opaque.contains("--window-bg-color: #"));
+    }
+
+    #[test]
+    fn the_gold_theme_paints_the_dark_block_in_obsidian_and_gold() {
+        let css = render_gtk4_css(Gtk4Options {
+            accent: Some(Color::rgb(0x2f_9e_63)),
+            translucent: true,
+            dark: ThemeKind::Gold,
+        });
+        let (light, dark) = css
+            .split_once("@media (prefers-color-scheme: dark)")
+            .unwrap();
+        // The light block keeps the accent the user chose; gold imposes its own.
+        assert!(light.contains("--accent-bg-color: #2f9e63;"));
+        assert!(dark.contains("--accent-bg-color: #f5c96a;"));
+        assert!(dark.contains("--accent-fg-color: #141009;"));
+        assert!(dark.contains("--view-bg-color: rgba(17, 14, 10"));
+        assert!(!dark.contains("#8f97ff"));
+    }
+
+    #[test]
+    fn the_gold_gtk3_theme_redefines_the_named_colors_over_its_base() {
+        let base = "file:///usr/share/themes/adw-gtk3-dark/gtk-3.0/gtk.css";
+        let css = render_gtk3_css(ThemeKind::Gold, base, true);
+        assert!(css.contains(&format!("@import url(\"{base}\");")));
+        for name in [
+            "window_bg_color",
+            "view_bg_color",
+            "headerbar_bg_color",
+            "theme_selected_bg_color",
+            "borders",
+        ] {
+            assert!(css.contains(&format!("@define-color {name} ")), "{name}");
+        }
+        assert!(css.contains("@define-color accent_bg_color #f5c96a;"));
+        assert!(css.contains("@define-color accent_fg_color #141009;"));
+        // GTK 3 knows neither oklab() nor translucent windows.
+        assert!(!css.contains("oklab"));
+        assert!(css.contains("@define-color window_bg_color #"));
+        assert!(!css.contains(".background {"));
+
+        let fallback = render_gtk3_css(ThemeKind::Gold, "resource:///x.css", false);
+        assert!(fallback.contains(".background {"));
     }
 
     #[test]

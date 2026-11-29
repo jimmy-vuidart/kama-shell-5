@@ -1664,9 +1664,10 @@ impl App {
     }
 
     pub fn iced_theme(&self) -> iced::Theme {
-        match self.theme() {
-            ThemeName::Light => iced::Theme::Light,
-            ThemeName::Dark => iced::Theme::Dark,
+        if self.theme().is_dark() {
+            iced::Theme::Dark
+        } else {
+            iced::Theme::Light
         }
     }
 }

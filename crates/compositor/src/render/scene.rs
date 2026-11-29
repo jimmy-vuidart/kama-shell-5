@@ -1133,6 +1133,8 @@ pub fn build(
     let specular = match theme.kind {
         crate::theme::ThemeKind::Light => 0.75,
         crate::theme::ThemeKind::Dark => 0.4,
+        // A gold edge, lit like brushed metal.
+        crate::theme::ThemeKind::Gold => 0.6,
     };
 
     if !freeze.is_empty() {
