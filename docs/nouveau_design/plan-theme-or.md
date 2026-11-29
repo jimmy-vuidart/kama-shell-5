@@ -295,6 +295,9 @@ Il lui faut en plus son propre thème GTK, teinté or et obsidienne :
 
 ### 7. Fond d'écran obsidienne
 
+*Remplacé ensuite à ta demande : la scène des fonds clair et sombre, en
+plaques d'or brossé (voir la spécification).*
+
 `scripts/wallpaper.py` reçoit une variante `gold` :
 
 - dégradé radial `--bg-grad` ;

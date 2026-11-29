@@ -506,7 +506,7 @@ mod tests {
     }
 
     #[test]
-    fn the_gold_theme_finds_the_obsidian() {
+    fn the_gold_theme_finds_the_sheets_of_gold() {
         let auto = WallpaperDefinition::Auto;
         for (w, h) in [(3440, 1440), (1920, 1080), (3840, 2160)] {
             let path = resolve_default_wallpaper(Size::new(w, h), ThemeKind::Gold, auto).unwrap();

@@ -8,9 +8,8 @@ and the warm obsidian of the gold theme.
 
 Each size is drawn three times: `glass-WxH.png` for the light theme,
 `glass-dark-WxH.png`, the same scene at night, for the dark one, and
-`gold-WxH.png` for the gold one: the background of the new design
-(`docs/nouveau_design/`), a radial warm gradient, three blurred gold orbs at
-rest and a fine 44 px grid fading out towards the edges.
+`gold-WxH.png` for the gold one: the same panes, as sheets of brushed gold
+rising over the warm obsidian of the new design (`docs/nouveau_design/`).
 
 Everything is computed per pixel from the distance to each pane, in floating
 point, and dithered at the end: no banding, and any size is as sharp as any
@@ -162,7 +161,10 @@ def sky(scheme, width, height, px, py):
     return mix(image, rgb(deep), (amount * corner)[..., None])
 
 
-def draw_pane(image, scheme, pane, tint, width, height, px, py):
+def pane_frame(pane, width, height, px, py):
+    """Where each pixel stands with respect to a pane: in the frame of its
+    square (`lx`, `ly`), its signed distance to the rounded edge (`dist`,
+    negative inside), how far below the tip (`drop`, in image heights)."""
     side = SIDE * height
     radius = pane["round"] * height
     turn = math.radians(pane["turn"])
@@ -188,6 +190,11 @@ def draw_pane(image, scheme, pane, tint, width, height, px, py):
 
     # How far below the tip, in image heights.
     drop = (reach - (dx * tip[0] + dy * tip[1])) / height
+    return side, lx, ly, dist, drop
+
+
+def draw_pane(image, scheme, pane, tint, width, height, px, py):
+    side, lx, ly, dist, drop = pane_frame(pane, width, height, px, py)
     unit = height / 1440  # one pixel of the reference size
 
     # What the glass lets through: what is behind it, out of focus.
@@ -242,65 +249,101 @@ def render(scheme, width, height, seed=7):
     return Image.fromarray(pixels, "RGB")
 
 
-# The gold theme (`docs/nouveau_design/specification_design_coquille.md`, § 2.2
-# and § 4), laid out as the prototype at 1080 px high. Orbs: where their box
-# is (left, top, as fractions of the image or pixels from an edge), its size,
-# their colour and opacity.
+# The gold theme: the same scene, but the panes are sheets of brushed gold
+# rising over warm obsidian (`docs/nouveau_design/`).
+#   sky      obsidian, as the radial gradient of the design (centre, stops)
+#   glow     the warm glow low in the middle, and how strong
+#   metals   for each sheet, the gold at its tip, then lower down
+#   shadow   what a sheet casts on what is behind it, and how dark
+#   shine    the light the metal catches: its colour, and the brightest one
 GOLD = dict(
-    grad=[(0.0, "#241b11"), (0.52, "#14100b"), (1.0, "#0b0907")],
-    grid=("#f5c96a", 0.048),
-    orbs=[
-        dict(left=("frac", 0.16), top=("px", -130), w=620, h=440, color="#f5c96a", alpha=0.19),
-        dict(right=("frac", 0.08), bottom=("px", -140), w=580, h=460, color="#b8862b", alpha=0.15),
-        dict(right=("frac", 0.22), top=("frac", 0.34), w=460, h=360, color="#fff3c4", alpha=0.10),
+    sky=[(0.0, "#241b11"), (0.52, "#14100b"), (1.0, "#0b0907")],
+    glow=("#3a2a12", 0.55),
+    metals=[
+        ("#6e4e18", "#22180a"),
+        ("#94692a", "#2e210c"),
+        ("#84602a", "#281c0a"),
+        ("#a2772f", "#33240d"),
+        ("#b5873a", "#3a2a0f"),
+        ("#7c5920", "#24190a"),
+        ("#c08f40", "#402e10"),
+        ("#ab7e34", "#38280e"),
+        ("#c99a4a", "#463312"),
     ],
-    blur=92,
+    shadow=("#050403", 0.55),
+    shine=("#f5c96a", "#fff8dc"),
 )
+
+
+def gold_sky(width, height, px, py):
+    # radial-gradient(ellipse 92% 72% at 52% 0%, …), as the design.
+    d = np.sqrt(((px - 0.52 * width) / (0.92 * width)) ** 2 + (py / (0.72 * height)) ** 2)
+    stops = np.array([t for t, _ in GOLD["sky"]], dtype=np.float32)
+    colours = np.stack([rgb(c) for _, c in GOLD["sky"]])
+    image = np.stack([np.interp(d, stops, colours[:, k]) for k in range(3)], axis=-1)
+    image = image.astype(np.float32)
+    u, v = px / width, py / height
+    glow, amount = GOLD["glow"]
+    spot = np.exp(-(((u - 0.52) / 0.38) ** 2 + ((v - 1.02) / 0.42) ** 2))
+    return mix(image, rgb(glow), (amount * spot)[..., None])
+
+
+def draw_metal(image, pane, metal, index, width, height, px, py, rng):
+    side, lx, ly, dist, drop = pane_frame(pane, width, height, px, py)
+    unit = height / 1440
+
+    # The sheet darkens what it stands in front of, more than glass.
+    shadow, darkness = GOLD["shadow"]
+    shade = darkness * np.exp(-((np.maximum(dist, 0.0) / (70 * unit)) ** 2))
+    shade *= 1.0 - smoothstep(0.6, 1.4, drop)
+    image = mix(image, rgb(shadow), shade[..., None])
+
+    # The gold itself: brighter at the tip, deeper further down.
+    tip_colour, foot_colour = (rgb(c) for c in metal)
+    depth = 1.0 - smoothstep(0.0, 0.6, drop)
+    gold = mix(foot_colour, tip_colour, depth[..., None])
+    # Turned away from the light, its right side darkens.
+    away = smoothstep(0.15, 1.1, (lx + side / 2) / height)
+    gold = mix(gold, rgb("#120c05"), (0.45 * away)[..., None])
+
+    # Brushed: fine streaks along the sheet's long side, each a little
+    # lighter or darker, blurred along the stroke.
+    streaks = rng.normal(0.0, 1.0, 8192).astype(np.float32)
+    streaks = np.convolve(streaks, np.ones(3, dtype=np.float32) / 3, mode="same")
+    across = ((ly + side) / max(unit, 0.5)).astype(np.int64) % streaks.size
+    gold = gold * (1.0 + 0.045 * streaks[across])[..., None]
+
+    # Satin: a broad soft sheen across the sheet, at a place of its own, and
+    # the light from the top left grazing its steep side.
+    shine, peak = (rgb(c) for c in GOLD["shine"])
+    band_at = 0.16 + 0.05 * (index % 3)
+    band = 0.34 * np.exp(-(((drop - band_at) / 0.09) ** 2))
+    from_left = lx + side / 2
+    graze = 0.36 * np.exp(-from_left / (150 * unit)) * (1.0 - smoothstep(0.1, 1.0, drop))
+    gold = mix(gold, shine, np.clip(band + graze, 0.0, 1.0)[..., None])
+
+    # A bevel: a dark crease just inside the edge, then the bright edge.
+    crease = 0.35 * np.exp(-(((dist + 5 * unit) / (3 * unit)) ** 2))
+    gold = mix(gold, rgb("#1a1208"), crease[..., None])
+    line_width = 1.8 * unit
+    line = np.clip(1.0 - np.abs(dist + line_width / 2) / (line_width / 2 + 0.5), 0.0, 1.0)
+    line *= mix(0.35, 1.0, 1.0 - smoothstep(0.0, 0.9, drop))
+    gold = mix(gold, peak, line[..., None])
+
+    cover = np.clip(0.5 - dist, 0.0, 1.0)
+    return mix(image, gold, cover[..., None])
 
 
 def render_gold(width, height, seed=7):
     py, px = np.mgrid[0:height, 0:width].astype(np.float32)
     px += 0.5
     py += 0.5
-    # The prototype is 1080 px high; a 4K screen shows it at 200 %.
-    unit = height / 1080
-    logical = 2 if height >= 2000 else 1
-
-    # radial-gradient(ellipse 92% 72% at 52% 0%, …)
-    d = np.sqrt(((px - 0.52 * width) / (0.92 * width)) ** 2 + (py / (0.72 * height)) ** 2)
-    stops = np.array([t for t, _ in GOLD["grad"]], dtype=np.float32)
-    colours = np.stack([rgb(c) for _, c in GOLD["grad"]])
-    image = np.stack(
-        [np.interp(d, stops, colours[:, k]) for k in range(3)], axis=-1
-    ).astype(np.float32)
-
-    # The grid: 1 px lines every 44 px, under a radial mask.
-    step = 44 * logical
-    line = ((px % step) < logical) | ((py % step) < logical)
-    m = np.sqrt(((px - 0.52 * width) / (0.88 * width)) ** 2 + ((py - 0.42 * height) / (0.82 * height)) ** 2)
-    mask = 1.0 - smoothstep(0.36, 1.0, m)
-    grid_colour, grid_alpha = GOLD["grid"]
-    a = (line * grid_alpha * mask)[:, :, None]
-    image = mix(image, rgb(grid_colour), a)
-
-    # The orbs, at rest, very blurred.
-    def place(spec, side, size, extent):
-        kind, value = spec
-        offset = value * extent if kind == "frac" else value * unit
-        return offset if side in ("left", "top") else extent - offset - size
-
-    for orb in GOLD["orbs"]:
-        w, h = orb["w"] * unit, orb["h"] * unit
-        horizontal = "left" if "left" in orb else "right"
-        vertical = "top" if "top" in orb else "bottom"
-        x0 = place(orb[horizontal], horizontal, w, width)
-        y0 = place(orb[vertical], vertical, h, height)
-        inside = ((px - (x0 + w / 2)) / (w / 2)) ** 2 + ((py - (y0 + h / 2)) / (h / 2)) ** 2 <= 1.0
-        shape = np.repeat(inside.astype(np.float32)[:, :, None], 3, axis=2)
-        soft = blur(shape, GOLD["blur"] * unit)[:, :, :1]
-        image = mix(image, rgb(orb["color"]), np.clip(soft, 0.0, 1.0) * orb["alpha"])
-
     rng = np.random.default_rng(seed)
+
+    image = gold_sky(width, height, px, py)
+    for index, (pane, metal) in enumerate(zip(PANES, GOLD["metals"], strict=True)):
+        image = draw_metal(image, pane, metal, index, width, height, px, py, rng)
+
     noise = rng.random(image.shape, dtype=np.float32) - rng.random(image.shape, dtype=np.float32)
     pixels = np.clip(image * 255.0 + noise, 0.0, 255.0).round().astype(np.uint8)
     return Image.fromarray(pixels, "RGB")
