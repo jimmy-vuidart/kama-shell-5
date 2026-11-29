@@ -90,13 +90,13 @@ pub fn liquid_uniform(size: Size<i32, Physical>, radius: f32, specular: f32) -> 
     [bezel, bezel * 1.2, specular, LIQUID_LIFT]
 }
 
-/// Clamp blur strength to 1..=5.
 /// Full damage of an element placed at `geometry`: Smithay wants it relative
 /// to the element, so only the size counts.
 fn element_damage(geometry: Rectangle<i32, Physical>) -> Rectangle<i32, Physical> {
     Rectangle::from_size(geometry.size)
 }
 
+/// Clamp blur strength to 1..=5.
 pub fn clamp_strength(strength: u8) -> u8 {
     strength.clamp(1, 5)
 }
