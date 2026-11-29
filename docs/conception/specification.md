@@ -45,6 +45,8 @@ Toutes les séparations se règlent (`Super + glisser` sur la séparation ; chaq
 5. *Supprimée* : l'échange avec le centre (bouton ⇄, `Mod+C`), jugé inutile à l'usage. « Au centre », qui en restait dans la barre de rangement, est parti avec elle.
 6. **Instantanés optionnels** : mémoriser la disposition actuelle des trois écrans, la restaurer. Rien n'oblige à préparer quoi que ce soit. *Concept conservé, pas encore réalisé : sa forme reste à définir.*
 7. Si je lance une appli alors qu'un jeu est ancré au centre, elle s'ouvre en flottant sur **l'écran latéral utilisé en dernier**, jamais devant le jeu.
+   **Exception : une fenêtre que le jeu ouvre lui-même** (même application que la fenêtre ancrée : page web d'un gacha, actualités d'un lanceur) fait partie du jeu : elle s'ouvre en flottant **par-dessus le jeu, sur son écran**, avec le clavier, comme une fenêtre amenée depuis le dock ; un clic dans le jeu le remet devant (modèle : `Desk::open_window`, y compris en mode spatial).
+   **Un jeu ne change jamais d'écran par un geste du shell** : ni téléportation depuis le dock, ni dépôt de la barre de titre sur un autre écran, qu'il soit ancré ou fenêtré (application `steam_app_*`). Seul le jeu lui-même peut demander un autre écran pour son plein écran (modèle : `Desk::move_to_screen`, `Desk::screen_drop_zones`).
 
 ### Mode jeu (« écran ancré »)
 

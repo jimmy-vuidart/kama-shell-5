@@ -33,6 +33,8 @@ pub enum ModelError {
     Anchored(OutputId),
     #[error("window {0:?} is not floating")]
     NotFloating(WindowId),
+    #[error("window {0:?} is a game: it stays on its screen")]
+    Game(WindowId),
 }
 
 /// Where a window lives.
@@ -402,59 +404,80 @@ impl Desk {
             let is_center = |screen: &Screen| screen.role() == OutputRole::Center;
             self.screens.iter().position(is_center)
         };
+        // A window the game being played opens itself (a web page of a
+        // gacha, a launcher's news) belongs to it: it floats over the game,
+        // on its screen, instead of being sent to a side screen.
+        let companion = match (&app, asked, request.parent) {
+            (Some(app), None, None) => self.anchoring_window_of(app),
+            _ => None,
+        };
         let wanted = asked.or_else(|| is_game.then(center).flatten());
 
         // A dialog has the name of its application, never its place.
         let remembered = app.as_ref().and_then(|app| self.memory.get(app));
-        let remembered =
-            remembered.filter(|_| !self.spatial && wanted.is_none() && request.parent.is_none());
-        let placement = match remembered.and_then(|place| self.remembered_target(place)) {
-            Some(Target::Slot { screen, slot }) => {
-                // Another window of the same application: the new one opens
-                // next to it while there is room.
-                let next_to = |stack: &TabStack| {
-                    let app = app.as_ref();
-                    stack.windows().iter().any(|window| {
-                        let other = self.windows.get(window).and_then(|r| r.app.as_ref());
-                        other.is_some_and(|other| app.is_some_and(|app| other.same_app(app)))
-                    })
-                };
-                let shown = &self.screens[screen];
-                let beside = shown.has_room() && shown.slots().get(slot).is_some_and(next_to);
-                let slot = self.put_back(screen, id, slot + usize::from(beside), true);
-                Placement::Slot(SlotId::new(self.screens[screen].id(), slot))
+        let remembered = remembered.filter(|_| {
+            !self.spatial && wanted.is_none() && request.parent.is_none() && companion.is_none()
+        });
+        let target = remembered.and_then(|place| self.remembered_target(place));
+        let placement = if let Some(game) = companion {
+            let (screen, _) = self.locate(game).ok_or(ModelError::UnknownWindow(game))?;
+            let rect = self.opening_rect_over(screen, request.preferred_size, Some(game));
+            let screen = &mut self.screens[screen];
+            screen.push_floating(id, rect);
+            self.over_game.push(id);
+            Placement::Floating {
+                output: screen.id(),
+                rect,
             }
-            // Shown at once, even while a game keeps the focus elsewhere.
-            Some(Target::Maximized { screen, back }) => {
-                let origin = match back {
-                    Some(index) => Origin::Slot { index, alone: true },
-                    None => Origin::Floating(self.opening_rect(screen, request.preferred_size)),
-                };
-                let screen = &mut self.screens[screen];
-                screen.maximized_mut().push(id);
-                screen.set_covered(true);
-                self.restore.insert(id, origin);
-                Placement::Maximized(screen.id())
-            }
-            None => {
-                let free = wanted.filter(|screen| self.screens[*screen].anchored().is_none());
-                let screen = free.unwrap_or_else(|| self.floating_screen(cursor));
-                if self.spatial && request.parent.is_none() {
-                    let origin =
-                        Origin::Floating(self.opening_rect(screen, request.preferred_size));
+        } else {
+            match target {
+                Some(Target::Slot { screen, slot }) => {
+                    // Another window of the same application: the new one opens
+                    // next to it while there is room.
+                    let next_to = |stack: &TabStack| {
+                        let app = app.as_ref();
+                        stack.windows().iter().any(|window| {
+                            let other = self.windows.get(window).and_then(|r| r.app.as_ref());
+                            other.is_some_and(|other| app.is_some_and(|app| other.same_app(app)))
+                        })
+                    };
+                    let shown = &self.screens[screen];
+                    let beside = shown.has_room() && shown.slots().get(slot).is_some_and(next_to);
+                    let slot = self.put_back(screen, id, slot + usize::from(beside), true);
+                    Placement::Slot(SlotId::new(self.screens[screen].id(), slot))
+                }
+                // Shown at once, even while a game keeps the focus elsewhere.
+                Some(Target::Maximized { screen, back }) => {
+                    let origin = match back {
+                        Some(index) => Origin::Slot { index, alone: true },
+                        None => Origin::Floating(self.opening_rect(screen, request.preferred_size)),
+                    };
                     let screen = &mut self.screens[screen];
                     screen.maximized_mut().push(id);
                     screen.set_covered(true);
                     self.restore.insert(id, origin);
                     Placement::Maximized(screen.id())
-                } else {
-                    let rect =
-                        self.opening_rect_over(screen, request.preferred_size, request.parent);
-                    let screen = &mut self.screens[screen];
-                    screen.push_floating(id, rect);
-                    Placement::Floating {
-                        output: screen.id(),
-                        rect,
+                }
+                None => {
+                    let free = wanted.filter(|screen| self.screens[*screen].anchored().is_none());
+                    let screen = free.unwrap_or_else(|| self.floating_screen(cursor));
+                    if self.spatial && request.parent.is_none() {
+                        let origin =
+                            Origin::Floating(self.opening_rect(screen, request.preferred_size));
+                        let screen = &mut self.screens[screen];
+                        screen.maximized_mut().push(id);
+                        screen.set_covered(true);
+                        self.restore.insert(id, origin);
+                        Placement::Maximized(screen.id())
+                    } else {
+                        let rect =
+                            self.opening_rect_over(screen, request.preferred_size, request.parent);
+                        let screen = &mut self.screens[screen];
+                        screen.push_floating(id, rect);
+                        Placement::Floating {
+                            output: screen.id(),
+                            rect,
+                        }
                     }
                 }
             }
@@ -468,6 +491,7 @@ impl Desk {
                 own_titlebar: false,
             },
         );
+        let game = game.filter(|_| companion.is_none());
         match game.and_then(|game| self.focus_order.iter().position(|id| *id == game)) {
             // Shown where it opened, right behind the game in the focus order.
             Some(rank) => self.focus_order.insert(rank, id),
@@ -877,6 +901,9 @@ impl Desk {
         if src_idx == dst_idx {
             return self.bring(id);
         }
+        if self.stays_put(id) {
+            return Err(ModelError::Game(id));
+        }
         self.ensure_not_anchored(dst_idx)?;
 
         self.take(src_idx, id);
@@ -1132,7 +1159,7 @@ impl Desk {
         let Some((src_idx, spot)) = self.locate(dragged) else {
             return Vec::new();
         };
-        if matches!(spot, Spot::Floating(_)) || self.screens[src_idx].anchored() == Some(dragged) {
+        if matches!(spot, Spot::Floating(_)) || self.stays_put(dragged) {
             return Vec::new();
         }
         let src_output = self.screens[src_idx].id();
@@ -1338,6 +1365,34 @@ impl Desk {
                 .ok_or(ModelError::UnknownSlot(slot)),
             StackId::Maximized(_) => Ok(screen.maximized_mut()),
         }
+    }
+
+    /// A game is never sent to another screen by the shell: it anchors
+    /// its screen, or its application is a game. Moving one breaks its
+    /// display mode (resolution, direct scanout, VRR).
+    fn stays_put(&self, id: WindowId) -> bool {
+        let anchors = self
+            .screens
+            .iter()
+            .any(|screen| screen.anchored() == Some(id));
+        let record = self.windows.get(&id);
+        anchors
+            || record
+                .and_then(|record| record.app.as_ref())
+                .is_some_and(AppKey::is_game)
+    }
+
+    /// The window of `app` that anchors a screen, if any.
+    fn anchoring_window_of(&self, app: &AppKey) -> Option<WindowId> {
+        self.screens
+            .iter()
+            .filter_map(Screen::anchored)
+            .find(|game| {
+                let record = self.windows.get(game);
+                record
+                    .and_then(|record| record.app.as_ref())
+                    .is_some_and(|other| other.same_app(app))
+            })
     }
 
     fn ensure_not_anchored(&self, screen: usize) -> Result<(), ModelError> {

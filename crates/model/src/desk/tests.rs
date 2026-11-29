@@ -3028,3 +3028,60 @@ fn set_output_roles_reassigns_roles_and_proportions_keeping_windows() {
     );
     desk.check_invariants().unwrap();
 }
+
+#[test]
+fn spatial_a_window_the_anchored_game_opens_floats_over_it() {
+    let mut desk = desk().with_spatial(true);
+    open(&mut desk, 1, "steam_app_123", LEFT);
+    desk.set_anchored(WindowId(1), true).unwrap();
+
+    // A web page the gacha opens, with no parent: it stays with the game.
+    let page = open(&mut desk, 2, "steam_app_123", CENTER);
+    assert_eq!(floating_output(page), CENTER);
+    assert!(desk.is_over_game(WindowId(2)));
+    assert_eq!(desk.focused(), Some(WindowId(2)));
+    assert!(geo(&desk, 2).visible);
+    assert!(geo(&desk, 1).anchored);
+
+    // Closing it gives the focus back to the game.
+    desk.close_window(WindowId(2)).unwrap();
+    assert_eq!(desk.focused(), Some(WindowId(1)));
+    desk.check_invariants().unwrap();
+}
+
+#[test]
+fn another_app_still_goes_to_a_side_screen_while_a_game_is_anchored() {
+    let mut desk = desk().with_spatial(true);
+    open(&mut desk, 1, "steam_app_123", LEFT);
+    desk.set_anchored(WindowId(1), true).unwrap();
+
+    assert_eq!(
+        open(&mut desk, 2, "discord", CENTER),
+        Placement::Maximized(LEFT)
+    );
+    assert!(!desk.is_over_game(WindowId(2)));
+}
+
+#[test]
+fn a_game_is_never_moved_to_another_screen() {
+    let mut desk = desk().with_spatial(true);
+    open(&mut desk, 1, "steam_app_123", LEFT);
+    assert_eq!(place(&desk, 1), Placement::Maximized(CENTER));
+
+    // Windowed: neither teleported nor offered screens to drop on.
+    assert!(desk.screen_drop_zones(WindowId(1)).is_empty());
+    assert_eq!(
+        desk.move_to_screen(WindowId(1), LEFT),
+        Err(ModelError::Game(WindowId(1)))
+    );
+    // Anchored, whatever its application.
+    open(&mut desk, 2, "mpv", RIGHT);
+    desk.set_anchored(WindowId(2), true).unwrap();
+    assert_eq!(
+        desk.move_to_screen(WindowId(2), LEFT),
+        Err(ModelError::Game(WindowId(2)))
+    );
+    assert_eq!(place(&desk, 1), Placement::Maximized(CENTER));
+    assert_eq!(place(&desk, 2), Placement::Maximized(RIGHT));
+    desk.check_invariants().unwrap();
+}
