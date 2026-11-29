@@ -1100,40 +1100,6 @@ fn audio<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
 }
 
 fn game<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
-    let sticky = app.file.sticky_edges_ms() > 0;
-    let remembered = u64::from(app.sticky);
-    let mut edges = vec![setting(
-        "Bords collants",
-        "Pour sortir de l'écran d'un jeu, il faut pousser le curseur contre le bord un court \
-         instant.",
-        None,
-        switch(
-            sticky,
-            move |on| Message::Change(Change::StickyEdges(if on { remembered } else { 0 })),
-            palette,
-        ),
-        palette,
-    )];
-    if sticky {
-        let delay = row![
-            level(app.sticky, palette),
-            text(format!("{} ms", app.sticky))
-                .size(13)
-                .font(style::MEDIUM)
-                .color(palette.text)
-                .width(58)
-                .align_x(Alignment::End)
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center);
-        edges.push(setting(
-            "Délai",
-            "Le temps de poussée avant de passer.",
-            None,
-            delay,
-            palette,
-        ));
-    }
     let display = vec![
         setting(
             "Affichage direct",
@@ -1160,12 +1126,7 @@ fn game<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
             palette,
         ),
     ];
-    column![
-        section("Curseur", card(edges, palette), palette),
-        section("Affichage", card(display, palette), palette)
-    ]
-    .spacing(18)
-    .into()
+    section("Affichage", card(display, palette), palette)
 }
 
 fn mouse<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
@@ -1767,16 +1728,6 @@ fn picker<'a>(
             selected_background: palette.accent.into(),
             shadow: palette.shadow(),
         })
-        .into()
-}
-
-/// The slider of the sticky edges: written when it is let go.
-fn level<'a>(delay: u32, palette: Palette) -> Element<'a, Message> {
-    slider(model::STICKY_RANGE, delay, Message::Sticky)
-        .step(model::STICKY_STEP)
-        .on_release(Message::StickyReleased)
-        .width(200)
-        .style(move |_, _| slider_style(palette))
         .into()
 }
 

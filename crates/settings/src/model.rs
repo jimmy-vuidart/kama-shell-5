@@ -543,16 +543,6 @@ pub fn short_path(path: &Path, home: Option<&OsStr>) -> String {
     }
 }
 
-/// The delays the slider of the sticky edges offers, in milliseconds.
-pub const STICKY_RANGE: std::ops::RangeInclusive<u32> = 100..=1000;
-pub const STICKY_STEP: u32 = 50;
-
-/// What the slider of the sticky edges shows for a delay of the file.
-pub fn sticky_on_slider(delay: u64) -> u32 {
-    let delay = u32::try_from(delay).unwrap_or(u32::MAX);
-    delay.clamp(*STICKY_RANGE.start(), *STICKY_RANGE.end())
-}
-
 /// The pointer speed range on the slider, as a percentage (-100 to 100).
 pub const MOUSE_SPEED_RANGE: std::ops::RangeInclusive<i32> = -100..=100;
 pub const MOUSE_SPEED_STEP: i32 = 5;
@@ -1085,13 +1075,6 @@ mod tests {
             short_path(inside, None),
             "/home/jimmy/.config/coquille/config.toml"
         );
-    }
-
-    #[test]
-    fn the_slider_shows_a_delay_it_can_reach() {
-        assert_eq!(sticky_on_slider(300), 300);
-        assert_eq!(sticky_on_slider(20), 100);
-        assert_eq!(sticky_on_slider(5000), 1000);
     }
 
     #[test]

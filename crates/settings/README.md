@@ -44,7 +44,7 @@ Sans `--config`, les trois programmes lisent et écrivent le vrai fichier.
 | | disposition de chaque écran : plein écran, 2 colonnes, 3 colonnes, maître / esclave | aussitôt |
 | | dock de chaque écran : à gauche, à droite, en bas, aucun (un écran seul a le sien tant que le fichier ne dit rien) | aussitôt |
 | | mise à l'échelle de chaque écran, de 100 % à 300 % par pas de 25 % | aussitôt (applis X11 : **au prochain démarrage**) |
-| Mode jeu | bords collants et leur délai, affichage direct, fréquence variable | aussitôt |
+| Mode jeu | affichage direct, fréquence variable | aussitôt |
 | Souris et pavé | vitesse du pointeur, profil d'accélération, défilement naturel, inversion des boutons | aussitôt |
 | | pavé tactile (s'il y en a un, ou hors de coquille) : toucher pour cliquer, toucher puis glisser, clic droit à deux doigts ou dans le coin, défilement naturel, coupure pendant la frappe, vitesse | aussitôt |
 | Raccourcis clavier | raccourcis clavier et gestes du shell | lecture seule |

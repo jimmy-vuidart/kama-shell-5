@@ -206,8 +206,8 @@ theme = "dark"          # sombre le soir
 left = "HDMI-A-1"
 
 [game]
-# Bords collants, en millisecondes.
-# sticky_edges_ms = 300
+# Affichage direct.
+# direct_scanout = true
 
 # Fréquence variable.
 # vrr = true
@@ -289,11 +289,11 @@ favorites = ["firefox", "discord"]
 
     #[test]
     fn a_suggested_setting_is_switched_on_under_its_explanation() {
-        let changed = with_value(FILE, &["game", "sticky_edges_ms"], 500.into()).unwrap();
+        let changed = with_value(FILE, &["game", "direct_scanout"], false.into()).unwrap();
 
-        assert!(changed.contains("# Bords collants, en millisecondes.\nsticky_edges_ms = 500\n"));
+        assert!(changed.contains("# Affichage direct.\ndirect_scanout = false\n"));
         assert!(changed.contains("# vrr = true"));
-        assert!(!changed.contains("# sticky_edges_ms"));
+        assert!(!changed.contains("# direct_scanout"));
     }
 
     #[test]

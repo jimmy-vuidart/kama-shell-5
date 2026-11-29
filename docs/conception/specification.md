@@ -56,7 +56,7 @@ Quand une fenêtre passe en plein écran (xdg-shell **ou** XWayland) sur un écr
 - **affichage direct** (direct scanout sur un plan DRM) quand c'est possible ;
 - **VRR** activé si l'écran le supporte ;
 - support des protocoles **pointer-constraints** et **relative-pointer** (indispensables aux jeux) ;
-- **bords collants** : pour sortir de l'écran du jeu, il faut pousser le curseur contre le bord pendant un court délai (configurable, ~300 ms) ;
+- **pas de bords collants** : le shell ne retient jamais le curseur au bord de l'écran du jeu. Un jeu qui veut garder la souris la verrouille ou la confine lui-même (pointer-constraints) ;
 - **ne pas déranger** automatique pendant le jeu : aucune bulle de notification tant qu'un écran est ancré ; les notifications attendent dans la section Notifications du lanceur.
 
 L'idée première, rediriger les bulles vers un écran latéral pendant le jeu, a cédé la place au « ne pas déranger » automatique.
@@ -66,9 +66,8 @@ Sortie : `Super` libère le pointeur (et ouvre le tiroir du dock) ; `Super + Éc
 Précisions décidées en phase 3 (à revoir si elles gênent) :
 
 - **Quel écran ?** Celui que l'appli nomme (xdg-shell), sinon celui où se trouve sa fenêtre. Une fenêtre X11 qui démarre en plein écran en couvrant exactement un écran va sur celui-là ; le centre est annoncé à X11 comme écran principal (RandR), ce qui y envoie les jeux Wine/Proton. Un jeu lancé avec le pointeur sur un écran latéral et qui ne dit rien s'ouvre donc là : le ranger une fois au centre suffit, la mémoire par appli fait le reste.
-- **`Super` seul** (appuyé puis relâché sans autre touche ni clic) ouvre ou ferme le tiroir du dock, et libère au passage le pointeur du jeu qui le retient, jusqu'au prochain clic dans le jeu. Tant qu'il est libéré, les bords ne collent plus.
+- **`Super` seul** (appuyé puis relâché sans autre touche ni clic) ouvre ou ferme le tiroir du dock, et libère au passage le pointeur du jeu qui le retient, jusqu'au prochain clic dans le jeu.
 - **Aucun panneau sur un écran ancré** : si un jeu prend l'écran gauche, le dock et le tiroir disparaissent, et reviennent quand l'écran est libéré. **Sauf quand des jeux tiennent tous les écrans** (le portable) : `Super` ouvre alors le tiroir par-dessus le jeu, avec les panneaux de cet écran, faute d'ailleurs. Une fenêtre ouverte pendant le jeu reste cachée derrière lui ; lancée depuis le tiroir alors qu'elle est ouverte (ou activée depuis le dock), elle vient **par-dessus le jeu**, qui reste en plein écran ; un clic dans le jeu le remet devant (modèle : `Desk::bring`). Une **demande de mot de passe polkit** pendant un jeu s'ouvre sur l'écran latéral utilisé en dernier (règle 7, `Desk::opening_screen`), avec le clavier : elle se remplit sans quitter le jeu. Elle ne vient par-dessus le jeu que si des jeux tiennent tous les écrans, comme le tiroir.
-- **Bords collants seulement quand le jeu a le focus** : traverser l'écran d'un jeu laissé de côté (focus sur Discord) ne retient pas le curseur. Entrer sur l'écran du jeu n'est jamais retenu. Un glisser du shell n'est jamais retenu.
 - **Une fenêtre qui s'ouvre pendant que le jeu a le focus ne lui prend pas le clavier** : elle apparaît sur l'écran latéral (règle 7), sans le focus ; un clic dessus le lui donne.
 - `Super + Échap` vise le jeu qui a le focus, sinon celui de l'écran du pointeur, sinon le seul jeu ancré.
 

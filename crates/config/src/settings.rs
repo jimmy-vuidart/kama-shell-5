@@ -306,7 +306,6 @@ pub struct Settings {
     pub outputs: PerScreen<Option<String>>,
     pub keyboard_layout: Option<String>,
     pub keyboard_variant: Option<String>,
-    pub sticky_edges_ms: Option<u64>,
     pub direct_scanout: Option<bool>,
     pub vrr: Option<bool>,
     /// Seconds of inactivity before powering screens off via DPMS (0 = never).
@@ -344,7 +343,6 @@ pub struct Settings {
 }
 
 impl Settings {
-    pub const DEFAULT_STICKY_EDGES_MS: u64 = 300;
     pub const DEFAULT_DOCK_ICON_SIZE: u32 = 24;
     pub const DEFAULT_IDLE_SCREEN_OFF_SECS: u64 = 600;
 
@@ -400,9 +398,6 @@ impl Settings {
             outputs: PerScreen::from_roles(|role| name_of(&["outputs", role_name(role)])),
             keyboard_layout: name_of(&["keyboard", "layout"]),
             keyboard_variant: name_of(&["keyboard", "variant"]),
-            sticky_edges_ms: item(&["game", "sticky_edges_ms"])
-                .and_then(Item::as_integer)
-                .and_then(|delay| u64::try_from(delay).ok()),
             direct_scanout: switch(&["game", "direct_scanout"]),
             vrr: switch(&["game", "vrr"]),
             idle_screen_off_secs: item(&["idle", "screen_off_secs"])
@@ -463,11 +458,6 @@ impl Settings {
 
     pub fn shell_mode(&self) -> ShellMode {
         self.mode.unwrap_or_default()
-    }
-
-    pub fn sticky_edges_ms(&self) -> u64 {
-        self.sticky_edges_ms
-            .unwrap_or(Self::DEFAULT_STICKY_EDGES_MS)
     }
 
     pub fn direct_scanout(&self) -> bool {
@@ -610,8 +600,6 @@ pub enum Change {
         layout: Option<String>,
         variant: Option<String>,
     },
-    /// In milliseconds; 0 turns sticky edges off.
-    StickyEdges(u64),
     DirectScanout(bool),
     Vrr(bool),
     /// In seconds; 0 disables automatic DPMS screen-off.
@@ -683,10 +671,6 @@ pub fn apply(text: &str, change: &Change) -> Option<String> {
             // A variant belongs to its layout: none without one.
             let variant = variant.clone().filter(|_| layout.is_some());
             text_or_nothing(&text, &["keyboard", "variant"], &variant)
-        }
-        Change::StickyEdges(delay) => {
-            let delay = i64::try_from(*delay).unwrap_or(i64::MAX);
-            with_value(text, &["game", "sticky_edges_ms"], delay.into())
         }
         Change::DirectScanout(on) => with_value(text, &["game", "direct_scanout"], (*on).into()),
         Change::Vrr(on) => with_value(text, &["game", "vrr"], (*on).into()),
@@ -828,7 +812,6 @@ mod tests {
         assert_eq!(settings.theme(), ThemeName::Light);
         assert!(settings.xwayland() && settings.direct_scanout() && settings.vrr());
         assert!(settings.animations());
-        assert_eq!(settings.sticky_edges_ms(), 300);
         assert_eq!(settings.dock(OutputRole::Left), DockPlace::Vertical);
         assert_eq!(settings.dock(OutputRole::Center), DockPlace::Off);
         assert_eq!(settings.dock(OutputRole::Right), DockPlace::Off);
@@ -855,7 +838,6 @@ mod tests {
             variant = "bepo"
 
             [game]
-            sticky_edges_ms = 0
             direct_scanout = false
             vrr = false
 
@@ -879,7 +861,6 @@ mod tests {
         assert_eq!(settings.outputs, screens("HDMI-A-1", "DP-2", ""));
         assert_eq!(settings.keyboard_layout.as_deref(), Some("fr"));
         assert_eq!(settings.keyboard_variant.as_deref(), Some("bepo"));
-        assert_eq!(settings.sticky_edges_ms(), 0);
         assert!(!settings.direct_scanout() && !settings.vrr());
         assert_eq!(settings.dock(OutputRole::Left), DockPlace::Off);
         assert_eq!(settings.dock(OutputRole::Center), DockPlace::VerticalRight);
@@ -892,7 +873,7 @@ mod tests {
     #[test]
     fn what_means_nothing_is_not_set() {
         let settings = Settings::parse(
-            "theme = 3\naccent = \"blue\"\nxwayland = \"no\"\n[game]\nsticky_edges_ms = -5\n\
+            "theme = 3\naccent = \"blue\"\nxwayland = \"no\"\n[game]\nvrr = \"no\"\n\
              [keyboard]\nvariant = \"\"\n[dock.screens]\nleft = \"diagonal\"\n\
              [mouse]\naccel_profile = \"diagonal\"\n",
         );
@@ -925,7 +906,6 @@ mod tests {
                 layout: Some("fr".into()),
                 variant: Some("bepo".into()),
             },
-            Change::StickyEdges(450),
             Change::DirectScanout(false),
             Change::Vrr(false),
             Change::Animations(false),
@@ -971,7 +951,6 @@ mod tests {
             outputs: screens("DP-1", "DP-2", "HDMI-A-1"),
             keyboard_layout: Some("fr".into()),
             keyboard_variant: Some("bepo".into()),
-            sticky_edges_ms: Some(450),
             direct_scanout: Some(false),
             vrr: Some(false),
             idle_screen_off_secs: Some(900),

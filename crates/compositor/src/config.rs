@@ -88,9 +88,6 @@ impl<'de> Deserialize<'de> for Ignored {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct GameConfig {
-    /// How long the pointer must be pushed against the edge to leave the
-    /// screen of a game, in milliseconds; 0 turns sticky edges off.
-    pub sticky_edges_ms: Option<u64>,
     /// Hardware backend: show the buffer of the game as it is, without
     /// drawing it again, when nothing else is on its screen. On unless this
     /// says otherwise.
@@ -101,19 +98,12 @@ pub struct GameConfig {
 }
 
 impl GameConfig {
-    pub const DEFAULT_STICKY_EDGES_MS: u64 = 300;
-
     pub fn direct_scanout(&self) -> bool {
         self.direct_scanout.unwrap_or(true)
     }
 
     pub fn vrr(&self) -> bool {
         self.vrr.unwrap_or(true)
-    }
-
-    pub fn sticky_edges_ms(&self) -> u64 {
-        self.sticky_edges_ms
-            .unwrap_or(Self::DEFAULT_STICKY_EDGES_MS)
     }
 }
 
@@ -546,16 +536,6 @@ mod tests {
     }
 
     #[test]
-    fn sticky_edges_last_300_ms_unless_told_otherwise() {
-        assert_eq!(parse("").unwrap().game.sticky_edges_ms(), 300);
-
-        let config = parse("[game]\nsticky_edges_ms = 0").unwrap();
-        assert_eq!(config.game.sticky_edges_ms(), 0);
-        assert!(parse("[game]\nsticky_edges_ms = -5").is_err());
-        assert!(parse("[game]\nsticky = 5").is_err());
-    }
-
-    #[test]
     fn direct_scanout_and_vrr_are_on_unless_turned_off_one_by_one() {
         let defaults = parse("").unwrap().game;
         assert!(defaults.direct_scanout());
@@ -614,7 +594,6 @@ mod tests {
         assert_eq!(config.lock_command.as_deref(), Some("hyprlock"));
         assert_eq!(config.xwayland, Some(true));
         assert_eq!(config.keyboard.layout.as_deref(), Some("fr"));
-        assert_eq!(config.game.sticky_edges_ms, Some(300));
         assert_eq!(config.game.direct_scanout, Some(true));
         assert_eq!(config.game.vrr, Some(true));
         assert_eq!(config.idle.screen_off_secs, Some(600));
@@ -658,7 +637,6 @@ mod tests {
                 layout: Some("fr".into()),
                 variant: Some("bepo".into()),
             },
-            Change::StickyEdges(450),
             Change::DirectScanout(false),
             Change::Vrr(false),
             Change::IdleScreenOff(900),
@@ -706,7 +684,6 @@ mod tests {
                 | Change::ShellMode(_)
                 | Change::Outputs(_)
                 | Change::Keyboard { .. }
-                | Change::StickyEdges(_)
                 | Change::DirectScanout(_)
                 | Change::Vrr(_)
                 | Change::IdleScreenOff(_)
@@ -751,7 +728,6 @@ mod tests {
         assert_eq!(config.outputs.left.as_deref(), Some("DP-1"));
         assert_eq!(config.outputs.right, None);
         assert_eq!(config.keyboard.variant.as_deref(), Some("bepo"));
-        assert_eq!(config.game.sticky_edges_ms(), 450);
         assert!(!config.game.direct_scanout() && !config.game.vrr());
         assert_eq!(config.idle.screen_off_secs(), 900);
         assert!(!config.idle.wake_on_motion());

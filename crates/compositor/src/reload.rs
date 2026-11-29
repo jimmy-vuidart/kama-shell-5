@@ -2,7 +2,7 @@
 //! settings screen asks for it.
 //!
 //! What takes effect at once: theme, accent, terminal, keyboard layout,
-//! the role, layout and scale of each screen, sticky edges, and what game
+//! the role, layout and scale of each screen, and what game
 //! mode may do on the hardware. XWayland (the scale of X11 applications
 //! included) is decided when the compositor starts.
 
@@ -32,7 +32,6 @@ impl State {
         self.restyle(kind, config.accent());
         self.terminal = config.terminal.clone().unwrap_or_else(default_terminal);
         self.lock_command = config.lock_command.clone();
-        self.sticky_edges_ms = config.game.sticky_edges_ms();
         self.set_idle_config(config.idle);
         if !self.keyboard_pinned {
             let keyboard = &config.keyboard;

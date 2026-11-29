@@ -52,7 +52,7 @@ use crate::cursor::CursorImages;
 use crate::decoration::layout::TitlebarButton;
 use crate::decoration::naming::Applications;
 use crate::decoration::paint::Painter;
-use crate::game::{ModTap, StickyEdges};
+use crate::game::ModTap;
 use crate::idle::IdleController;
 use crate::input::{Gesture, ScreenshotMode};
 use crate::ipc::Ipc;
@@ -88,8 +88,6 @@ pub struct Options {
     pub lock_command: Option<String>,
     /// Where habits are kept between sessions; `None` keeps nothing.
     pub state_dir: Option<PathBuf>,
-    /// How long the pointer is held at the edge of a game's screen.
-    pub sticky_edges_ms: u64,
     /// Screen idle and DPMS power management settings.
     pub idle: IdleConfig,
     pub glass: GlassConfig,
@@ -174,9 +172,6 @@ pub struct State {
     /// Nested: where the host said its pointer was last, to tell clients
     /// how far it went.
     pub last_absolute: Option<Point<f64, Logical>>,
-    /// Holds the pointer on the screen of the game being played.
-    pub sticky_edges: StickyEdges,
-    pub sticky_edges_ms: u64,
     pub terminal: String,
     pub lock_command: Option<String>,
     /// The layout of the keyboard in use, and whether the configuration
@@ -408,8 +403,6 @@ impl State {
             pointer_freed: None,
             constraint_refusal: None,
             last_absolute: None,
-            sticky_edges: StickyEdges::default(),
-            sticky_edges_ms: options.sticky_edges_ms,
             terminal: options.terminal,
             lock_command: options.lock_command,
             keyboard: options.keyboard,

@@ -42,7 +42,7 @@ use tracing::{debug, info, warn};
 
 use crate::backend::Backend;
 use crate::focus::KeyFocus;
-use crate::game::{ModTap, StickyEdges};
+use crate::game::ModTap;
 use crate::state::State;
 
 /// Default Wayland screen lockers probed in order when `lock_command` is unset.
@@ -437,7 +437,6 @@ impl State {
         self.last_bar_press = None;
         self.swallowed_press = false;
         self.mod_tap = ModTap::default();
-        self.sticky_edges = StickyEdges::default();
 
         let serial = SERIAL_COUNTER.next_serial();
         if let Some(pointer) = self.seat.get_pointer() {
