@@ -21,23 +21,24 @@ jamais réutilisés : le suivant est le 36.
 | 11 | [Les voyants du clavier ne s'allument pas](11-voyants-clavier.md) | bug |
 | 12 | [Aucun périphérique d'entrée n'est réglé](12-reglages-libinput.md) | évolution |
 | 34 | [Agent polkit : à essayer depuis l'écran de connexion](34-agent-polkit.md) | vérification |
+| 03 | [Écran éteint puis rallumé : à essayer sur le matériel](03-evenements-de-connecteur.md) | vérification |
+| 22 | [Veille des écrans : à essayer sur le matériel](22-veille-des-ecrans.md) (phase 5, étape 4) | vérification |
+| 23 | [Verrouillage : à essayer avec un vrai locker](23-verrouillage-de-session.md) (phase 5, étape 4) | vérification |
+| 35 | [Démarrage de la session : à essayer depuis l'écran de connexion](35-demarrage-de-la-session.md) (phase 5, étape 3) | vérification |
 
 ## Priorité haute
 
-Les tickets 03, 04, 22, 23, 33 et 35 sont ceux qui empêchent coquille
-de servir au quotidien (bilan du 26 octobre 2026).
+Les tickets 04 et 33 sont ceux qui empêchent encore coquille de servir au
+quotidien (bilan du 26 octobre 2026 ; 03, 22, 23 et 35 sont faits le
+29 novembre, à vérifier sur le matériel).
 
 | N° | Ticket | Nature | Se vérifie |
 |---|---|---|---|
 | 30 | [Essayer coquille sur le portable](30-portable-sur-le-materiel.md) | vérification | portable |
 | 01 | [Une image vide bloque l'écran pendant une période](01-cadence-image-vide.md) | performance | matériel |
 | 02 | [Les fenêtres cachées ne reçoivent pas de « frame callback »](02-frame-callbacks-fenetres-cachees.md) | bug | imbriqué |
-| 03 | [Un écran éteint puis rallumé reste noir](03-evenements-de-connecteur.md) | robustesse | matériel |
 | 04 | [XWayland n'est jamais relancé](04-relance-xwayland.md) | robustesse | imbriqué |
 | 33 | [Pas de partage d'écran](33-partage-d-ecran.md) (phase 5, étape 5) | fonction manquante | imbriqué, matériel |
-| 35 | [Rien ne démarre avec la session](35-demarrage-de-la-session.md) (phase 5, étape 3) | fonction manquante | session |
-| 22 | [Mise en veille des écrans](22-veille-des-ecrans.md) (phase 5, étape 4) | fonction manquante | matériel |
-| 23 | [Verrouillage de la session](23-verrouillage-de-session.md) (phase 5, étape 4) | fonction manquante | imbriqué |
 
 ## Priorité moyenne
 

@@ -45,31 +45,22 @@ gros morceau (la capture pour le partage d'écran) ensuite.
       passe administrateur, dans le style du shell, sur l'écran du pointeur
       ou à côté d'un jeu. Détail dans `crates/polkit/README.md`. Pas encore
       lancé depuis l'écran de connexion.
-- [ ] 3. **Portails, cible systemd et démarrage automatique** (ticket 35).
-      - `coquille-portals.conf` (installé par `scripts/install.sh`) : aucun
-        `.portal` ne déclare `UseIn=coquille`, le choix dépend donc des replis
-        de `xdg-desktop-portal`. Désigner gtk par défaut (sélecteur de
-        fichiers…), gnome-keyring pour les secrets, puis wlr pour la capture
-        une fois l'étape 4 faite.
-      - Une cible `coquille-session.target` (`BindsTo=graphical-session.target`,
-        `Wants=xdg-desktop-autostart.target`), démarrée après
-        `dbus-update-activation-environment` et arrêtée avec le compositeur :
-        les entrées de `~/.config/autostart` et `/etc/xdg/autostart` (Discord,
-        Steam, arch-update-tray…) et les services liés à la session graphique
-        démarrent enfin. `OnlyShowIn=` / `NotShowIn=` des entrées
-        d'autostart : vérifier que les composants KDE et GNOME ne partent pas
-        (ils filtrent sur `XDG_CURRENT_DESKTOP`).
-- [ ] 4. **Veille, extinction des écrans, verrouillage.** Rien n'existe :
-      les écrans ne s'éteignent jamais, rien ne se verrouille. Détail et
-      questions ouvertes : tickets 22 (veille) et 23 (verrouillage).
-      - `ext-idle-notify-v1` et `idle-inhibit-unstable-v1` (une vidéo ou un
-        jeu ancré empêche la mise en veille) ;
-      - extinction des écrans (DPMS) après un délai réglable, rallumage au
-        premier mouvement ;
-      - `ext-session-lock-v1` : hyprlock ou swaylock d'abord, un écran de
-        verrouillage à nous plus tard ;
-      - bouton « Mettre en veille » dans le dock (`systemctl suspend`), et
-        verrouillage avant la veille (inhibiteur `logind` « delay »).
+- [x] 3. **Portails, cible systemd et démarrage automatique.** Fait le
+      29 novembre 2026 (ticket 35, à vérifier depuis l'écran de connexion) :
+      `coquille-session.target` démarrée par le compositeur après l'export de
+      l'environnement et arrêtée avec lui, d'où `graphical-session.target` et
+      les entrées de démarrage automatique ; `default=gtk` dans
+      `coquille-portals.conf` ; `wl-clip-persist` s'il est installé. Reste :
+      relever les entrées d'autostart KDE ou GNOME qui ne devraient pas
+      partir ; wlr pour la capture une fois l'étape 5 faite.
+- [x] 4. **Veille, extinction des écrans, verrouillage.** Fait le
+      29 novembre 2026 (tickets 22 et 23, à vérifier sur le matériel et avec
+      un vrai locker) : `ext-idle-notify-v1`, `idle-inhibit-unstable-v1`,
+      extinction des écrans après `[idle] screen_off_secs`,
+      `ext-session-lock-v1` avec hyprlock ou swaylock (`lock_command`),
+      `Mod+L` et bouton « Verrouiller ». Restes : un écran de verrouillage à
+      nous ; le verrouillage avant la veille attend 200 ms au lieu d'un
+      inhibiteur `logind` « delay ».
 - [ ] 5. **Capture d'écran pour le partage** (Discord, navigateur, OBS ;
       ticket 33). Le backend GNOME des portails exige Mutter, celui de KDE
       exige KWin.
@@ -94,12 +85,15 @@ gros morceau (la capture pour le partage d'écran) ensuite.
         une session coquille en clair, une session Plasma en sombre peut
         garder des applis GTK 3 claires jusqu'au premier changement de thème
         (à vérifier).
-- [ ] 7. **Touches multimédia.** Les raccourcis ne gèrent que `Mod+…`, les
-      terminaux virtuels et les touches de luminosité d'un portable (faites
-      le 18 octobre 2026, transmises au dock). Volume, muet (`pactl`, déjà utilisé par le dock),
-      lecture / pause / suivant (MPRIS), `Impr. écran` (capture existante,
-      celle du tiroir). À appliquer aussi pendant un jeu : ce sont des
-      touches matérielles, comme `Boost`.
+- [x] 7. **Touches multimédia.** Fait le 29 novembre 2026, vérifié en
+      imbriqué : volume, muet, micro muet, lecture / pause / suivant /
+      précédent / arrêt, sans `Mod`, même en jeu et sur l'écran verrouillé ;
+      transmises au dock (`pactl`, `playerctl`), qui montre une pastille
+      `coquille-osd` 1,5 s (volume, micro, luminosité) sur l'écran de son
+      dock, jamais sur un jeu. Volume et luminosité se répètent quand la
+      touche est tenue. Restes : pastille en verre simple (pas le verre
+      liquide), répétition à rythme fixe (pas celui du clavier), jamais
+      essayé avec un vrai lecteur.
 - [ ] 8. **Écran de connexion.**
       - Remplacer plasma-login-manager (SDDM seul, ou greetd avec un
         greeter) en reportant `pam_gnome_keyring` dans sa configuration PAM.
