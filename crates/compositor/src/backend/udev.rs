@@ -2,7 +2,8 @@
 //! libinput, and the seat (who may use them) through libseat.
 //!
 //! One GPU drives everything: the one the firmware booted on, which is where
-//! the screens are plugged. Screens are found once, at start-up.
+//! the screens are plugged. Screens are assigned roles once, at start-up;
+//! known connectors that power off and come back are recovered in place.
 
 use std::os::fd::OwnedFd;
 use std::path::PathBuf;
@@ -12,21 +13,22 @@ use anyhow::{Context, anyhow};
 use coquille_model::{OutputId, Rect, Scale, Size as ModelSize};
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::allocator::gbm::{GbmAllocator, GbmBufferFlags, GbmDevice};
-use smithay::backend::drm::VrrSupport;
 use smithay::backend::drm::compositor::{FrameFlags, PrimaryPlaneElement};
 use smithay::backend::drm::exporter::gbm::GbmFramebufferExporter;
 use smithay::backend::drm::output::{DrmOutput, DrmOutputManager, DrmOutputRenderElements};
-use smithay::backend::drm::{DrmDevice, DrmDeviceFd, DrmDeviceNotifier, DrmEvent, DrmNode};
+use smithay::backend::drm::{
+    DrmDevice, DrmDeviceFd, DrmDeviceNotifier, DrmEvent, DrmNode, Planes, VrrSupport,
+};
 use smithay::backend::egl::context::ContextPriority;
 use smithay::backend::egl::{EGLContext, EGLDevice, EGLDisplay};
 use smithay::backend::libinput::{LibinputInputBackend, LibinputSessionInterface};
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::session::libseat::LibSeatSession;
 use smithay::backend::session::{Event as SessionEvent, Session};
-use smithay::backend::udev::{all_gpus, primary_gpu};
+use smithay::backend::udev::{UdevBackend, UdevEvent, all_gpus, primary_gpu};
 use smithay::output::{Mode as OutputMode, Output, PhysicalProperties, Scale as OutputScale};
-use smithay::reexports::calloop::LoopHandle;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+use smithay::reexports::calloop::{LoopHandle, RegistrationToken};
 use smithay::reexports::drm::Device as _;
 use smithay::reexports::drm::control::Device as _;
 use smithay::reexports::drm::control::{ModeTypeFlags, connector, crtc};
@@ -48,6 +50,10 @@ use smithay_drm_extras::drm_scanner::{DrmScanEvent, DrmScanner};
 use tracing::{debug, error, info, warn};
 
 use super::Backend;
+use super::hotplug::{
+    Connection, ConnectorEvent, HotplugAction, RECOVERY_RETRY_DELAY, decide_event,
+    needs_recovery_retry, next_recovery_failure, should_draw_screen,
+};
 use crate::config::{GameConfig, MouseConfig, ScaleConfig, TouchpadClick, TouchpadConfig};
 use crate::game::{Boost, FrameNote};
 use crate::outputs::{Connected, ModeInfo, RoleConfig, assign_roles, origins, pick_mode};
@@ -81,15 +87,25 @@ enum Pacing {
     Waiting,
 }
 
-/// A lit screen.
+/// A known screen, lit when connected or parked while its connector is off.
 struct Screen {
     id: OutputId,
+    name: String,
+    connector: connector::Handle,
     crtc: crtc::Handle,
-    surface: ScreenSurface,
+    mode: smithay::reexports::drm::control::Mode,
+    connection: Connection,
+    /// `None` while the connector is disconnected or waiting to recover.
+    /// Dropping the `DrmOutput` releases its CRTC and planes in KMS and
+    /// discards any stuck pending-frame state inside `DrmCompositor`.
+    surface: Option<ScreenSurface>,
     pacing: Pacing,
-    /// A timer will tell clients a frame went by, after a frame that brought
-    /// no change on a game's screen (which does not wait for it).
-    callbacks_armed: bool,
+    /// Active timer ending a no-change or failed frame cycle.
+    frame_timer: Option<RegistrationToken>,
+    /// Active timer telling clients a frame went by on a game's screen.
+    callback_timer: Option<RegistrationToken>,
+    /// Active delayed retry timer after a failed reconnect mode set.
+    recovery_timer: Option<RegistrationToken>,
     /// Duration of one refresh.
     frame: Duration,
     /// Frames that failed in a row, to keep the log readable.
@@ -107,6 +123,13 @@ struct Screen {
     fed: Option<WlSurface>,
     /// The cursor plane may be used: given up after it made a frame fail.
     cursor_plane: bool,
+}
+
+impl Screen {
+    /// Whether this screen is connected and owns an active DRM surface.
+    fn is_connected(&self) -> bool {
+        self.connection.is_connected() && self.surface.is_some()
+    }
 }
 
 /// The dmabuf feedback of a screen: the usual one, and the one given to a
@@ -164,6 +187,8 @@ pub struct Udev {
     pub renderer: GlesRenderer,
     pub shaders: Shaders,
     manager: OutputManager,
+    /// Tracks connector plug/unplug transitions on the active GPU.
+    scanner: DrmScanner,
     screens: Vec<Screen>,
     /// False while another virtual terminal is shown.
     active: bool,
@@ -281,7 +306,8 @@ pub fn probe(roles: &RoleConfig, scales: &ScaleConfig) -> anyhow::Result<()> {
     // Marked inactive, the device leaves the screens alone when it is closed.
     gpu.manager.pause();
 
-    let found = scan(&gpu.manager)?;
+    let mut scanner = DrmScanner::new();
+    let found = scan(&mut scanner, &gpu.manager)?;
     for (screen, info) in found.iter().zip(plan(&found, roles, scales)) {
         let mode = OutputMode::from(screen.mode);
         info!(
@@ -336,7 +362,10 @@ pub fn init(
         mut manager,
     } = gpu;
 
-    let found = scan(&manager)?;
+    let udev_backend = UdevBackend::new(&seat)
+        .map_err(|error| anyhow!("cannot monitor DRM devices on seat {seat}: {error}"))?;
+    let mut scanner = DrmScanner::new();
+    let found = scan(&mut scanner, &manager)?;
     let mut screens = Vec::new();
     let mut outputs = Vec::new();
     for (found, info) in found.iter().zip(plan(&found, roles, scales)) {
@@ -398,6 +427,9 @@ pub fn init(
             DrmEvent::Error(error) => error!(%error, "DRM error"),
         })
         .map_err(|error| anyhow!("cannot watch the screens: {error}"))?;
+    handle
+        .insert_source(udev_backend, |event, _, state| state.udev_event(event))
+        .map_err(|error| anyhow!("cannot watch DRM devices: {error}"))?;
 
     let udev = Udev {
         session,
@@ -405,6 +437,7 @@ pub fn init(
         renderer,
         shaders,
         manager,
+        scanner,
         screens,
         active: true,
         syncobj: None,
@@ -459,10 +492,17 @@ where
     })
 }
 
+fn connector_name(connector: &connector::Info) -> String {
+    format!(
+        "{}-{}",
+        connector.interface().as_str(),
+        connector.interface_id()
+    )
+}
+
 /// Every plugged screen that has a CRTC to drive it, with the mode to use.
-fn scan(manager: &OutputManager) -> anyhow::Result<Vec<Found>> {
+fn scan(scanner: &mut DrmScanner, manager: &OutputManager) -> anyhow::Result<Vec<Found>> {
     let device = manager.device();
-    let mut scanner: DrmScanner = DrmScanner::new();
     let events = scanner
         .scan_connectors(device)
         .context("cannot scan connectors")?;
@@ -476,11 +516,7 @@ fn scan(manager: &OutputManager) -> anyhow::Result<Vec<Found>> {
         else {
             continue;
         };
-        let name = format!(
-            "{}-{}",
-            connector.interface().as_str(),
-            connector.interface_id()
-        );
+        let name = connector_name(&connector);
         let modes: Vec<ModeInfo> = connector
             .modes()
             .iter()
@@ -507,6 +543,63 @@ fn scan(manager: &OutputManager) -> anyhow::Result<Vec<Found>> {
     // Scan order is not stable across boots; names are.
     found.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(found)
+}
+
+/// Lists the DRM planes usable on a CRTC, excluding NVIDIA overlay planes.
+fn screen_planes(device: &DrmDevice, crtc: crtc::Handle) -> anyhow::Result<Planes> {
+    let mut planes = device.planes(&crtc).context("cannot list planes")?;
+    let driver = device.get_driver().context("cannot identify the driver")?;
+    let is_nvidia = [driver.name(), driver.description()]
+        .iter()
+        .any(|text| text.to_string_lossy().to_lowercase().contains("nvidia"));
+    if is_nvidia {
+        // Its overlay planes are too restricted to be worth trying.
+        planes.overlay = Vec::new();
+    }
+    Ok(planes)
+}
+
+/// Initializes (or re-initializes) the `DrmOutput` for a connector/CRTC/mode,
+/// probing VRR support and building dmabuf scanout feedback.
+fn init_surface(
+    manager: &mut OutputManager,
+    renderer: &mut GlesRenderer,
+    connector: connector::Handle,
+    crtc: crtc::Handle,
+    mode: smithay::reexports::drm::control::Mode,
+    output: &Output,
+) -> anyhow::Result<(ScreenSurface, Option<VrrSupport>, Option<ScanoutFeedback>)> {
+    let planes = screen_planes(manager.device(), crtc)?;
+    let surface = manager
+        .lock()
+        .initialize_output::<GlesRenderer, SceneElement>(
+            crtc,
+            mode,
+            &[connector],
+            output,
+            Some(planes),
+            renderer,
+            &DrmOutputRenderElements::default(),
+        )
+        .map_err(|error| anyhow!("{error}"))?;
+
+    // Game mode: what this screen and the driver say about a variable
+    // refresh rate. It is only used where it needs no mode set, which would
+    // blank the screen each time a game starts or stops.
+    let vrr = surface
+        .with_compositor(|compositor| compositor.vrr_supported(connector))
+        .ok();
+    let feedback = match ScanoutFeedback::new(renderer, manager.device(), &surface) {
+        Ok(feedback) => Some(feedback),
+        Err(error) => {
+            warn!(
+                name = output.name(),
+                "no scanout feedback for games: {error:#}"
+            );
+            None
+        }
+    };
+    Ok((surface, vrr, feedback))
 }
 
 /// Sets a screen's mode and prepares its frame cycle.
@@ -538,34 +631,15 @@ fn light(
     let scale = OutputScale::Fractional(info.scale.get());
     output.change_current_state(Some(mode), None, Some(scale), Some(position));
 
-    let mut planes = device.planes(&found.crtc).context("cannot list planes")?;
-    let driver = device.get_driver().context("cannot identify the driver")?;
-    let is_nvidia = [driver.name(), driver.description()]
-        .iter()
-        .any(|text| text.to_string_lossy().to_lowercase().contains("nvidia"));
-    if is_nvidia {
-        // Its overlay planes are too restricted to be worth trying.
-        planes.overlay = Vec::new();
-    }
-
-    let surface = manager
-        .lock()
-        .initialize_output::<GlesRenderer, SceneElement>(
-            found.crtc,
-            found.mode,
-            &[connector.handle()],
-            &output,
-            Some(planes),
-            renderer,
-            &DrmOutputRenderElements::default(),
-        )
-        .map_err(|error| anyhow!("{error}"))?;
-
-    // Game mode: what this screen and the driver say about a variable
-    // refresh rate. It is only used where it needs no mode set, which would
-    // blank the screen each time a game starts or stops.
-    let vrr = surface.with_compositor(|compositor| compositor.vrr_supported(connector.handle()));
-    let vrr_usable = matches!(vrr, Ok(VrrSupport::Supported));
+    let (surface, vrr, feedback) = init_surface(
+        manager,
+        renderer,
+        connector.handle(),
+        found.crtc,
+        found.mode,
+        &output,
+    )?;
+    let vrr_usable = matches!(vrr, Some(VrrSupport::Supported));
     info!(
         name = found.name,
         role = ?info.role,
@@ -578,25 +652,21 @@ fn light(
         direct_scanout_for_games = game.direct_scanout(),
         "screen lit"
     );
-    let feedback = match ScanoutFeedback::new(renderer, manager.device(), &surface) {
-        Ok(feedback) => Some(feedback),
-        Err(error) => {
-            warn!(
-                name = found.name,
-                "no scanout feedback for games: {error:#}"
-            );
-            None
-        }
-    };
     let screen = Screen {
         feedback,
         fed: None,
         cursor_plane: true,
         id: info.id,
+        name: found.name.clone(),
+        connector: connector.handle(),
         crtc: found.crtc,
-        surface,
+        mode: found.mode,
+        connection: Connection::Connected,
+        surface: Some(surface),
         pacing: Pacing::Idle,
-        callbacks_armed: false,
+        frame_timer: None,
+        callback_timer: None,
+        recovery_timer: None,
         frame: Duration::from_secs_f64(1000.0 / f64::from(mode.refresh.max(1))),
         failures: 0,
         boost: Boost::new(game.direct_scanout(), game.vrr() && vrr_usable),
@@ -717,9 +787,24 @@ impl Udev {
             info!("explicit sync is not available on this GPU");
         }
     }
+
+    fn connected_screen_ids(&self) -> Vec<OutputId> {
+        self.screens
+            .iter()
+            .filter(|screen| screen.is_connected())
+            .map(|screen| screen.id)
+            .collect()
+    }
 }
 
 impl State {
+    fn connected_screen_ids(&self) -> Vec<OutputId> {
+        match &self.backend {
+            Backend::Udev(udev) => udev.connected_screen_ids(),
+            Backend::Winit(_) => Vec::new(),
+        }
+    }
+
     /// Draws the screens that are due. Called after each batch of events.
     pub fn redraw_screens(&mut self) {
         let Backend::Udev(udev) = &self.backend else {
@@ -728,14 +813,22 @@ impl State {
         if !udev.active || !self.redraw.any() {
             return;
         }
-        // Only the screens asked for, and among them the screens of games
-        // first: their frame must not wait for the blur of another screen.
-        // A screen still showing its last frame draws once it is done.
+        // Only the connected screens asked for, and among them the screens of
+        // games first: their frame must not wait for the blur of another
+        // screen. A screen still showing its last frame draws once it is done.
         let mut due: Vec<(bool, usize)> = udev
             .screens
             .iter()
             .enumerate()
-            .filter(|(_, screen)| screen.pacing == Pacing::Idle && self.redraw.is_due(screen.id))
+            .filter(|(_, screen)| {
+                screen.surface.is_some()
+                    && should_draw_screen(
+                        udev.active,
+                        screen.connection,
+                        screen.pacing == Pacing::Idle,
+                        self.redraw.is_due(screen.id),
+                    )
+            })
             .map(|(index, screen)| (!self.is_anchored(screen.id), index))
             .collect();
         due.sort_by_key(|(not_a_game, _)| *not_a_game);
@@ -747,20 +840,25 @@ impl State {
 
     /// Draws one screen and sends the frame on its way.
     fn render_screen(&mut self, index: usize) {
-        let Backend::Udev(udev) = &self.backend else {
-            return;
+        let (id, connected) = {
+            let Backend::Udev(udev) = &self.backend else {
+                return;
+            };
+            let Some(screen) = udev.screens.get(index) else {
+                return;
+            };
+            if !screen.is_connected() {
+                return;
+            }
+            (screen.id, udev.connected_screen_ids())
         };
-        let known: Vec<OutputId> = udev.screens.iter().map(|screen| screen.id).collect();
-        let Some(id) = known.get(index).copied() else {
-            return;
-        };
-        if let Some(true) = self.redraw.take(id, &known) {
+        if let Some(true) = self.redraw.take(id, &connected) {
             // What damage tracking cannot see: the next frame is drawn
             // whole. Forgetting the buffers' ages is enough; they stay.
             if let Backend::Udev(udev) = &self.backend {
-                udev.screens[index]
-                    .surface
-                    .with_compositor(|compositor| compositor.reset_buffer_ages());
+                if let Some(surface) = &udev.screens[index].surface {
+                    surface.with_compositor(|compositor| compositor.reset_buffer_ages());
+                }
             }
         }
         self.flush_configures();
@@ -794,6 +892,9 @@ impl State {
         let Some(screen) = udev.screens.get_mut(index) else {
             return;
         };
+        if !screen.is_connected() {
+            return;
+        }
         let Some(view) = self.shell.screen(screen.id).map(|info| info.rect) else {
             return;
         };
@@ -832,16 +933,36 @@ impl State {
                 },
             },
         );
-        let crtc = screen.crtc;
+        let Screen {
+            id,
+            crtc,
+            surface: Some(surface),
+            pacing,
+            frame_timer,
+            callback_timer,
+            frame,
+            failures,
+            boost,
+            vrr_on,
+            feedback,
+            fed,
+            cursor_plane,
+            ..
+        } = screen
+        else {
+            return;
+        };
+        let id = *id;
+        let crtc = *crtc;
+        let frame_duration = *frame;
         // Game mode: a screen held by a fullscreen window may show the
         // buffer of that window as it is, and follow its pace. Every other
         // screen is composited, as it always was.
         let anchored = self
             .shell
             .desk
-            .screen(screen.id)
+            .screen(id)
             .is_some_and(|model| model.anchored().is_some());
-        let id = screen.id;
         // The game hears which buffers the screen shows as they are; a
         // window that stopped being the game hears the usual again.
         let game = self
@@ -852,32 +973,30 @@ impl State {
             .and_then(|window| self.shell.by_id(window))
             .and_then(|managed| managed.window.wl_surface())
             .map(|surface| surface.into_owned())
-            .filter(|_| screen.boost.scanout(true));
-        if screen.fed != game {
-            if let Some(feedback) = &screen.feedback {
-                if let Some(old) = screen.fed.take().filter(|old| old.alive()) {
+            .filter(|_| boost.scanout(true));
+        if *fed != game {
+            if let Some(feedback) = feedback {
+                if let Some(old) = fed.take().filter(|old| old.alive()) {
                     set_feedback(&old, &feedback.usual);
                 }
                 if let Some(new) = &game {
                     set_feedback(new, &feedback.scanout);
                 }
             }
-            screen.fed = game;
+            *fed = game;
         }
-        let wants_vrr = screen.boost.vrr(anchored);
-        if wants_vrr != screen.vrr_on {
-            let switched = screen
-                .surface
-                .with_compositor(|compositor| compositor.use_vrr(wants_vrr));
+        let wants_vrr = boost.vrr(anchored);
+        if wants_vrr != *vrr_on {
+            let switched = surface.with_compositor(|compositor| compositor.use_vrr(wants_vrr));
             match switched {
                 Ok(()) => {
                     info!(?crtc, on = wants_vrr, "variable refresh rate switched");
-                    screen.vrr_on = wants_vrr;
+                    *vrr_on = wants_vrr;
                 }
                 Err(error) => {
                     // Not asked again: the screen keeps its fixed rate.
-                    screen.boost.vrr_failed();
-                    screen.vrr_on = false;
+                    boost.vrr_failed();
+                    *vrr_on = false;
                     warn!(?crtc, %error, "the driver refused the variable refresh rate: left off");
                 }
             }
@@ -890,15 +1009,14 @@ impl State {
         } else {
             self.theme.backdrop.premultiplied()
         };
-        let scanout = screen.boost.scanout(anchored) && self.screenshot_mode.is_none();
+        let scanout = boost.scanout(anchored) && self.screenshot_mode.is_none();
         // The game's buffer on the primary plane whatever its format (10
         // bits, with alpha…), and the pointer on the cursor plane, so that a
         // game showing a pointer is still shown as it is. Whatever the
         // driver refuses is composited instead.
-        let flags = frame_flags(scanout, screen.cursor_plane);
+        let flags = frame_flags(scanout, *cursor_plane);
         let mut draw = |flags| {
-            screen
-                .surface
+            surface
                 .render_frame(&mut udev.renderer, &elements, clear, flags)
                 .map(|frame| {
                     let direct = matches!(frame.primary_element, PrimaryPlaneElement::Element(_));
@@ -916,14 +1034,14 @@ impl State {
             );
             rendered = draw(FrameFlags::empty());
             if scanout {
-                gave_up = screen.boost.scanout_failed();
+                gave_up = boost.scanout_failed();
             }
-            if rendered.is_ok() && std::mem::take(&mut screen.cursor_plane) {
+            if rendered.is_ok() && std::mem::take(cursor_plane) {
                 gave_up = true;
             }
         }
         let direct = matches!(rendered, Ok((_, true)));
-        match screen.boost.frame_shown(anchored, direct) {
+        match boost.frame_shown(anchored, direct) {
             Some(FrameNote::Direct) => {
                 info!(
                     ?crtc,
@@ -941,14 +1059,13 @@ impl State {
         }
         let queued = match rendered {
             Ok((true, _)) => Ok(false),
-            Ok((false, _)) => screen
-                .surface
+            Ok((false, _)) => surface
                 .queue_frame(())
                 .map(|()| true)
                 .map_err(|error| error.to_string()),
             Err(error) => Err(error),
         };
-        if queued.is_err() && direct && screen.boost.scanout_failed() {
+        if queued.is_err() && direct && boost.scanout_failed() {
             warn!(
                 ?crtc,
                 "a directly shown frame was refused: this screen is composited from now on"
@@ -957,7 +1074,7 @@ impl State {
         }
         // A frame that fails while the refresh rate follows the game: the
         // fixed rate is known to work, and comes back with the next frame.
-        if queued.is_err() && screen.vrr_on && screen.boost.vrr_failed() {
+        if queued.is_err() && *vrr_on && boost.vrr_failed() {
             warn!(
                 ?crtc,
                 "a frame failed with the variable refresh rate on: it is turned off for good"
@@ -966,22 +1083,22 @@ impl State {
         }
         if gave_up {
             // Start again from clean buffers, with the next frame.
-            screen.surface.reset_buffers();
+            surface.reset_buffers();
             self.redraw.whole(id);
         }
 
         let (sent, failed) = match queued {
             Ok(sent) => {
-                screen.failures = 0;
+                *failures = 0;
                 (sent, false)
             }
             Err(error) => {
                 // Said once, then every few seconds: a broken screen must
                 // not flood the log.
-                if screen.failures % 240 == 0 {
+                if *failures % 240 == 0 {
                     warn!(?crtc, error, "cannot draw a frame");
                 }
-                screen.failures += 1;
+                *failures += 1;
                 (false, true)
             }
         };
@@ -995,33 +1112,39 @@ impl State {
             // a refresh that never came (with a variable refresh rate, it
             // would wait for nothing). Clients still hear, a refresh later,
             // that a frame went by.
-            screen.pacing = Pacing::Idle;
-            if !std::mem::replace(&mut screen.callbacks_armed, true) {
-                let timer = Timer::from_duration(screen.frame);
+            *pacing = Pacing::Idle;
+            if callback_timer.is_none() {
+                let timer = Timer::from_duration(frame_duration);
                 let armed = self.loop_handle.insert_source(timer, move |_, _, state| {
                     state.frame_went_by(crtc);
                     TimeoutAction::Drop
                 });
-                if let Err(error) = armed {
-                    error!(%error, "cannot arm a frame timer");
-                    screen.callbacks_armed = false;
+                match armed {
+                    Ok(token) => *callback_timer = Some(token),
+                    Err(error) => error!(%error, "cannot arm a frame timer"),
                 }
             }
             self.keep_animating();
             return;
         }
-        screen.pacing = Pacing::Waiting;
+        *pacing = Pacing::Waiting;
         if !sent {
             // Nothing went to the screen, so nothing will come back from it:
             // a timer ends this frame instead.
-            let timer = Timer::from_duration(screen.frame);
+            if let Some(old) = frame_timer.take() {
+                self.loop_handle.remove(old);
+            }
+            let timer = Timer::from_duration(frame_duration);
             let armed = self.loop_handle.insert_source(timer, move |_, _, state| {
-                state.frame_done(crtc);
+                state.frame_timer_fired(crtc);
                 TimeoutAction::Drop
             });
-            if let Err(error) = armed {
-                error!(%error, "cannot arm a frame timer");
-                screen.pacing = Pacing::Idle;
+            match armed {
+                Ok(token) => *frame_timer = Some(token),
+                Err(error) => {
+                    error!(%error, "cannot arm a frame timer");
+                    *pacing = Pacing::Idle;
+                }
             }
         }
         self.keep_animating();
@@ -1029,10 +1152,33 @@ impl State {
 
     /// The screen showed the frame that was queued.
     fn frame_shown(&mut self, crtc: crtc::Handle) {
-        if let Backend::Udev(udev) = &mut self.backend {
+        let connected = if let Backend::Udev(udev) = &mut self.backend {
             let screen = udev.screens.iter_mut().find(|screen| screen.crtc == crtc);
-            if let Some(Err(error)) = screen.map(|screen| screen.surface.frame_submitted()) {
-                debug!(?crtc, %error, "frame not acknowledged");
+            if let Some(screen) = screen {
+                if let Some(surface) = &screen.surface {
+                    if let Err(error) = surface.frame_submitted() {
+                        debug!(?crtc, %error, "frame not acknowledged");
+                    }
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if connected {
+            self.frame_done(crtc);
+        }
+    }
+
+    /// The fallback/retry timer armed when no frame was sent to DRM fired.
+    fn frame_timer_fired(&mut self, crtc: crtc::Handle) {
+        if let Backend::Udev(udev) = &mut self.backend {
+            if let Some(screen) = udev.screens.iter_mut().find(|screen| screen.crtc == crtc) {
+                screen.frame_timer = None;
             }
         }
         self.frame_done(crtc);
@@ -1047,7 +1193,10 @@ impl State {
         let Some(screen) = udev.screens.iter_mut().find(|screen| screen.crtc == crtc) else {
             return;
         };
-        screen.callbacks_armed = false;
+        screen.callback_timer = None;
+        if !screen.is_connected() {
+            return;
+        }
         let id = screen.id;
         self.send_frame_callbacks(Some(id));
     }
@@ -1064,43 +1213,373 @@ impl State {
         let screen = &mut udev.screens[index];
         screen.pacing = Pacing::Idle;
         let id = screen.id;
-        let active = udev.active;
+        let can_draw = udev.active && screen.is_connected();
 
         self.send_frame_callbacks(Some(id));
-        if self.redraw.is_due(id) && active {
+        if can_draw && self.redraw.is_due(id) {
             self.render_screen(index);
         }
     }
 
-    /// The user switched to another virtual terminal, or came back.
-    fn session_event(&mut self, event: SessionEvent) {
-        let Backend::Udev(udev) = &mut self.backend else {
+    /// Handles a udev notification from the DRM subsystem.
+    fn udev_event(&mut self, event: UdevEvent) {
+        let UdevEvent::Changed { device_id } = event else {
+            debug!(?event, "ignoring non-change DRM udev event");
             return;
         };
+        let matches_gpu = match &self.backend {
+            Backend::Udev(udev) => udev.manager.device().device_id() == device_id,
+            Backend::Winit(_) => false,
+        };
+        if !matches_gpu {
+            debug!(device_id, "ignoring udev change for another DRM device");
+            return;
+        }
+        self.sync_connectors();
+    }
+
+    /// Rescans DRM connectors and updates known screens that disconnected or
+    /// came back. Unknown connectors are ignored (dynamic monitors are out of
+    /// scope).
+    fn sync_connectors(&mut self) {
+        let events = {
+            let Backend::Udev(udev) = &mut self.backend else {
+                return;
+            };
+            if !udev.active {
+                debug!("deferring connector scan while session is paused");
+                return;
+            }
+            match udev.scanner.scan_connectors(udev.manager.device()) {
+                Ok(result) => result,
+                Err(error) => {
+                    warn!(%error, "cannot scan DRM connectors");
+                    return;
+                }
+            }
+        };
+
+        let mut handled = Vec::new();
+        for event in events {
+            let (connector_info, kind) = match event {
+                DrmScanEvent::Disconnected { connector, .. } => {
+                    (connector, ConnectorEvent::Disconnected)
+                }
+                DrmScanEvent::Connected { connector, .. } => (connector, ConnectorEvent::Connected),
+                DrmScanEvent::Changed { connector, .. } => (connector, ConnectorEvent::Changed),
+            };
+            let handle = connector_info.handle();
+            let action = {
+                let Backend::Udev(udev) = &self.backend else {
+                    return;
+                };
+                let known: Vec<_> = udev
+                    .screens
+                    .iter()
+                    .map(|screen| (screen.connector, screen.connection))
+                    .collect();
+                decide_event(&known, &handle, kind)
+            };
+            match action {
+                HotplugAction::Disconnect { index } => {
+                    handled.push(index);
+                    self.disconnect_screen(index);
+                }
+                HotplugAction::Reconnect { index } => {
+                    handled.push(index);
+                    self.reconnect_screen(index);
+                }
+                HotplugAction::Noop => {}
+                HotplugAction::IgnoreUnknown => {
+                    let name = connector_name(&connector_info);
+                    info!(
+                        name,
+                        event = ?kind,
+                        "ignoring hotplug event for unknown connector (dynamic monitors are not supported yet)"
+                    );
+                }
+            }
+        }
+
+        // If an earlier reconnect failed while the connector stayed connected,
+        // a later udev `Changed` event emits no new `DrmScanEvent` unless the
+        // mode list changed; retry any known disconnected screen whose
+        // connector is now reported connected.
+        let retry_indices: Vec<usize> = {
+            let Backend::Udev(udev) = &self.backend else {
+                return;
+            };
+            udev.screens
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| !handled.contains(index))
+                .filter_map(|(index, screen)| {
+                    let is_connected = udev
+                        .scanner
+                        .connectors()
+                        .get(&screen.connector)
+                        .is_some_and(|info| info.state() == connector::State::Connected);
+                    needs_recovery_retry(screen.connection, is_connected).then_some(index)
+                })
+                .collect()
+        };
+        for index in retry_indices {
+            self.reconnect_screen(index);
+        }
+    }
+
+    /// Marks a known screen disconnected, stops frame pacing and timers, and
+    /// releases its DRM surface while keeping its windows and layout intact.
+    fn disconnect_screen(&mut self, index: usize) {
+        let (id, name, role, timers) = {
+            let Backend::Udev(udev) = &mut self.backend else {
+                return;
+            };
+            let Some(screen) = udev.screens.get_mut(index) else {
+                return;
+            };
+            let id = screen.id;
+            let name = screen.name.clone();
+            let role = self.shell.screen(id).map(|info| info.role);
+
+            if let (Some(feedback), Some(old)) = (&screen.feedback, screen.fed.take()) {
+                if old.alive() {
+                    set_feedback(&old, &feedback.usual);
+                }
+            }
+
+            // Drop the DrmOutput so KMS clears its CRTC/planes and any pending
+            // frame inside DrmCompositor is discarded.
+            screen.surface = None;
+            screen.connection = Connection::Disconnected {
+                recovery_attempts: 0,
+            };
+            screen.pacing = Pacing::Idle;
+            screen.vrr_on = false;
+            screen.failures = 0;
+
+            let timers = [
+                screen.frame_timer.take(),
+                screen.callback_timer.take(),
+                screen.recovery_timer.take(),
+            ];
+            (id, name, role, timers)
+        };
+
+        for token in timers.into_iter().flatten() {
+            self.loop_handle.remove(token);
+        }
+        // Drop any queued redraw for this screen so it does not keep waking
+        // the redraw pass while disconnected.
+        let connected = self.connected_screen_ids();
+        let _ = self.redraw.take(id, &connected);
+
+        info!(name, ?role, "screen disconnected: pausing output rendering");
+    }
+
+    /// Re-applies mode setting on a known returning screen using its original
+    /// CRTC, mode, and `Output`, then schedules a full redraw.
+    fn reconnect_screen(&mut self, index: usize) {
+        let (id, name, connector, crtc, mode, role) = {
+            let Backend::Udev(udev) = &mut self.backend else {
+                return;
+            };
+            if !udev.active {
+                return;
+            }
+            let Some(screen) = udev.screens.get_mut(index) else {
+                return;
+            };
+            if screen.is_connected() {
+                return;
+            }
+            if let Some(token) = screen.recovery_timer.take() {
+                self.loop_handle.remove(token);
+            }
+            let id = screen.id;
+            let role = self.shell.screen(id).map(|info| info.role);
+            (
+                id,
+                screen.name.clone(),
+                screen.connector,
+                screen.crtc,
+                screen.mode,
+                role,
+            )
+        };
+        let Some(output) = self.output(id).cloned() else {
+            warn!(name, ?role, "cannot recover screen: Wayland output missing");
+            return;
+        };
+
+        let result = {
+            let Backend::Udev(udev) = &mut self.backend else {
+                return;
+            };
+            init_surface(
+                &mut udev.manager,
+                &mut udev.renderer,
+                connector,
+                crtc,
+                mode,
+                &output,
+            )
+        };
+
+        match result {
+            Ok((surface, vrr, feedback)) => {
+                surface.with_compositor(|compositor| compositor.reset_buffer_ages());
+                let vrr_usable = matches!(vrr, Some(VrrSupport::Supported));
+                if let Backend::Udev(udev) = &mut self.backend {
+                    if let Some(screen) = udev.screens.get_mut(index) {
+                        screen.surface = Some(surface);
+                        screen.connection = Connection::Connected;
+                        screen.pacing = Pacing::Idle;
+                        screen.failures = 0;
+                        screen.vrr_on = false;
+                        screen.vrr_usable = vrr_usable;
+                        screen.boost =
+                            Boost::new(udev.game.direct_scanout(), udev.game.vrr() && vrr_usable);
+                        screen.feedback = feedback;
+                        screen.fed = None;
+                        screen.cursor_plane = true;
+                    }
+                }
+                self.redraw.whole(id);
+                info!(
+                    name,
+                    ?role,
+                    vrr = ?vrr,
+                    "screen reconnected: mode restored"
+                );
+            }
+            Err(error) => {
+                let should_retry = if let Backend::Udev(udev) = &mut self.backend {
+                    if let Some(screen) = udev.screens.get_mut(index) {
+                        let (next, retry) = next_recovery_failure(screen.connection);
+                        screen.connection = next;
+                        retry
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                warn!(
+                    name,
+                    ?role,
+                    will_retry = should_retry,
+                    "screen reconnected but mode recovery failed: {error:#}"
+                );
+                if should_retry {
+                    let timer = Timer::from_duration(RECOVERY_RETRY_DELAY);
+                    match self.loop_handle.insert_source(timer, move |_, _, state| {
+                        state.retry_screen_recovery(connector);
+                        TimeoutAction::Drop
+                    }) {
+                        Ok(token) => {
+                            if let Backend::Udev(udev) = &mut self.backend {
+                                if let Some(screen) = udev.screens.get_mut(index) {
+                                    screen.recovery_timer = Some(token);
+                                }
+                            }
+                        }
+                        Err(timer_error) => {
+                            error!(%timer_error, "cannot arm screen recovery retry timer");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Retries mode recovery for a connector whose initial reconnect failed
+    /// (for instance while the DisplayPort link or EDID was still settling).
+    fn retry_screen_recovery(&mut self, connector: connector::Handle) {
+        let index = {
+            let Backend::Udev(udev) = &mut self.backend else {
+                return;
+            };
+            let Some(index) = udev
+                .screens
+                .iter()
+                .position(|screen| screen.connector == connector)
+            else {
+                return;
+            };
+            udev.screens[index].recovery_timer = None;
+            if !udev.active || udev.screens[index].is_connected() {
+                return;
+            }
+            let still_connected = udev
+                .manager
+                .device()
+                .get_connector(connector, false)
+                .is_ok_and(|info| info.state() == connector::State::Connected);
+            if !still_connected {
+                return;
+            }
+            index
+        };
+        self.reconnect_screen(index);
+    }
+
+    /// The user switched to another virtual terminal, or came back.
+    fn session_event(&mut self, event: SessionEvent) {
         match event {
             SessionEvent::PauseSession => {
                 info!("session paused");
-                udev.active = false;
-                udev.libinput.suspend();
-                udev.manager.pause();
+                let timers: Vec<RegistrationToken> = {
+                    let Backend::Udev(udev) = &mut self.backend else {
+                        return;
+                    };
+                    udev.active = false;
+                    udev.libinput.suspend();
+                    udev.manager.pause();
+                    udev.screens
+                        .iter_mut()
+                        .flat_map(|screen| {
+                            screen.pacing = Pacing::Idle;
+                            [
+                                screen.frame_timer.take(),
+                                screen.callback_timer.take(),
+                                screen.recovery_timer.take(),
+                            ]
+                        })
+                        .flatten()
+                        .collect()
+                };
+                for token in timers {
+                    self.loop_handle.remove(token);
+                }
             }
             SessionEvent::ActivateSession => {
                 info!("session resumed");
-                if udev.libinput.resume().is_err() {
-                    error!("cannot resume input devices");
+                {
+                    let Backend::Udev(udev) = &mut self.backend else {
+                        return;
+                    };
+                    if udev.libinput.resume().is_err() {
+                        error!("cannot resume input devices");
+                    }
+                    if let Err(error) = udev.manager.lock().activate(false) {
+                        error!(%error, "cannot take the screens back");
+                    }
+                    udev.active = true;
+                    for screen in &mut udev.screens {
+                        screen.pacing = Pacing::Idle;
+                        // Asked again with the next frame of a game.
+                        screen.vrr_on = false;
+                    }
                 }
-                if let Err(error) = udev.manager.lock().activate(false) {
-                    error!(%error, "cannot take the screens back");
+                // Re-scan connectors to catch monitors disconnected or
+                // reconnected while another virtual terminal was shown.
+                self.sync_connectors();
+                // `activate` reset the state of each connected screen
+                // (`reset_state`); draw every connected screen whole again.
+                for id in self.connected_screen_ids() {
+                    self.redraw.whole(id);
                 }
-                udev.active = true;
-                for screen in &mut udev.screens {
-                    screen.pacing = Pacing::Idle;
-                    // Asked again with the next frame of a game.
-                    screen.vrr_on = false;
-                }
-                // `activate` reset the state of each screen (`reset_state`);
-                // what they show is drawn whole again.
-                self.redraw_whole();
             }
         }
     }
