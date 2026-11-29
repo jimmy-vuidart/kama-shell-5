@@ -31,7 +31,7 @@ touchent des fichiers modifiés depuis, donc leurs numéros de ligne ne valent p
 | #19 | valable | `installed.rs` relit toutes les 3 s, rétroéclairage toutes les 2 s |
 | #20 | valable | une bulle permanente (« sticky ») garde le minuteur de 250 ms actif sans fin |
 | #21 | atténué | l'accueil spatial ne s'ouvre plus que sur les écrans libres (`ab01308`) ; recalculs dans `view()` non revus |
-| #22 | valable | `load_audio_sinks` (deux `pactl` bloquants) à chaque état du compositeur (`settings/src/app.rs`) |
+| #22 | **réglé** | `pactl` ne tourne plus sur le fil de l’interface : interrogé en `spawn_blocking` au démarrage et à l’ouverture de la page Audio ; un changement de fichier ne fait que réappliquer la dernière réponse
 | #23 | à revérifier | `backend/udev.rs` très modifié depuis (`7ef9e11` : redessin par écran) |
 | #24 | à revérifier | `render/scene.rs` modifié 7 fois depuis |
 | #25 | valable | `broadcast` fait un `write_all` sur une socket non bloquante : un dock momentanément lent (`WouldBlock`) est déconnecté |
@@ -208,7 +208,7 @@ Ordre conseillé : **#13** (une ligne, bug réel), **#25** (fiabilité du dock),
 
 ## Moyens
 
-- [ ] **#22 — `[Avéré]` `coquille-settings` : 2× `pactl` bloquants sur le thread UI à chaque `Event::State` du compositeur**
+- [x] **#22 — `[Avéré]` `coquille-settings` : 2× `pactl` bloquants sur le thread UI à chaque `Event::State` du compositeur**
   - **Où** : `crates/settings/src/app.rs:158-193`, `crates/settings/src/app.rs:322-327`, `crates/settings/src/model.rs:567-583`
   - **Cause** : Chaque changement de focus ou de titre de fenêtre déclenche `read_file()` → relecture `config.toml` + 2 `Command::new("pactl").output()` synchrones sur le thread UI, même hors page Audio.
   - **Piste** : Ne relire la config que sur `Event::ConfigChanged` et charger les sinks en `spawn_blocking` uniquement à l'ouverture de la page Audio.
