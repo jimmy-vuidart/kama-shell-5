@@ -106,6 +106,7 @@ pub fn capture_output(state: &mut State, output_id: OutputId) -> anyhow::Result<
 
     let wallpapers = state.active_wallpapers();
     let shaders = state.backend.shaders().clone();
+    let pointer = state.pointer_location();
     let renderer = state.backend.renderer();
 
     let layers = Layers {
@@ -130,6 +131,7 @@ pub fn capture_output(state: &mut State, output_id: OutputId) -> anyhow::Result<
             motions: &mut state.panel_motions,
             ghosts: &mut state.panel_ghosts,
             pace: state.pace,
+            pointer,
             now: std::time::Instant::now(),
         },
     };

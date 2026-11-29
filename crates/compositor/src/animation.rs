@@ -91,6 +91,11 @@ impl Pace {
         }
     }
 
+    /// Whether things move at all.
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
     pub fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
     }

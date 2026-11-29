@@ -263,6 +263,7 @@ impl State {
                 )
             };
         let full_redraw = self.redraw.take_everything().unwrap_or(false);
+        let pointer = self.pointer_location();
         let Backend::Winit(winit) = &mut self.backend else {
             return;
         };
@@ -330,6 +331,7 @@ impl State {
                                 motions: &mut self.panel_motions,
                                 ghosts: &mut self.panel_ghosts,
                                 pace: self.pace,
+                                pointer,
                                 now: Instant::now(),
                             },
                         },

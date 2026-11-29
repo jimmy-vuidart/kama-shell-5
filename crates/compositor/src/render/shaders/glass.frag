@@ -39,6 +39,11 @@ uniform float saturation;
 // far it shifts what is seen through it at most, how bright its specular
 // edge is, and a light lift of the whole pane.
 uniform vec4 liquid;
+// The light of its edge: its color (rgb) and, on a metallic theme, where
+// along the width it is brightest (a, from 0 at the left to 1 at the right;
+// below 0, evenly lit), with the color of that peak.
+uniform vec4 liquid_tint;
+uniform vec4 liquid_peak;
 
 // Both textures were taken from the render target: their texel (0, 0) is the
 // fragment at `*_origin`, and they hold more than they use, up to `*_max`.
@@ -151,7 +156,15 @@ vec4 liquid_glass(vec2 p, vec2 half_size) {
     float line = 1.0 - smoothstep(width * 0.5, width, -d);
     float glow = pow(1.0 - x, 3.0);
     float specular = liquid.z * (line * (0.5 + 0.5 * facing) + glow * 0.5 * facing * facing);
-    color.rgb = mix(color.rgb, vec3(1.0), clamp(specular, 0.0, 1.0));
+    vec3 tint = liquid_tint.rgb;
+    if (liquid_tint.a >= 0.0) {
+        // Brushed metal: the light gathers where it is, dimmer elsewhere.
+        float along = (p.x + half_size.x) / max(2.0 * half_size.x, 1.0);
+        float near = exp(-pow((along - liquid_tint.a) / 0.22, 2.0));
+        specular *= 0.55 + 0.9 * near;
+        tint = mix(tint, liquid_peak.rgb, near);
+    }
+    color.rgb = mix(color.rgb, tint, clamp(specular, 0.0, 1.0));
     return color;
 }
 

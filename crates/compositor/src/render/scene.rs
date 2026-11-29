@@ -31,7 +31,7 @@ use smithay::wayland::shell::wlr_layer::Layer;
 use tracing::warn;
 
 use super::clipped::{ClippedSurface, inscribed, needs_clip};
-use super::glass::{Blur, GlassCache, GlassElement, Mask};
+use super::glass::{Blur, GlassCache, GlassElement, LiquidLight, Mask};
 use super::per_view::PerView;
 use super::shaders::Shaders;
 use super::shadow::{Shadow, ShadowCache};
@@ -41,6 +41,7 @@ use crate::decoration::paint::{SWITCHER_TILE_RADIUS, TitlebarSpec};
 use crate::panels::Panel;
 use crate::shell::Shell;
 use crate::theme::{Rgba, Theme};
+use coquille_theme::shine;
 
 /// How far from a view the pointer may be and still show on it: more than
 /// any pointer image is large.
@@ -821,12 +822,32 @@ pub struct PanelMotion {
     entry: Option<Entry>,
     /// What it showed at the last frame it stood still.
     pub snapshot: Vec<Piece>,
+    /// The light along the edge of each pane of its liquid glass.
+    lights: Vec<shine::Light<Instant>>,
 }
 
 impl PanelMotion {
-    /// Still coming in.
+    /// Still coming in, or the light of its glass still gliding.
     pub fn busy(&self, now: Instant) -> bool {
         self.entry.is_some_and(|entry| !entry.done(now))
+            || self.lights.iter().any(shine::Light::moving)
+    }
+}
+
+/// How the edge of liquid glass is lit: its strength, and the metal of a
+/// metallic theme.
+#[derive(Debug, Clone, Copy)]
+struct Edge {
+    specular: f32,
+    metal: Option<coquille_theme::Metal>,
+}
+
+impl Edge {
+    /// The light of an edge, gathered at `at` on a metallic theme.
+    fn light_at(&self, at: f32) -> LiquidLight {
+        self.metal
+            .as_ref()
+            .map_or(LiquidLight::WHITE, |metal| LiquidLight::metal(metal, at))
     }
 }
 
@@ -879,8 +900,9 @@ fn panel_elements(
     layers: &[Layer],
     view: Rect,
     scale: f64,
-    specular: f32,
+    edge: Edge,
 ) -> Vec<SceneElement> {
+    let specular = edge.specular;
     let to_view = Point::<i32, Logical>::from((-view.x, -view.y));
     let shift = ModelPoint::new(-view.x, -view.y);
     let now = motion.now;
@@ -915,6 +937,7 @@ fn panel_elements(
                     Mask::Liquid {
                         radii: [radius; 4],
                         specular,
+                        light: edge.light_at(shine::REST),
                     },
                     Blur::new(glass.strength, scale),
                     look.alpha,
@@ -960,6 +983,49 @@ fn panel_elements(
             .as_deref()
             .and_then(|state| state.entry)
             .map_or(Look::still(place), |entry| entry.look(place, now));
+        // The light along the edge of each pane of its liquid glass: on a
+        // metallic theme, it glides after the pointer over the pane.
+        let lights: Vec<LiquidLight> = match (edge.metal, state.as_deref_mut()) {
+            (Some(_), Some(state)) if is_coquille => {
+                state
+                    .lights
+                    .resize_with(panel.liquid.len(), shine::Light::default);
+                let pointer = (
+                    motion.pointer.x - f64::from(view.x),
+                    motion.pointer.y - f64::from(view.y),
+                );
+                panel
+                    .liquid
+                    .iter()
+                    .zip(&mut state.lights)
+                    .map(|(piece, light)| {
+                        let (x, y, w, h) = (
+                            f64::from(origin.x + piece.x),
+                            f64::from(origin.y + piece.y),
+                            f64::from(piece.width),
+                            f64::from(piece.height),
+                        );
+                        let over = pointer.0 >= x
+                            && pointer.0 < x + w
+                            && pointer.1 >= y
+                            && pointer.1 < y + h;
+                        light.target = shine::target(pointer.0 as f32, x as f32, w as f32, over);
+                        let elapsed = light
+                            .last
+                            .map_or(1.0 / 60.0, |last| now.duration_since(last).as_secs_f32())
+                            .min(0.1);
+                        light.current = if motion.pace.enabled() {
+                            shine::step(light.current, light.target, elapsed)
+                        } else {
+                            light.target
+                        };
+                        light.last = light.moving().then_some(now);
+                        edge.light_at(light.current)
+                    })
+                    .collect()
+            }
+            _ => vec![edge.light_at(shine::REST); panel.liquid.len()],
+        };
         let (sx, sy) = look.scale();
         let surface_scale = (scale * sx, scale * sy);
         let at = |point: Point<i32, Logical>| {
@@ -1027,6 +1093,7 @@ fn panel_elements(
                     Mask::Liquid {
                         radii: [radius; 4],
                         specular,
+                        light: lights[index],
                     },
                     Blur::new(glass.strength, scale),
                     look.alpha,
@@ -1054,6 +1121,8 @@ pub struct PanelAnimation<'a> {
     pub ghosts: &'a mut [PanelGhost],
     pub pace: Pace,
     pub now: Instant,
+    /// Where the pointer is, in the global space.
+    pub pointer: Point<f64, Logical>,
 }
 
 /// Builds the render elements for a locked frame: strictly the cursor and any
@@ -1135,6 +1204,10 @@ pub fn build(
         crate::theme::ThemeKind::Dark => 0.4,
         // A gold edge, lit like brushed metal.
         crate::theme::ThemeKind::Gold => 0.6,
+    };
+    let edge = Edge {
+        specular,
+        metal: theme.metal,
     };
 
     if !freeze.is_empty() {
@@ -1291,7 +1364,7 @@ pub fn build(
         &[Layer::Overlay],
         view,
         scale,
-        specular,
+        edge,
     ));
     if let Some(panel) = panel.filter(|panel| overlaps(panel.place, view)) {
         let look = panel.look.translated(shift);
@@ -1436,7 +1509,7 @@ pub fn build(
         &[Layer::Top],
         view,
         scale,
-        specular,
+        edge,
     ));
     elements.extend(windows);
     // The capsules never cover a tidied window: under all of them is under
@@ -1482,7 +1555,7 @@ pub fn build(
         &under,
         view,
         scale,
-        specular,
+        edge,
     ));
     for (buffer, rect) in wallpapers {
         if overlaps(*rect, view) {

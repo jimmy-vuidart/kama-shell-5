@@ -52,7 +52,45 @@ pub enum Mask {
         radii: [f32; 4],
         /// How bright its edge is: more on a light theme.
         specular: f32,
+        /// The light of its edge (`LiquidLight::WHITE` outside a metallic
+        /// theme).
+        light: LiquidLight,
     },
+}
+
+/// The light along the edge of liquid glass: its color, and on a metallic
+/// theme where it gathers and the color of its peak.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LiquidLight {
+    /// rgb, and where along the width the light gathers (below 0: evenly).
+    pub tint: [f32; 4],
+    pub peak: [f32; 4],
+}
+
+impl LiquidLight {
+    /// The plain white edge, lit from the top left.
+    pub const WHITE: Self = Self {
+        tint: [1.0, 1.0, 1.0, -1.0],
+        peak: [1.0; 4],
+    };
+
+    /// The edge of a metallic theme, its light at `at` (a fraction of the
+    /// width).
+    pub fn metal(metal: &coquille_theme::Metal, at: f32) -> Self {
+        let rgb = |color: coquille_theme::Color| {
+            [
+                f32::from(color.r) / 255.0,
+                f32::from(color.g) / 255.0,
+                f32::from(color.b) / 255.0,
+            ]
+        };
+        let [r, g, b] = rgb(metal.border_mid);
+        let [pr, pg, pb] = rgb(metal.shine_peak);
+        Self {
+            tint: [r, g, b, at],
+            peak: [pr, pg, pb, 1.0],
+        }
+    }
 }
 
 impl Mask {
@@ -63,7 +101,11 @@ impl Mask {
         match self {
             Mask::Rounded { radii } => MaskKey::Rounded(*radii),
             Mask::Alpha { radii, .. } => MaskKey::Alpha(*radii),
-            Mask::Liquid { radii, specular } => MaskKey::Liquid(*radii, *specular),
+            Mask::Liquid {
+                radii,
+                specular,
+                light,
+            } => MaskKey::Liquid(*radii, *specular, *light),
         }
     }
 }
@@ -72,7 +114,7 @@ impl Mask {
 enum MaskKey {
     Rounded([f32; 4]),
     Alpha([f32; 4]),
-    Liquid([f32; 4], f32),
+    Liquid([f32; 4], f32, LiquidLight),
 }
 
 /// Behind liquid glass, colors are richer than behind frosted glass.
@@ -834,13 +876,18 @@ impl GlassElement {
                 *radii
             }
         };
-        let (mask_mode, saturation, liquid) = match &self.mask {
-            Mask::Rounded { .. } => (0, 1.15f32, [0.0; 4]),
-            Mask::Alpha { .. } => (1, 1.15, [0.0; 4]),
-            Mask::Liquid { radii, specular } => (
+        let (mask_mode, saturation, liquid, light) = match &self.mask {
+            Mask::Rounded { .. } => (0, 1.15f32, [0.0; 4], LiquidLight::WHITE),
+            Mask::Alpha { .. } => (1, 1.15, [0.0; 4], LiquidLight::WHITE),
+            Mask::Liquid {
+                radii,
+                specular,
+                light,
+            } => (
                 2,
                 LIQUID_SATURATION,
                 liquid_uniform(self.shape.size, radii[0], *specular),
+                *light,
             ),
         };
         let texel = |level: &Level| {
@@ -867,6 +914,8 @@ impl GlassElement {
             Uniform::new("mask_tex", 1i32),
             Uniform::new("saturation", saturation),
             Uniform::new("liquid", liquid),
+            Uniform::new("liquid_tint", light.tint),
+            Uniform::new("liquid_peak", light.peak),
             Uniform::new("blur_origin", origin(cache.origin)),
             Uniform::new("blur_texel", texel(source)),
             Uniform::new("blur_max", limit(source)),

@@ -23,14 +23,10 @@ use iced::{
 
 use crate::style::{Metal, Palette};
 
+use coquille_theme::shine as light;
+
 /// Where the light rests, in percent of the width from the left.
-pub const REST: f32 = 24.0;
-/// How far the light may go under the pointer, in percent.
-const RANGE: (f32, f32) = (4.0, 96.0);
-/// Smoothing per frame at 60 Hz: the light covers 16 % of the way left.
-const LERP: f32 = 0.16;
-/// Closer than this, in percent, the light is where it goes.
-const SETTLED: f32 = 0.05;
+pub const REST: f32 = light::REST * 100.0;
 
 static MOTION: AtomicBool = AtomicBool::new(true);
 
@@ -115,52 +111,15 @@ impl<'a, Message: 'a> From<Shine<'a, Message>> for Element<'a, Message> {
     }
 }
 
-/// Where the light is, and where it goes.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct State {
-    current: f32,
-    target: f32,
-    last: Option<Instant>,
-}
+/// Where the light is (a fraction of the width), and where it goes.
+type State = light::Light<Instant>;
 
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            current: REST,
-            target: REST,
-            last: None,
-        }
-    }
-}
-
-/// Where the light goes: under the pointer when it is over `bounds`
-/// (horizontally clamped), at rest otherwise.
-pub fn target(pointer: Option<(f32, f32)>, bounds: Rectangle) -> f32 {
-    match pointer {
-        Some((x, y))
-            if bounds.width > 0.0
-                && x >= bounds.x
-                && x <= bounds.x + bounds.width
-                && y >= bounds.y
-                && y <= bounds.y + bounds.height =>
-        {
-            ((x - bounds.x) / bounds.width * 100.0).clamp(RANGE.0, RANGE.1)
-        }
-        _ => REST,
-    }
-}
-
-/// The light after `elapsed` seconds on its way: the smoothing of the
-/// design, per frame at 60 Hz, made independent of the frame rate. Once
-/// close enough, it is exactly there.
-pub fn step(current: f32, target: f32, elapsed: f32) -> f32 {
-    let kept = (1.0 - LERP).powf(elapsed.max(0.0) * 60.0);
-    let next = target + (current - target) * kept;
-    if (next - target).abs() <= SETTLED {
-        target
-    } else {
-        next
-    }
+/// Where the light goes, in percent: under the pointer when it is over
+/// `bounds` (horizontally clamped), at rest otherwise.
+fn target(pointer: Option<(f32, f32)>, bounds: Rectangle) -> f32 {
+    let over = |x: f32, y: f32| bounds.contains(iced::Point::new(x, y));
+    let (x, over) = pointer.map_or((0.0, false), |(x, y)| (x, over(x, y)));
+    light::target(x, bounds.x, bounds.width, over) * 100.0
 }
 
 /// The stops of a CSS-like gradient given in percent (which may lie outside
@@ -380,7 +339,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Shine<'_, Message> {
         let bounds = layout.bounds();
         if bounds.width > 0.0 && bounds.height > 0.0 {
             let state = tree.state.downcast_ref::<State>();
-            self.paint(renderer, bounds, state.current);
+            self.paint(renderer, bounds, state.current * 100.0);
         }
     }
 
@@ -426,13 +385,13 @@ impl<Message> Widget<Message, Theme, Renderer> for Shine<'_, Message> {
             Event::Mouse(mouse::Event::CursorMoved { .. }) => {
                 let pointer = cursor.position().map(|point| (point.x, point.y));
                 state.target = if motion() {
-                    target(pointer, bounds)
+                    target(pointer, bounds) / 100.0
                 } else {
-                    REST
+                    light::REST
                 };
             }
             Event::Mouse(mouse::Event::CursorLeft) | Event::Window(window::Event::Unfocused) => {
-                state.target = REST;
+                state.target = light::REST;
             }
             Event::Window(window::Event::RedrawRequested(now)) => {
                 if state.current == state.target {
@@ -444,7 +403,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Shine<'_, Message> {
                     .map_or(1.0 / 60.0, |last| now.duration_since(last).as_secs_f32())
                     .min(0.1);
                 state.current = if motion() {
-                    step(state.current, state.target, elapsed)
+                    light::step(state.current, state.target, elapsed)
                 } else {
                     state.target
                 };
@@ -511,32 +470,6 @@ mod tests {
         assert_eq!(target(Some((299.0, 60.0)), BOX), 96.0);
         assert_eq!(target(Some((200.0, 10.0)), BOX), REST);
         assert_eq!(target(None, BOX), REST);
-    }
-
-    #[test]
-    fn the_light_glides_at_the_same_pace_whatever_the_frame_rate() {
-        let at_60 = step(REST, 74.0, 1.0 / 60.0);
-        assert!((at_60 - (REST + 50.0 * LERP)).abs() < 1e-3);
-
-        let mut at_144 = REST;
-        for _ in 0..12 {
-            at_144 = step(at_144, 74.0, 1.0 / 144.0);
-        }
-        let mut at_60 = REST;
-        for _ in 0..5 {
-            at_60 = step(at_60, 74.0, 1.0 / 60.0);
-        }
-        assert!((at_144 - at_60).abs() < 0.05, "{at_144} vs {at_60}");
-    }
-
-    #[test]
-    fn the_light_settles_exactly_where_it_goes() {
-        let mut light = 80.0;
-        for _ in 0..200 {
-            light = step(light, REST, 1.0 / 60.0);
-        }
-        assert_eq!(light, REST);
-        assert_eq!(step(REST + 0.04, REST, 1.0 / 60.0), REST);
     }
 
     fn white(a: f32) -> Color {

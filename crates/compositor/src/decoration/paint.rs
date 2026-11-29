@@ -207,6 +207,18 @@ impl Painter {
         if let Some(line) = rounded_rect(0.0, height - 1.0, width, 1.0, [0.0; 4]) {
             fill(&mut pixmap, &line, theme.separator, s);
         }
+        if let Some(metal) = &theme.metal {
+            metal_edge(
+                &mut pixmap,
+                metal,
+                radius,
+                0.0,
+                width - 2.0 * radius,
+                2.0,
+                1.0,
+                s,
+            );
+        }
 
         let place = layout.icon;
         self.app_mark(
@@ -314,6 +326,12 @@ impl Painter {
         }
         if let Some(rim_path) = pill(layout.rect, 0.5) {
             outline(&mut pixmap, &rim_path, theme.rim, 1.0, s);
+        }
+        if let Some(metal) = &theme.metal {
+            let rect = layout.rect;
+            let round = rect.h as f32 / 2.0;
+            let (x, width) = (rect.x as f32 + round, rect.w as f32 - 2.0 * round);
+            metal_edge(&mut pixmap, metal, x, rect.y as f32, width, 1.5, 0.85, s);
         }
         for (index, (capsule, cell)) in spec.capsules.iter().zip(&layout.capsules).enumerate() {
             let hover = spec.hovered.filter(|(under, _)| *under == index);
@@ -437,6 +455,18 @@ impl Painter {
         }
         if let Some(rim) = rounded_rect(0.5, 0.5, w - 1.0, h - 1.0, [RADIUS - 0.5; 4]) {
             outline(&mut background, &rim, theme.rim, 1.0, s);
+        }
+        if let Some(metal) = &theme.metal {
+            metal_edge(
+                &mut background,
+                metal,
+                RADIUS,
+                0.0,
+                w - 2.0 * RADIUS,
+                2.0,
+                1.0,
+                s,
+            );
         }
         for (tile, cell) in spec.tiles.iter().zip(&layout.tiles) {
             let icon = Rect::new(
@@ -737,6 +767,61 @@ fn blend(pixel: &mut PremultipliedColorU8, [r, g, b, a]: [u8; 4]) {
     }
 }
 
+/// Where the light of a metallic theme rests along an edge (`coquille_ui`
+/// moves it under the pointer; painted pixmaps keep it there).
+const SHINE_REST: f32 = 0.24;
+/// How far the bright part of an edge spreads on each side of the light.
+const SHINE_SPREAD: f32 = 0.22;
+
+/// The lit edge of a metallic theme, `height` high, along `x..x + width`
+/// at `y`: dim at both ends, bright around the light, its peak at rest.
+#[allow(clippy::too_many_arguments)]
+fn metal_edge(
+    pixmap: &mut Pixmap,
+    metal: &coquille_theme::Metal,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    opacity: f32,
+    s: f32,
+) {
+    use tiny_skia::{GradientStop, LinearGradient, Point, Rect as SkiaRect, SpreadMode};
+
+    if width <= 0.0 {
+        return;
+    }
+    let color = |color: Rgba| {
+        let alpha = (f32::from(color.a) * opacity).round() as u8;
+        Color::from_rgba8(color.r, color.g, color.b, alpha)
+    };
+    let stops = vec![
+        GradientStop::new(0.0, color(metal.border_dim)),
+        GradientStop::new(SHINE_REST - SHINE_SPREAD, color(metal.border_mid)),
+        GradientStop::new(SHINE_REST, color(metal.shine_peak)),
+        GradientStop::new(SHINE_REST + SHINE_SPREAD, color(metal.border_mid)),
+        GradientStop::new(1.0, color(metal.border_dim)),
+    ];
+    let Some(shader) = LinearGradient::new(
+        Point::from_xy(x, y),
+        Point::from_xy(x + width, y),
+        stops,
+        SpreadMode::Pad,
+        Transform::identity(),
+    ) else {
+        return;
+    };
+    let Some(rect) = SkiaRect::from_xywh(x, y, width, height) else {
+        return;
+    };
+    let mut paint = Paint {
+        shader,
+        ..Paint::default()
+    };
+    paint.anti_alias = true;
+    pixmap.fill_rect(rect, &paint, Transform::from_scale(s, s), None);
+}
+
 fn paint(color: Rgba) -> Paint<'static> {
     let mut paint = Paint::default();
     paint.set_color(Color::from_rgba8(color.r, color.g, color.b, color.a));
@@ -978,6 +1063,21 @@ mod tests {
         assert_eq!(pixel(&pixmap, 0, 37), [255, 255, 255, 255]);
         assert_eq!(pixel(&pixmap, 99, 37), [255, 255, 255, 255]);
         assert_eq!(pixel(&pixmap, 50, 0), [255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn a_metal_edge_is_brightest_where_the_light_rests() {
+        let metal = coquille_theme::Metal::GOLD;
+        let mut pixmap = Pixmap::new(200, 4).unwrap();
+
+        metal_edge(&mut pixmap, &metal, 0.0, 0.0, 200.0, 2.0, 1.0, 1.0);
+
+        let light = pixel(&pixmap, 48, 0);
+        let end = pixel(&pixmap, 199, 0);
+        assert!(light[3] > end[3], "{light:?} vs {end:?}");
+        assert!(light[0] > 200, "{light:?}");
+        // Only the top edge is lit.
+        assert_eq!(pixel(&pixmap, 48, 3), [0, 0, 0, 0]);
     }
 
     #[test]

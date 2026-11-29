@@ -980,6 +980,7 @@ impl State {
                     freeze,
                 )
             };
+        let pointer = self.pointer_location();
         let Backend::Udev(udev) = &mut self.backend else {
             return;
         };
@@ -1026,6 +1027,7 @@ impl State {
                         motions: &mut self.panel_motions,
                         ghosts: &mut self.panel_ghosts,
                         pace: self.pace,
+                        pointer,
                         now: Instant::now(),
                     },
                 },
