@@ -270,7 +270,7 @@ GOLD = dict(
         ("#ab7e34", "#38280e"),
         ("#c99a4a", "#463312"),
     ],
-    shadow=("#050403", 0.55),
+    shadow=("#0a0503", 0.55),
     shine=("#f5c96a", "#fff8dc"),
 )
 
@@ -304,7 +304,8 @@ def draw_metal(image, pane, metal, index, width, height, px, py, rng):
     gold = mix(foot_colour, tip_colour, depth[..., None])
     # Turned away from the light, its right side darkens.
     away = smoothstep(0.15, 1.1, (lx + side / 2) / height)
-    gold = mix(gold, rgb("#120c05"), (0.45 * away)[..., None])
+    # Toward a red bronze: a yellow merely darkened turns olive.
+    gold = mix(gold, rgb("#1e0e05"), (0.45 * away)[..., None])
 
     # Brushed: fine streaks along the sheet's long side, each a little
     # lighter or darker, blurred along the stroke.
@@ -313,14 +314,35 @@ def draw_metal(image, pane, metal, index, width, height, px, py, rng):
     across = ((ly + side) / max(unit, 0.5)).astype(np.int64) % streaks.size
     gold = gold * (1.0 + 0.045 * streaks[across])[..., None]
 
-    # Satin: a broad soft sheen across the sheet, at a place of its own, and
-    # the light from the top left grazing its steep side.
+    # Polished metal is lit by what it reflects: as nothing lights a
+    # wallpaper, the reflections are drawn in. Bands across the sheet,
+    # slanted a little, as a studio would show: a sharp bright one in a
+    # wide glow, a dark one right after (the contrast makes the metal), a
+    # softer second one further down. The brushing stretches and breaks
+    # them; they fade on the side turned away from the light.
     shine, peak = (rgb(c) for c in GOLD["shine"])
-    band_at = 0.16 + 0.05 * (index % 3)
-    band = 0.34 * np.exp(-(((drop - band_at) / 0.09) ** 2))
     from_left = lx + side / 2
+    at = drop - 0.12 * from_left / height
+    first = 0.10 + 0.045 * (index % 3)
+    coarse = np.convolve(streaks, np.ones(9, dtype=np.float32) / 9, mode="same")
+    broken = np.clip(1.0 + 0.5 * coarse[across], 0.4, 1.6)
+    facing = mix(1.0, 0.45, away)
+
+    def band(centre, spread):
+        return np.exp(-(((at - centre) / spread) ** 2))
+
+    dark = 0.55 * band(first + 0.10, 0.045) * facing
+    gold = mix(gold, rgb("#241006"), dark[..., None])
+    glow = 0.45 * band(first, 0.09) * facing
+    glow += 0.30 * band(first + 0.30, 0.06) * facing
+    gold = mix(gold, shine, np.clip(glow * broken, 0.0, 1.0)[..., None])
+    # The brightest of the reflection stays gold, never silver.
+    spark = 0.8 * band(first, 0.022) * facing * broken
+    gold = mix(gold, mix(peak, shine, 0.35), np.clip(spark, 0.0, 0.85)[..., None])
+
+    # The light from the top left grazing its steep side.
     graze = 0.36 * np.exp(-from_left / (150 * unit)) * (1.0 - smoothstep(0.1, 1.0, drop))
-    gold = mix(gold, shine, np.clip(band + graze, 0.0, 1.0)[..., None])
+    gold = mix(gold, shine, np.clip(graze, 0.0, 1.0)[..., None])
 
     # A bevel: a dark crease just inside the edge, then the bright edge.
     crease = 0.35 * np.exp(-(((dist + 5 * unit) / (3 * unit)) ** 2))
