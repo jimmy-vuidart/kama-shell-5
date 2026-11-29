@@ -91,6 +91,12 @@ pub fn liquid_uniform(size: Size<i32, Physical>, radius: f32, specular: f32) -> 
 }
 
 /// Clamp blur strength to 1..=5.
+/// Full damage of an element placed at `geometry`: Smithay wants it relative
+/// to the element, so only the size counts.
+fn element_damage(geometry: Rectangle<i32, Physical>) -> Rectangle<i32, Physical> {
+    Rectangle::from_size(geometry.size)
+}
+
 pub fn clamp_strength(strength: u8) -> u8 {
     strength.clamp(1, 5)
 }
@@ -346,7 +352,7 @@ impl Element for GlassElement {
         if commit == Some(self.commit) {
             DamageSet::default()
         } else {
-            DamageSet::from_slice(&[self.geometry])
+            DamageSet::from_slice(&[element_damage(self.geometry)])
         }
     }
 
@@ -967,6 +973,15 @@ impl RenderElement<GlesRenderer> for GlassElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn damage_is_relative_to_the_element() {
+        let geometry = Rectangle::new((300, 200).into(), (640, 480).into());
+        assert_eq!(
+            element_damage(geometry),
+            Rectangle::from_size((640, 480).into())
+        );
+    }
 
     const W: f32 = 1920.0;
     const H: f32 = 1080.0;
