@@ -3085,3 +3085,22 @@ fn a_game_is_never_moved_to_another_screen() {
     assert_eq!(place(&desk, 2), Placement::Maximized(RIGHT));
     desk.check_invariants().unwrap();
 }
+
+#[test]
+fn a_window_of_the_game_asking_fullscreen_leaves_the_game_anchored() {
+    let mut desk = desk().with_spatial(true);
+    open(&mut desk, 1, "steam_app_123", LEFT);
+    desk.set_anchored(WindowId(1), true).unwrap();
+    open(&mut desk, 2, "steam_app_123", CENTER);
+
+    assert_eq!(
+        desk.set_fullscreen(WindowId(2), None),
+        Err(ModelError::Anchored(CENTER))
+    );
+    // Leaving the fullscreen it never had releases nothing.
+    desk.set_anchored(WindowId(2), false).unwrap();
+    assert_eq!(desk.screen(CENTER).unwrap().anchored(), Some(WindowId(1)));
+    assert!(geo(&desk, 1).anchored);
+    assert!(geo(&desk, 2).visible);
+    desk.check_invariants().unwrap();
+}

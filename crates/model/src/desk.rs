@@ -1074,6 +1074,16 @@ impl Desk {
             Some(output) => self.screen_index(output)?,
             None => from,
         };
+        // A window of the game (a web page it opens) never takes its screen
+        // from it: the game would be left fullscreen on a screen no longer
+        // anchored. It stays floating over the game.
+        let app = self.windows.get(&id).and_then(|record| record.app.as_ref());
+        let game = self.screens[to].anchored().filter(|game| *game != id);
+        if let (Some(app), Some(game)) = (app, game) {
+            if self.anchoring_window_of(app) == Some(game) {
+                return Err(ModelError::Anchored(self.screens[to].id()));
+            }
+        }
         if to != from {
             self.take(from, id);
             let size = match spot {
