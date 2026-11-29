@@ -29,7 +29,7 @@ touchent des fichiers modifiés depuis, donc leurs numéros de ligne ne valent p
 | #17 | atténué | `identity` ne relit plus le catalogue que pour une appli inconnue dont l'empreinte a changé (quelques `stat`) ; fond d'écran et capture toujours sur le fil principal |
 | #18 | valable | `Handle::from_rgba` toujours dans `view()` (`ui/bar.rs`, `ui/toasts.rs`) |
 | #19 | valable | `installed.rs` relit toutes les 3 s, rétroéclairage toutes les 2 s |
-| #20 | valable | une bulle permanente (« sticky ») garde le minuteur de 250 ms actif sans fin |
+| #20 | **réglé** | un seul réveil à l'échéance de la prochaine bulle (`NotifyState::next_expiry`), aucun pour les bulles permanentes ; même traitement pour l'OSD |
 | #21 | atténué | l'accueil spatial ne s'ouvre plus que sur les écrans libres (`ab01308`) ; recalculs dans `view()` non revus |
 | #22 | valable | `load_audio_sinks` (deux `pactl` bloquants) à chaque état du compositeur (`settings/src/app.rs`) |
 | #23 | à revérifier | `backend/udev.rs` très modifié depuis (`7ef9e11` : redessin par écran) |
@@ -192,7 +192,7 @@ Ordre conseillé : **#13** (une ligne, bug réel), **#25** (fiabilité du dock),
   - **Impact** : Consommation CPU idle, dégradation des C-states et autonomie batterie sur portable, latence sur le slider audio.
   - **Piste** : Remplacer `nmcli`/`bluetoothctl`/`upower` par des abonnements D-Bus `PropertiesChanged` via `zbus` (déjà dépendance) ; remplacer le poll 3 s par `inotify` ; débouncer `audio.rs` (50–100 ms).
 
-- [ ] **#20 — `[Avéré]` Dock : `ExpireToasts` à 4 Hz (250 ms) — boucle infinie sur toast sticky (alerte batterie 5 %)**
+- [x] **#20 — `[Avéré]` Dock : `ExpireToasts` à 4 Hz (250 ms) — boucle infinie sur toast sticky (alerte batterie 5 %)**
   - **Où** : `crates/dock/src/app.rs:3706-3709`, `crates/dock/src/app.rs:1780`, `crates/dock/src/backend/notify.rs:222`
   - **Cause** : Tant que `notify.visible` est non vide, un timer 4 Hz émet `ExpireToasts`, forçant `request_refresh_all` sur toutes les surfaces. Un toast sticky (`expire_ms: None`, ex. alerte batterie critique 5 %) fait tourner tout le dock à 4 FPS indéfiniment.
   - **Impact** : Charge GPU/CPU soutenue précisément lorsque la batterie est critique.

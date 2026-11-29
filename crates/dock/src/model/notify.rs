@@ -254,6 +254,20 @@ impl NotifyState {
             .collect()
     }
 
+    /// When the next visible toast is due to expire, by the same rules as
+    /// [`Self::expire_due`]: none when every toast on screen is sticky (or
+    /// none is shown), so nothing needs to wake up.
+    pub fn next_expiry(&self) -> Option<Instant> {
+        self.visible
+            .iter()
+            .filter_map(|id| {
+                let ms = self.notice(*id)?.expire_ms?;
+                let shown = self.shown_at.get(id)?;
+                Some(*shown + Duration::from_millis(u64::from(ms)))
+            })
+            .min()
+    }
+
     /// Hides the toasts whose time is up. Their notices stay open in
     /// history, except transient ones: those are closed, and their ids
     /// returned to emit `Expired`.
@@ -966,6 +980,46 @@ mod tests {
         assert!(state.expire_due(later).is_empty());
         assert!(state.expire(later).is_empty());
         assert_eq!(state.visible, vec![id]);
+    }
+
+    #[test]
+    fn next_expiry_ignores_sticky_toasts() {
+        let mut state = NotifyState::new();
+        assert_eq!(state.next_expiry(), None);
+        let mut sticky = notice(0, "stay");
+        sticky.expire_ms = None;
+        state.ingest(sticky, &left_bar(), &[]);
+        assert_eq!(state.next_expiry(), None);
+    }
+
+    #[test]
+    fn next_expiry_is_the_earliest_timed_deadline() {
+        let mut state = NotifyState::new();
+        let bars = left_bar();
+        let mut sticky = notice(0, "stay");
+        sticky.expire_ms = None;
+        state.ingest(sticky, &bars, &[]);
+        let mut long = notice(0, "long");
+        long.expire_ms = Some(5000);
+        state.ingest(long, &bars, &[]);
+        let mut short = notice(0, "short");
+        short.expire_ms = Some(800);
+        state.ingest(short, &bars, &[]);
+        let short_id = state
+            .visible_notices()
+            .into_iter()
+            .find(|n| n.summary == "short")
+            .unwrap()
+            .id;
+        let deadline = state.shown_at(short_id).unwrap() + Duration::from_millis(800);
+        assert_eq!(state.next_expiry(), Some(deadline));
+        // Nothing is due before it, and it is due at it.
+        assert!(
+            state
+                .expire_due(deadline - Duration::from_millis(1))
+                .is_empty()
+        );
+        assert_eq!(state.expire_due(deadline), vec![short_id]);
     }
 
     #[test]
