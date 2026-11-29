@@ -1,6 +1,7 @@
 //! Where frames go and where input comes from: a window of another session,
 //! or the real screens.
 
+mod hotplug;
 pub mod udev;
 pub mod winit;
 
