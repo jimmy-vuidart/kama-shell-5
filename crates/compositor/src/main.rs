@@ -24,6 +24,7 @@ mod render;
 mod resize;
 mod scale;
 mod screenshot;
+mod session;
 mod shell;
 mod shortcuts;
 mod state;
@@ -188,8 +189,10 @@ struct Cli {
     no_xwayland: bool,
 
     /// Session de connexion : indique l'affichage aux services de la session
-    /// (activation D-Bus, portails). À ne pas utiliser à côté d'une autre
-    /// session graphique du même utilisateur, qui partage ces services.
+    /// (activation D-Bus, portails) et pilote la cible systemd
+    /// `coquille-session.target` (démarrage automatique). À ne pas utiliser à
+    /// côté d'une autre session graphique du même utilisateur, qui partage ces
+    /// services.
     #[arg(long)]
     export_environment: bool,
 
@@ -353,15 +356,18 @@ fn main() -> anyhow::Result<()> {
     } else {
         info!("XWayland is turned off: X11 applications will not run");
     }
-    if let Backend::Udev(udev) = &mut state.backend {
+    let _session = if let Backend::Udev(udev) = &mut state.backend {
         udev.init_explicit_sync(&state.display_handle);
-        if cli.export_environment {
-            export_environment(&state);
-        }
+        let session = cli
+            .export_environment
+            .then(|| session::Session::start(&state));
         state.center_pointer();
         // The first frame must not wait for the first input event.
         handle.insert_idle(|state| state.redraw_screens());
-    }
+        session
+    } else {
+        None
+    };
     info!(socket = ?state.socket_name, "listening");
 
     if let Some(path) = cli.screenshot {
@@ -423,47 +429,6 @@ fn main() -> anyhow::Result<()> {
     })?;
     info!("stopped");
     Ok(())
-}
-
-/// Tells the session's services (D-Bus activation, portals) which display
-/// to use, as they are started outside of the compositor.
-fn export_environment(state: &State) {
-    let mut variables = vec![
-        format!("WAYLAND_DISPLAY={}", state.socket_name.to_string_lossy()),
-        "XDG_CURRENT_DESKTOP=coquille".to_owned(),
-        // Chromium and Electron keep their keys in the Secret Service only
-        // on a desktop they know; this variable makes them (see
-        // `coquille-session`).
-        "GNOME_DESKTOP_SESSION_ID=this-is-deprecated".to_owned(),
-    ];
-    // Qt applications started by those services follow the theme too.
-    if let Some(theme) = app_theme::qt_platform_theme() {
-        variables.push(format!("{}={theme}", app_theme::QT_PLATFORM_THEME_VAR));
-    }
-    // Where the dock, started by those services, finds the compositor.
-    if let Some(ipc) = &state.ipc {
-        variables.push(format!(
-            "{}={}",
-            coquille_ipc::SOCKET_ENV,
-            ipc.path.display()
-        ));
-    }
-    // Where X11 applications started by those services find the X server.
-    if let Some(number) = state.xdisplay {
-        variables.push(format!("DISPLAY={}", xwayland::display_name(number)));
-        if let Some(scale) = xwayland::steam_scale(state.x11_scale) {
-            variables.push(format!("{}={scale}", xwayland::STEAM_SCALE_VAR));
-        }
-    }
-    let result = std::process::Command::new("dbus-update-activation-environment")
-        .arg("--systemd")
-        .args(&variables)
-        .status();
-    match result {
-        Ok(status) if status.success() => {}
-        Ok(status) => warn!(%status, "cannot export the environment to the session"),
-        Err(error) => warn!(%error, "cannot export the environment to the session"),
-    }
 }
 
 /// Opens the host window and the timer that paces its frames.

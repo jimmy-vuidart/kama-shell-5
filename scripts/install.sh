@@ -45,6 +45,21 @@ portals="${PORTALS_DIR:-/usr/share/xdg-desktop-portal/portals}"
 portal_entry="$portals/coquille.portal"
 files_portal_entry="$portals/coquille-files.portal"
 portals_config="${XDG_CONFIG_HOME:-$HOME/.config}/xdg-desktop-portal/coquille-portals.conf"
+# User systemd units for the login session lifecycle (graphical-session.target,
+# XDG autostart, and optional clipboard persistence).
+systemd_user_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+session_target="$systemd_user_dir/coquille-session.target"
+clip_persist_service="$systemd_user_dir/coquille-clip-persist.service"
+session_wants_dir="$systemd_user_dir/coquille-session.target.wants"
+clip_persist_want="$session_wants_dir/coquille-clip-persist.service"
+
+# Reloads systemd's user manager when its bus is reachable; never fails when
+# running in a sandbox or without an active user systemd instance.
+reload_systemd_user() {
+    if command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
+        systemctl --user daemon-reload >/dev/null 2>&1 || true
+    fi
+}
 
 # Runs a command as root unless the directory it writes in is already
 # writable (a scratch SESSIONS_DIR or PORTALS_DIR, for trying the script out).
@@ -65,7 +80,10 @@ if [[ "${1:-}" == "--uninstall" ]]; then
     rm -f -- "${bin:?}" "${dock_bin:?}" "${dock_watch:?}" "${settings_bin:?}" "${files_bin:?}" \
         "${session_bin:?}" "${keyring_bin:?}" "${polkit_bin:?}" "${entry:?}" "${settings_entry:?}" \
         "${files_entry:?}" "${files_dbus_service:?}" "${portals_config:?}" \
-        "${gtk_cleanup_autostart:?}"
+        "${gtk_cleanup_autostart:?}" "${session_target:?}" "${clip_persist_service:?}" \
+        "${clip_persist_want:?}"
+    rmdir --ignore-fail-on-non-empty "$session_wants_dir" 2>/dev/null || true
+    reload_systemd_user
     rm -rf -- "${wallpapers_dir:?}" "${fonts_dir:?}" "${gtk4_theme_dir:?}"
     if command -v fc-cache >/dev/null; then
         fc-cache -f "$prefix/share/fonts" >/dev/null 2>&1 || true
@@ -144,13 +162,26 @@ else
     config_note="conservée"
 fi
 
-# Sandboxed applications reach the keyring and file chooser through this choice
-# of portal; if the user already has a file, only add FileChooser when absent.
+# Sandboxed applications reach the keyring, file chooser and fallback portals
+# through this file; if the user already has one, only add missing entries.
 if [[ ! -e "$portals_config" ]]; then
     install -Dm644 config/coquille-portals.conf "$portals_config"
-elif ! grep -q '^org\.freedesktop\.impl\.portal\.FileChooser=' "$portals_config"; then
-    printf '\norg.freedesktop.impl.portal.FileChooser=coquille-files;gtk\n' >>"$portals_config"
+else
+    if ! grep -q '^default=' "$portals_config"; then
+        printf '\ndefault=gtk\n' >>"$portals_config"
+    fi
+    if ! grep -q '^org\.freedesktop\.impl\.portal\.FileChooser=' "$portals_config"; then
+        printf '\norg.freedesktop.impl.portal.FileChooser=coquille-files;gtk\n' >>"$portals_config"
+    fi
 fi
+
+# Systemd user target and optional clipboard persistence service for real login
+# sessions (never started in nested mode or manual VT runs).
+install -Dm644 config/coquille-session.target "$session_target"
+install -Dm644 config/coquille-clip-persist.service "$clip_persist_service"
+mkdir -p "$session_wants_dir"
+ln -sfn ../coquille-clip-persist.service "$clip_persist_want"
+reload_systemd_user
 
 # The icons of the shell come from a package, never installed from here.
 icons_package=reversal-icon-theme-git
@@ -299,6 +330,7 @@ coquille est installé :
   paramètres       $settings_bin  (bouton du dock, à côté de la déconnexion)
   fichiers         $files_bin  ($files_portal_note)
   session          $session_bin  (lance aussi le dock, le trousseau, l'agent polkit et le portail fichiers)
+  cible systemd    $session_target
   trousseau        $keyring_bin  ($portal_note)
   agent polkit     $polkit_bin  (mots de passe administrateur)
   menu             $entry

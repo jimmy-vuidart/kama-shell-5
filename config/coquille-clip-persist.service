@@ -1,0 +1,23 @@
+# Keeps Wayland clipboard contents alive after the source application closes,
+# using the data-control protocol supported by coquille.
+#
+# Installed in ~/.config/systemd/user/ and enabled via a symlink in
+# coquille-session.target.wants/. Only regular clipboard is persisted (primary
+# selection is not implemented by coquille). When wl-clip-persist is not
+# installed, the ConditionPathExists checks skip the unit cleanly without error.
+[Unit]
+Description=Keep Wayland clipboard contents persistent (wl-clip-persist)
+PartOf=coquille-session.target
+After=coquille-session.target
+ConditionPathExists=|/usr/bin/wl-clip-persist
+ConditionPathExists=|/usr/local/bin/wl-clip-persist
+ConditionPathExists=|%h/.local/bin/wl-clip-persist
+
+[Service]
+Type=simple
+ExecStart=/bin/sh -c 'PATH="%h/.local/bin:$PATH" exec wl-clip-persist --clipboard regular'
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=coquille-session.target
