@@ -50,6 +50,7 @@ pub enum Message {
     Layout(Choice),
     Variant(Choice),
     Terminal(Choice),
+    IdleScreenOff(Choice),
     /// Default application changed for a MIME category.
     DefaultApp(DefaultCategory, Choice),
     /// Audio settings.
@@ -273,6 +274,9 @@ impl App {
                 variant: choice.value,
             }),
             Message::Terminal(choice) => self.change(Change::Terminal(choice.value)),
+            Message::IdleScreenOff(choice) => {
+                self.change(Change::IdleScreenOff(model::idle_screen_off_of(&choice)));
+            }
             Message::DefaultApp(category, choice) => {
                 if let Some(desktop_id) = choice.value {
                     info!(?category, %desktop_id, "default application changed");

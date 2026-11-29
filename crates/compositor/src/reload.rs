@@ -32,6 +32,7 @@ impl State {
         self.restyle(kind, config.accent());
         self.terminal = config.terminal.clone().unwrap_or_else(default_terminal);
         self.sticky_edges_ms = config.game.sticky_edges_ms();
+        self.set_idle_config(config.idle);
         if !self.keyboard_pinned {
             let keyboard = &config.keyboard;
             self.set_keyboard_layout(keyboard.layout.as_deref(), keyboard.variant.as_deref());

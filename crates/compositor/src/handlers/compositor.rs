@@ -115,6 +115,13 @@ impl CompositorHandler for State {
         }
 
         self.queue_redraw_for(surface);
+        if self.idle.inhibits_surface(surface) {
+            self.refresh_idle_inhibition();
+        }
+    }
+
+    fn destroyed(&mut self, surface: &WlSurface) {
+        self.remove_idle_inhibitors_for(surface);
     }
 }
 

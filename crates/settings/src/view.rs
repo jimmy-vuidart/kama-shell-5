@@ -1446,6 +1446,38 @@ fn system<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
         ));
     }
 
+    let idle_secs = file.idle_screen_off_secs();
+    let idle_choices = model::idle_screen_off_choices(idle_secs);
+    let idle_choice = model::idle_screen_off_choice(&idle_choices, idle_secs);
+    let power = vec![
+        setting(
+            "Extinction des écrans",
+            "Éteint les écrans après une période d'inactivité (une vidéo ou un jeu ancré empêche \
+             la veille).",
+            None,
+            picker(
+                idle_choices,
+                idle_choice,
+                Message::IdleScreenOff,
+                200.0,
+                palette,
+            ),
+            palette,
+        ),
+        setting(
+            "Réveil au mouvement de la souris",
+            "Rallume les écrans dès que la souris bouge ; désactivé, seuls le clavier, les clics \
+             et la molette les réveillent.",
+            None,
+            switch(
+                file.idle_wake_on_motion(),
+                |on| Message::Change(Change::IdleWakeOnMotion(on)),
+                palette,
+            ),
+            palette,
+        ),
+    ];
+
     let installed = |name: &str| app.terminals.contains(&name);
     let terminals = model::terminals(installed, file.terminal.as_deref());
     let terminal = model::chosen(&terminals, file.terminal.as_deref());
@@ -1484,6 +1516,7 @@ fn system<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
     .spacing(4);
     column![
         section("Clavier", card(keyboard, palette), palette),
+        section("Énergie", card(power, palette), palette),
         section("Applications", card(applications, palette), palette),
         file_note
     ]

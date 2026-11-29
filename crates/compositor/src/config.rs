@@ -49,6 +49,7 @@ pub struct Config {
     pub glass: GlassConfig,
     pub animations: AnimationsConfig,
     pub game: GameConfig,
+    pub idle: IdleConfig,
     pub wallpaper: WallpaperConfig,
 }
 
@@ -111,6 +112,30 @@ impl GameConfig {
     pub fn sticky_edges_ms(&self) -> u64 {
         self.sticky_edges_ms
             .unwrap_or(Self::DEFAULT_STICKY_EDGES_MS)
+    }
+}
+
+/// Screen idle and DPMS power management.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct IdleConfig {
+    /// Seconds of inactivity before powering screens off via DPMS; 0 disables
+    /// automatic screen-off. Defaults to 600 (10 minutes).
+    pub screen_off_secs: Option<u64>,
+    /// Whether pointer motion wakes screens from DPMS off. Defaults to `true`.
+    pub wake_on_motion: Option<bool>,
+}
+
+impl IdleConfig {
+    pub const DEFAULT_SCREEN_OFF_SECS: u64 = 600;
+
+    pub fn screen_off_secs(&self) -> u64 {
+        self.screen_off_secs
+            .unwrap_or(Self::DEFAULT_SCREEN_OFF_SECS)
+    }
+
+    pub fn wake_on_motion(&self) -> bool {
+        self.wake_on_motion.unwrap_or(true)
     }
 }
 
@@ -582,6 +607,8 @@ mod tests {
         assert_eq!(config.game.sticky_edges_ms, Some(300));
         assert_eq!(config.game.direct_scanout, Some(true));
         assert_eq!(config.game.vrr, Some(true));
+        assert_eq!(config.idle.screen_off_secs, Some(600));
+        assert_eq!(config.idle.wake_on_motion, Some(true));
         assert_eq!(config.mouse.accel_speed, Some(0.0));
         assert_eq!(
             config.mouse.accel_profile,
@@ -623,6 +650,8 @@ mod tests {
             Change::StickyEdges(450),
             Change::DirectScanout(false),
             Change::Vrr(false),
+            Change::IdleScreenOff(900),
+            Change::IdleWakeOnMotion(false),
             Change::Animations(false),
             Change::Dock(OutputRole::Center, DockPlace::Horizontal),
             Change::Dock(OutputRole::Right, DockPlace::VerticalRight),
@@ -669,6 +698,8 @@ mod tests {
                 | Change::StickyEdges(_)
                 | Change::DirectScanout(_)
                 | Change::Vrr(_)
+                | Change::IdleScreenOff(_)
+                | Change::IdleWakeOnMotion(_)
                 | Change::Animations(_)
                 | Change::Dock(_, _)
                 | Change::Layout(_, _)
@@ -711,6 +742,8 @@ mod tests {
         assert_eq!(config.keyboard.variant.as_deref(), Some("bepo"));
         assert_eq!(config.game.sticky_edges_ms(), 450);
         assert!(!config.game.direct_scanout() && !config.game.vrr());
+        assert_eq!(config.idle.screen_off_secs(), 900);
+        assert!(!config.idle.wake_on_motion());
         assert!(!config.animations.enabled());
         assert_eq!(config.mouse.accel_speed, Some(0.2));
         assert_eq!(config.mouse.accel_profile, Some(MouseAccelProfile::Flat));
@@ -834,5 +867,21 @@ mod tests {
         .unwrap();
         assert!(spatial.is_spatial());
         assert_eq!(spatial.mode, Some(ShellMode::Spatial));
+    }
+
+    #[test]
+    fn idle_settings_default_and_reject_unknown_fields() {
+        let defaults = parse("").unwrap().idle;
+        assert_eq!(defaults.screen_off_secs(), 600);
+        assert!(defaults.wake_on_motion());
+
+        let disabled = parse("[idle]\nscreen_off_secs = 0\nwake_on_motion = false\n")
+            .unwrap()
+            .idle;
+        assert_eq!(disabled.screen_off_secs(), 0);
+        assert!(!disabled.wake_on_motion());
+
+        assert!(parse("[idle]\nscreen_off_secs = -1\n").is_err());
+        assert!(parse("[idle]\nunknown = true\n").is_err());
     }
 }

@@ -167,6 +167,8 @@ pub struct Udev {
     screens: Vec<Screen>,
     /// False while another virtual terminal is shown.
     active: bool,
+    /// False while screens are powered off via DPMS (idle sleep).
+    outputs_powered: bool,
     /// Explicit synchronisation with clients, where the driver has it.
     pub syncobj: Option<DrmSyncobjState>,
     /// What the configuration allows in game mode, as it was read last.
@@ -407,6 +409,7 @@ pub fn init(
         manager,
         screens,
         active: true,
+        outputs_powered: true,
         syncobj: None,
         game: game.clone(),
         mouse: mouse.clone(),
@@ -706,6 +709,50 @@ impl Udev {
         }
     }
 
+    /// True when the session holds the DRM device and screens are powered on.
+    fn can_draw(&self) -> bool {
+        self.active && self.outputs_powered
+    }
+
+    /// Turns every screen off via DRM DPMS (`false`) or prepares them to
+    /// resume displaying frames (`true`).
+    pub fn set_outputs_power(&mut self, on: bool) {
+        if self.outputs_powered == on {
+            return;
+        }
+        self.outputs_powered = on;
+        if !self.active {
+            debug!(on, "outputs power state recorded while session is paused");
+            return;
+        }
+        if on {
+            info!("waking outputs (DPMS on)");
+            for screen in &mut self.screens {
+                screen.pacing = Pacing::Idle;
+                // Asked again with the next frame of a game.
+                screen.vrr_on = false;
+                screen.surface.with_compositor(|compositor| {
+                    if let Err(error) = compositor.reset_state() {
+                        warn!(crtc = ?screen.crtc, %error, "cannot reset DRM state on wake");
+                    }
+                    compositor.reset_buffer_ages();
+                });
+            }
+        } else {
+            info!("powering outputs off (DPMS off)");
+            for screen in &mut self.screens {
+                screen.pacing = Pacing::Idle;
+                screen.vrr_on = false;
+                let cleared = screen
+                    .surface
+                    .with_compositor(|compositor| compositor.clear());
+                if let Err(error) = cleared {
+                    warn!(crtc = ?screen.crtc, %error, "cannot power off output");
+                }
+            }
+        }
+    }
+
     /// Offers explicit synchronisation to clients when the driver can do it;
     /// the proprietary NVIDIA driver needs it for flicker-free clients.
     pub fn init_explicit_sync(&mut self, dh: &smithay::reexports::wayland_server::DisplayHandle) {
@@ -725,7 +772,7 @@ impl State {
         let Backend::Udev(udev) = &self.backend else {
             return;
         };
-        if !udev.active || !self.redraw.any() {
+        if !udev.can_draw() || !self.redraw.any() {
             return;
         }
         // Only the screens asked for, and among them the screens of games
@@ -1064,10 +1111,10 @@ impl State {
         let screen = &mut udev.screens[index];
         screen.pacing = Pacing::Idle;
         let id = screen.id;
-        let active = udev.active;
+        let can_draw = udev.can_draw();
 
         self.send_frame_callbacks(Some(id));
-        if self.redraw.is_due(id) && active {
+        if self.redraw.is_due(id) && can_draw {
             self.render_screen(index);
         }
     }
@@ -1093,6 +1140,7 @@ impl State {
                     error!(%error, "cannot take the screens back");
                 }
                 udev.active = true;
+                udev.outputs_powered = true;
                 for screen in &mut udev.screens {
                     screen.pacing = Pacing::Idle;
                     // Asked again with the next frame of a game.
@@ -1100,6 +1148,7 @@ impl State {
                 }
                 // `activate` reset the state of each screen (`reset_state`);
                 // what they show is drawn whole again.
+                self.wake_idle();
                 self.redraw_whole();
             }
         }

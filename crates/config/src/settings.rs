@@ -309,6 +309,10 @@ pub struct Settings {
     pub sticky_edges_ms: Option<u64>,
     pub direct_scanout: Option<bool>,
     pub vrr: Option<bool>,
+    /// Seconds of inactivity before powering screens off via DPMS (0 = never).
+    pub idle_screen_off_secs: Option<u64>,
+    /// Whether pointer motion wakes screens from DPMS off.
+    pub idle_wake_on_motion: Option<bool>,
     /// Windows and panels ease from one place to the next.
     pub animations: Option<bool>,
     pub docks: PerScreen<Option<DockPlace>>,
@@ -342,6 +346,7 @@ pub struct Settings {
 impl Settings {
     pub const DEFAULT_STICKY_EDGES_MS: u64 = 300;
     pub const DEFAULT_DOCK_ICON_SIZE: u32 = 24;
+    pub const DEFAULT_IDLE_SCREEN_OFF_SECS: u64 = 600;
 
     /// Reads the file. One that is not valid TOML says nothing.
     pub fn parse(text: &str) -> Self {
@@ -402,6 +407,10 @@ impl Settings {
                 .and_then(|delay| u64::try_from(delay).ok()),
             direct_scanout: switch(&["game", "direct_scanout"]),
             vrr: switch(&["game", "vrr"]),
+            idle_screen_off_secs: item(&["idle", "screen_off_secs"])
+                .and_then(Item::as_integer)
+                .and_then(|secs| u64::try_from(secs).ok()),
+            idle_wake_on_motion: switch(&["idle", "wake_on_motion"]),
             animations: switch(&["animations", "enabled"]),
             docks: PerScreen::from_roles(|role| {
                 let said = text_of(&["dock", "screens", role_name(role)])?;
@@ -469,6 +478,15 @@ impl Settings {
 
     pub fn vrr(&self) -> bool {
         self.vrr.unwrap_or(true)
+    }
+
+    pub fn idle_screen_off_secs(&self) -> u64 {
+        self.idle_screen_off_secs
+            .unwrap_or(Self::DEFAULT_IDLE_SCREEN_OFF_SECS)
+    }
+
+    pub fn idle_wake_on_motion(&self) -> bool {
+        self.idle_wake_on_motion.unwrap_or(true)
     }
 
     pub fn animations(&self) -> bool {
@@ -598,6 +616,10 @@ pub enum Change {
     StickyEdges(u64),
     DirectScanout(bool),
     Vrr(bool),
+    /// In seconds; 0 disables automatic DPMS screen-off.
+    IdleScreenOff(u64),
+    /// Whether pointer motion wakes screens from DPMS off.
+    IdleWakeOnMotion(bool),
     Animations(bool),
     Dock(OutputRole, DockPlace),
     Layout(OutputRole, LayoutKind),
@@ -676,6 +698,11 @@ pub fn apply(text: &str, change: &Change) -> Option<String> {
         }
         Change::DirectScanout(on) => with_value(text, &["game", "direct_scanout"], (*on).into()),
         Change::Vrr(on) => with_value(text, &["game", "vrr"], (*on).into()),
+        Change::IdleScreenOff(secs) => {
+            let secs = i64::try_from(*secs).unwrap_or(i64::MAX);
+            with_value(text, &["idle", "screen_off_secs"], secs.into())
+        }
+        Change::IdleWakeOnMotion(on) => with_value(text, &["idle", "wake_on_motion"], (*on).into()),
         Change::Animations(on) => with_value(text, &["animations", "enabled"], (*on).into()),
         Change::Dock(role, place) => {
             let path = ["dock", "screens", role_name(*role)];
@@ -934,6 +961,8 @@ mod tests {
                 device: "alsa_output.hdmi".into(),
                 visible: false,
             },
+            Change::IdleScreenOff(900),
+            Change::IdleWakeOnMotion(false),
         ];
 
         let mut text = SAMPLE.to_owned();
@@ -953,6 +982,8 @@ mod tests {
             sticky_edges_ms: Some(450),
             direct_scanout: Some(false),
             vrr: Some(false),
+            idle_screen_off_secs: Some(900),
+            idle_wake_on_motion: Some(false),
             animations: Some(false),
             docks: PerScreen {
                 left: Some(DockPlace::Off),
@@ -1459,5 +1490,28 @@ mod tests {
 
         let removed = apply(&updated, &Change::FoundryToken(None)).unwrap();
         assert_eq!(Settings::parse(&removed).foundry_token, None);
+    }
+
+    #[test]
+    fn idle_settings_default_and_roundtrip() {
+        let defaults = Settings::parse("");
+        assert_eq!(defaults.idle_screen_off_secs, None);
+        assert_eq!(
+            defaults.idle_screen_off_secs(),
+            Settings::DEFAULT_IDLE_SCREEN_OFF_SECS
+        );
+        assert!(defaults.idle_wake_on_motion());
+
+        let base = "# [idle]\n# screen_off_secs = 600\n# wake_on_motion = true\n";
+        let changed = apply(base, &Change::IdleScreenOff(900)).unwrap();
+        let changed = apply(&changed, &Change::IdleWakeOnMotion(false)).unwrap();
+        let parsed = Settings::parse(&changed);
+        assert_eq!(parsed.idle_screen_off_secs, Some(900));
+        assert_eq!(parsed.idle_screen_off_secs(), 900);
+        assert_eq!(parsed.idle_wake_on_motion, Some(false));
+        assert!(!parsed.idle_wake_on_motion());
+
+        let disabled = apply(&changed, &Change::IdleScreenOff(0)).unwrap();
+        assert_eq!(Settings::parse(&disabled).idle_screen_off_secs(), 0);
     }
 }
