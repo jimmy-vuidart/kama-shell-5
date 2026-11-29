@@ -142,6 +142,7 @@ pub fn audio(favorites: &[String]) -> Audio {
         output_name: "mock-headphones".to_owned(),
         volume: 0.55,
         muted: false,
+        mic_muted: false,
         streams: vec![
             stream(1, "steam_app_0", "Jeu · en cours", 0.8, false, false),
             stream(2, &name(1, "discord"), "Vocal du raid", 0.65, false, false),

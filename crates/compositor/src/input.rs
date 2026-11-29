@@ -13,6 +13,9 @@ use smithay::input::keyboard::{FilterResult, Keycode, Keysym};
 use smithay::input::pointer::{
     AxisFrame, ButtonEvent, CursorIcon, CursorImageStatus, MotionEvent, RelativeMotionEvent,
 };
+use std::time::Duration;
+
+use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Point, SERIAL_COUNTER};
 use smithay::wayland::compositor::RegionAttributes;
@@ -334,6 +337,8 @@ impl State {
         let mut tapped = false;
         let mut cancelled = false;
         let mut switch = None;
+        let mut released = None;
+        let pressed = keycode.raw();
 
         let action = keyboard.input::<Option<Action>, _>(
             self,
@@ -382,6 +387,7 @@ impl State {
                 }
                 let is_mod = mod_key.is_key(&handle.raw_syms());
                 if key_state == KeyState::Released {
+                    released = Some(keycode);
                     // Alt let go ends the switch; the client saw Alt go
                     // down, it sees it go up.
                     let alt = [Keysym::Alt_L, Keysym::Alt_R];
@@ -449,7 +455,13 @@ impl State {
                 }
             },
         );
+        if released.is_some_and(|code| self.key_repeat.is_some_and(|(held, _)| held == code)) {
+            self.stop_key_repeat();
+        }
         if let Some(Some(action)) = action {
+            if action.repeats() {
+                self.start_key_repeat(pressed, action);
+            }
             self.run(action);
         }
         if cancelled {
@@ -465,6 +477,30 @@ impl State {
         // dock, and with it the way out of a game that holds the pointer.
         if tapped {
             self.toggle_launcher();
+        }
+    }
+
+    /// Repeats a held step key, as clients repeat theirs: after a delay,
+    /// then at a steady pace, until it is let go.
+    fn start_key_repeat(&mut self, keycode: u32, action: Action) {
+        const DELAY: Duration = Duration::from_millis(400);
+        const PACE: Duration = Duration::from_millis(80);
+        self.stop_key_repeat();
+        let token =
+            self.loop_handle
+                .insert_source(Timer::from_duration(DELAY), move |_, _, state| {
+                    state.run(action);
+                    TimeoutAction::ToDuration(PACE)
+                });
+        match token {
+            Ok(token) => self.key_repeat = Some((keycode, token)),
+            Err(error) => warn!(?error, "no repeat for a held key"),
+        }
+    }
+
+    fn stop_key_repeat(&mut self) {
+        if let Some((_, token)) = self.key_repeat.take() {
+            self.loop_handle.remove(token);
         }
     }
 
@@ -514,6 +550,11 @@ impl State {
             Action::Brightness { up } => {
                 // The dock holds the brightness, and shows it.
                 self.brightness_key(up);
+                return;
+            }
+            Action::Media(key) => {
+                // The dock holds the sound and talks to the players.
+                self.media_key(key);
                 return;
             }
             Action::ScreenshotRegion => {

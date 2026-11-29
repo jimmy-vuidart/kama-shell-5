@@ -7,6 +7,7 @@ pub mod grip;
 pub mod icons;
 pub mod menu;
 pub mod opaque;
+pub mod osd;
 pub mod shift;
 pub mod spatial;
 pub mod style;

@@ -16,7 +16,7 @@
 //! `wheel` turns the wheel by notches, down when positive.
 
 /// XKB keycodes (evdev code + 8) of the keys a script can name.
-const KEYS: [(&str, u32); 18] = [
+const KEYS: [(&str, u32); 21] = [
     ("alt", 64),
     ("ctrl", 37),
     ("shift", 50),
@@ -33,6 +33,9 @@ const KEYS: [(&str, u32); 18] = [
     ("pageup", 112),
     ("pagedown", 117),
     ("print", 107),
+    ("mute", 121),
+    ("volumedown", 122),
+    ("volumeup", 123),
     ("tab", 23),
     // The 1 of the keypad: a digit only while Num Lock is on.
     ("kp1", 87),

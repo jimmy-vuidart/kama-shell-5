@@ -350,7 +350,7 @@ impl App {
             }
             compositor::Update::Event(Event::ConfigChanged) => self.read_file(),
             // For the dock.
-            compositor::Update::Event(Event::Brightness { .. }) => {}
+            compositor::Update::Event(Event::Brightness { .. } | Event::Media { .. }) => {}
             compositor::Update::Event(Event::ToggleLauncher { .. }) => {}
         }
     }

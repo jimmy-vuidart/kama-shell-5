@@ -429,6 +429,14 @@ impl State {
         }
     }
 
+    /// A multimedia key was pressed: the dock, which holds the sound and
+    /// talks to the players, acts on it.
+    pub fn media_key(&mut self, key: coquille_ipc::MediaKey) {
+        if let Some(ipc) = self.ipc.as_mut() {
+            ipc.broadcast(&Event::Media { key });
+        }
+    }
+
     /// Tells the programs of the shell that read the configuration file to
     /// read it again.
     pub fn config_changed(&mut self) {

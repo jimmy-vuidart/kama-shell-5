@@ -504,7 +504,7 @@ impl App {
                         self.reload_settings();
                     }
                     compositor::Update::Event(Event::ConfigChanged) => self.reload_settings(),
-                    compositor::Update::Event(Event::Brightness { .. })
+                    compositor::Update::Event(Event::Brightness { .. } | Event::Media { .. })
                     | compositor::Update::Event(Event::ToggleLauncher { .. }) => {}
                 }
                 Task::none()

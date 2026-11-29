@@ -118,6 +118,33 @@ pub enum Event {
     /// A brightness key was pressed: the screen gets brighter (`up`) or
     /// dimmer.
     Brightness { up: bool },
+    /// A multimedia key was pressed: the dock, which holds the sound and
+    /// talks to the players, acts on it.
+    Media { key: MediaKey },
+}
+
+/// A multimedia key of a keyboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaKey {
+    VolumeUp,
+    VolumeDown,
+    /// Toggles the mute of the output.
+    Mute,
+    /// Toggles the mute of the microphone.
+    MicMute,
+    PlayPause,
+    Pause,
+    Next,
+    Previous,
+    Stop,
+}
+
+impl MediaKey {
+    /// Whether holding the key down repeats it.
+    pub fn repeats(self) -> bool {
+        matches!(self, Self::VolumeUp | Self::VolumeDown)
+    }
 }
 
 /// From a program of the shell to the compositor.
@@ -392,6 +419,38 @@ mod tests {
             line,
             "{\"command\":\"open_on\",\"apps\":[\"firefox\"],\"screen\":\"center\"}\n"
         );
+    }
+
+    #[test]
+    fn media_keys_roundtrip() {
+        let event = Event::Media {
+            key: MediaKey::MicMute,
+        };
+        let line = encode(&event);
+        assert_eq!(line, "{\"event\":\"media\",\"key\":\"mic_mute\"}\n");
+        assert_eq!(decode::<Event>(&line).unwrap(), event);
+        for key in [
+            MediaKey::VolumeUp,
+            MediaKey::VolumeDown,
+            MediaKey::Mute,
+            MediaKey::PlayPause,
+            MediaKey::Pause,
+            MediaKey::Next,
+            MediaKey::Previous,
+            MediaKey::Stop,
+        ] {
+            let event = Event::Media { key };
+            assert_eq!(decode::<Event>(&encode(&event)).unwrap(), event);
+        }
+        assert!(decode::<Event>("{\"event\":\"media\",\"key\":\"eject\"}").is_err());
+    }
+
+    #[test]
+    fn only_the_volume_keys_repeat() {
+        assert!(MediaKey::VolumeUp.repeats());
+        assert!(MediaKey::VolumeDown.repeats());
+        assert!(!MediaKey::Mute.repeats());
+        assert!(!MediaKey::PlayPause.repeats());
     }
 
     #[test]

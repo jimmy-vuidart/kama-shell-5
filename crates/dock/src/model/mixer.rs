@@ -74,6 +74,13 @@ pub fn lines(streams: &[Stream], identify: &dyn Fn(&str) -> Identity) -> Vec<Lin
 }
 
 /// A volume kept inside what a slider shows.
+/// One press of a volume key: five percent, on the grid of the steps so
+/// that up then down comes back, never past the slider's range.
+pub fn volume_step(volume: f32, up: bool) -> f32 {
+    let step = if up { 0.05 } else { -0.05 };
+    clamp(((clamp(volume) + step) * 20.0).round() / 20.0)
+}
+
 pub fn clamp(volume: f32) -> f32 {
     if volume.is_nan() {
         0.0
@@ -296,5 +303,16 @@ mod tests {
         let missing = std::env::temp_dir().join("coquille-no-such-volumes.json");
 
         assert_eq!(Volumes::load(&missing), Volumes::default());
+    }
+
+    #[test]
+    fn a_volume_key_moves_by_five_percent_within_the_range() {
+        assert_eq!(volume_step(0.5, true), 0.55);
+        assert_eq!(volume_step(0.52, false), 0.45);
+        assert_eq!(volume_step(0.98, true), 1.0);
+        assert_eq!(volume_step(1.0, true), 1.0);
+        assert_eq!(volume_step(0.02, false), 0.0);
+        assert_eq!(volume_step(f32::NAN, true), 0.05);
+        assert_eq!(volume_step(volume_step(0.3, true), false), 0.3);
     }
 }
