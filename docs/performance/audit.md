@@ -34,7 +34,7 @@ touchent des fichiers modifiés depuis, donc leurs numéros de ligne ne valent p
 | #22 | **réglé** | `pactl` ne tourne plus sur le fil de l’interface : interrogé en `spawn_blocking` au démarrage et à l’ouverture de la page Audio ; un changement de fichier ne fait que réappliquer la dernière réponse
 | #23 | à revérifier | `backend/udev.rs` très modifié depuis (`7ef9e11` : redessin par écran) |
 | #24 | à revérifier | `render/scene.rs` modifié 7 fois depuis |
-| #25 | valable | `broadcast` fait un `write_all` sur une socket non bloquante : un dock momentanément lent (`WouldBlock`) est déconnecté |
+| #25 | à moitié réglé | `WouldBlock` réglé : chaque programme a un tampon sortant (`Outbox`, plafond 8 Mio), vidé par la boucle quand la socket redevient inscriptible ; seule une vraie erreur ou le plafond dépassé raccroche. Reste : `Snapshot` en O(W²) avec double clone |
 | #26 | valable | `model/src/desk.rs` inchangé |
 | #27 | valable | `persist.rs` écrit sur le fil principal ; `cursor.rs`, `steam.rs`, `xwayland.rs` inchangés |
 | #28 | partiel | zombies : valable (= ticket 10) ; jetons xdg-activation jamais utilisés : jamais purgés ; mémoire des notifications : bornée depuis (`MAX_BODY`…), à revérifier |
