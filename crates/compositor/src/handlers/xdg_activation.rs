@@ -31,6 +31,10 @@ impl XdgActivationHandler for State {
     ) {
         // A token is used once.
         self.xdg_activation_state.remove_token(&token);
+        if self.is_locked() {
+            debug!("activation asked while session is locked: ignored");
+            return;
+        }
         if token_data.timestamp.elapsed() > FRESH {
             debug!("activation asked with a stale token: ignored");
             return;

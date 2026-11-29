@@ -29,7 +29,7 @@ use crate::outputs::cross;
 use crate::render::scene::Shape;
 use crate::resize::Edges;
 use crate::shell::{CapsuleHit, ManagedWindow};
-use crate::shortcuts::{Action, KeyPress, action_for, settings_command};
+use crate::shortcuts::{Action, KeyPress, action_for, action_for_locked, settings_command};
 use crate::state::State;
 use crate::theme::Rgba;
 
@@ -342,6 +342,33 @@ impl State {
             serial,
             time,
             |state, modifiers, handle| {
+                let keycode = handle.raw_code().raw();
+                if state.is_locked() {
+                    if key_state == KeyState::Released {
+                        let before = state.suppressed_keys.len();
+                        state.suppressed_keys.retain(|key| *key != keycode);
+                        return if state.suppressed_keys.len() != before {
+                            FilterResult::Intercept(None)
+                        } else {
+                            FilterResult::Forward
+                        };
+                    }
+                    let press = KeyPress {
+                        main: mod_key.is_held(modifiers),
+                        shift: modifiers.shift,
+                        ctrl: modifiers.ctrl,
+                        alt: modifiers.alt,
+                        syms: &handle.raw_syms(),
+                        modified: handle.modified_sym(),
+                    };
+                    return match action_for_locked(press) {
+                        Some(action) => {
+                            state.suppressed_keys.push(keycode);
+                            FilterResult::Intercept(Some(action))
+                        }
+                        None => FilterResult::Forward,
+                    };
+                }
                 if state.screenshot_mode.is_some() {
                     let is_escape = handle.raw_syms().contains(&Keysym::Escape);
                     if is_escape && key_state == KeyState::Pressed {
@@ -353,7 +380,6 @@ impl State {
                     }
                     return FilterResult::Intercept(None);
                 }
-                let keycode = handle.raw_code().raw();
                 let is_mod = mod_key.is_key(&handle.raw_syms());
                 if key_state == KeyState::Released {
                     // Alt let go ends the switch; the client saw Alt go
@@ -464,6 +490,10 @@ impl State {
                 self.spawn(&command);
                 return;
             }
+            Action::LockSession => {
+                self.trigger_lock();
+                return;
+            }
             Action::RestoreWindow => {
                 if desk.restore_last().is_some() {
                     self.apply_arrangement();
@@ -572,7 +602,7 @@ impl State {
 
     /// The surface under the pointer locked it, and the shell lets it.
     fn locked(&self, pointer: &smithay::input::pointer::PointerHandle<State>) -> bool {
-        if self.gesture.is_some() || self.screenshot_mode.is_some() {
+        if self.is_locked() || self.gesture.is_some() || self.screenshot_mode.is_some() {
             return false;
         }
         let Some(focus) = pointer.current_focus() else {
@@ -607,7 +637,8 @@ impl State {
             .game_in_play()
             .and_then(|output| self.shell.screen(output))
             .map(|screen| screen.rect);
-        let free = self.pointer_freed.is_some()
+        let free = self.is_locked()
+            || self.pointer_freed.is_some()
             || self.gesture.is_some()
             || self.screenshot_mode.is_some();
         let Some(game) = game.filter(|_| !free) else {
@@ -666,7 +697,7 @@ impl State {
     /// How the client under the pointer holds it, if it does. A shell
     /// gesture in progress is never held back.
     fn hold_at(&self, hit: &Hit, location: Point<f64, Logical>) -> Option<Hold> {
-        if self.gesture.is_some() || self.screenshot_mode.is_some() {
+        if self.is_locked() || self.gesture.is_some() || self.screenshot_mode.is_some() {
             return None;
         }
         let pointer = self.seat.get_pointer()?;
@@ -692,7 +723,7 @@ impl State {
     /// window has the focus, the pointer is on its surface, and the user did
     /// not free the pointer from it.
     pub fn refresh_constraint(&mut self) {
-        if self.pointer_freed.is_some() || self.gesture.is_some() {
+        if self.is_locked() || self.pointer_freed.is_some() || self.gesture.is_some() {
             return;
         }
         let hit = self.hit_test(self.pointer_location());
@@ -705,7 +736,7 @@ impl State {
         let Some(pointer) = self.seat.get_pointer() else {
             return;
         };
-        if self.pointer_freed.is_some() || self.gesture.is_some() {
+        if self.is_locked() || self.pointer_freed.is_some() || self.gesture.is_some() {
             return;
         }
         let location = pointer.current_location();
@@ -831,6 +862,37 @@ impl State {
     /// not hold it.
     fn pointer_moved(&mut self, location: Point<f64, Logical>, time: InputTime) -> Option<Hit> {
         let pointer = self.seat.get_pointer()?;
+        if self.is_locked() {
+            let from = pointer.current_location();
+            let surface = self.lock_surface_under(location);
+            self.hover = None;
+            self.capsule_hover = None;
+            if surface.is_none() && !pointer.is_grabbed() {
+                self.set_cursor(CursorImageStatus::Named(CursorIcon::Default));
+            }
+            self.pointer_on.clone_from(&surface);
+            pointer.motion(
+                self,
+                surface,
+                &MotionEvent {
+                    location,
+                    serial: SERIAL_COUNTER.next_serial(),
+                    time,
+                },
+            );
+            pointer.frame(self);
+            self.sync_keyboard_focus();
+            for point in [from, location] {
+                match self.shell.screen_at(model_point(point)) {
+                    Some(screen) => {
+                        let id = screen.id;
+                        self.queue_redraw_on(id);
+                    }
+                    None => self.queue_redraw(),
+                }
+            }
+            return None;
+        }
         if let Some(ScreenshotMode::DraggingRegion { start, .. }) = self.screenshot_mode {
             self.screenshot_mode = Some(ScreenshotMode::DraggingRegion {
                 start,
@@ -1229,6 +1291,30 @@ impl State {
         )
     }
 
+    /// Cancels an active shell gesture without refreshing pointer focus (used
+    /// when locking the session).
+    pub fn cancel_gesture_silent(&mut self) {
+        match self.gesture.take() {
+            Some(
+                Gesture::Moving {
+                    lifted: Some(lifted),
+                    ..
+                }
+                | Gesture::Placing {
+                    lifted: Some(lifted),
+                    ..
+                },
+            ) => {
+                if let Err(error) = self.shell.desk.put_down(lifted) {
+                    warn!(%error, "cannot put the window back where it was");
+                }
+                self.apply_arrangement();
+            }
+            Some(Gesture::Resizing { window, frame, .. }) => self.resize_floating(window, frame),
+            _ => {}
+        }
+    }
+
     /// The user changed their mind (`Escape`): the window dragged goes back
     /// where it was, its habit with it, and releasing the button does
     /// nothing more.
@@ -1441,6 +1527,23 @@ impl State {
         let Some(pointer) = self.seat.get_pointer() else {
             return;
         };
+        if self.is_locked() {
+            let serial = SERIAL_COUNTER.next_serial();
+            if state == ButtonState::Pressed {
+                self.sync_keyboard_focus();
+            }
+            pointer.button(
+                self,
+                &ButtonEvent {
+                    button,
+                    state,
+                    serial,
+                    time,
+                },
+            );
+            pointer.frame(self);
+            return;
+        }
         let location = pointer.current_location();
         if let Some(mode) = self.screenshot_mode {
             match (state, button) {
@@ -1739,6 +1842,12 @@ impl State {
     /// the windows, the windows from the top one down, the capsules, then
     /// the panels under them.
     fn hit_test(&self, location: Point<f64, Logical>) -> Hit {
+        if self.is_locked() {
+            return Hit {
+                surface: self.lock_surface_under(location),
+                ..Hit::default()
+            };
+        }
         // Asked at every move of the pointer: the panels are looked at
         // where they are, nothing is copied but the one found.
         let panel_at = |layers: &[Layer]| {

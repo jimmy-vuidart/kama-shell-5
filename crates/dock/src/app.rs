@@ -320,6 +320,8 @@ pub enum Message {
     StreamVolume(String, f32),
     StreamMute(String),
     Session(SessionAction),
+    /// Locks the session immediately without a destructive confirmation dialog.
+    LockSession,
     Confirm(bool),
     /// A session action did not go through: why.
     SessionRefused(String),
@@ -1471,6 +1473,7 @@ impl Dock {
             | Command::Screenshot { .. }
             | Command::SetGlass { .. }
             | Command::StartFileDrag { .. }
+            | Command::Lock
             | Command::Quit => {}
         }
         self.rebuild_entries();
@@ -3179,6 +3182,36 @@ impl Dock {
                 }
                 Task::none()
             }
+            Message::LockSession => {
+                if let Some(drawer) = &mut self.drawer {
+                    drawer.confirm = None;
+                    drawer.screenshot_prompt = false;
+                }
+                if let Some(popover) = &mut self.spatial_popover {
+                    popover.confirm = None;
+                    popover.screenshot_prompt = false;
+                }
+                if !self.options.is_real(Backend::Session) {
+                    info!("session lock simulated: nothing was done");
+                    let msg = "« Verrouiller » : simulé, rien n'a été fait.".to_owned();
+                    if let Some(drawer) = &mut self.drawer {
+                        drawer.note = Some(msg.clone());
+                    }
+                    if let Some(popover) = &mut self.spatial_popover {
+                        popover.note = Some(msg);
+                    }
+                    return Task::none();
+                }
+                if self.link.is_none() {
+                    return self.update(Message::SessionRefused(
+                        "Verrouiller : le compositeur ne répond pas.".to_owned(),
+                    ));
+                }
+                info!("locking session");
+                self.send(Command::Lock);
+                let close_pop = self.close_spatial_popover();
+                close_pop.chain(self.update(Message::CloseDrawer))
+            }
             Message::Session(action) => {
                 if let Some(drawer) = &mut self.drawer {
                     drawer.confirm = Some(action);
@@ -3215,6 +3248,13 @@ impl Dock {
                     return Task::none();
                 }
                 info!(?action, "session action");
+                let lock_before_suspend = action == SessionAction::Suspend && self.link.is_some();
+                if lock_before_suspend {
+                    // Best-effort non-blocking lock before suspending; if no
+                    // locker binary is installed, the compositor logs a
+                    // warning and suspend proceeds normally.
+                    self.send(Command::Lock);
+                }
                 let Some(command) = action.command() else {
                     // Logging out: the compositor quits, and the session
                     // with it.
@@ -3227,6 +3267,11 @@ impl Dock {
                 };
                 Task::perform(
                     async move {
+                        if lock_before_suspend {
+                            // Give the locker a brief moment to bind
+                            // ext-session-lock-v1 before S3 freezes the GPU.
+                            tokio::time::sleep(Duration::from_millis(200)).await;
+                        }
                         let run = tokio::process::Command::new(command[0])
                             .args(&command[1..])
                             .output()

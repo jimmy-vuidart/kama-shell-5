@@ -468,6 +468,9 @@ impl State {
             IdleAction::Sleep => {
                 info!("inactivity timeout reached: powering outputs off");
                 self.backend.set_outputs_power(false);
+                // Dark screens show nothing: a lock waiting for them to turn
+                // black is confirmed.
+                self.confirm_pending_lock();
             }
             IdleAction::Wake => {
                 info!("user activity: powering outputs on");

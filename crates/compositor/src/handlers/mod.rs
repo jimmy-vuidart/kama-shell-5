@@ -195,6 +195,10 @@ impl WaylandDndGrabHandler for State {
         serial: Serial,
         type_: GrabType,
     ) {
+        if self.is_locked() {
+            source.cancel();
+            return;
+        }
         let pointer = match type_ {
             GrabType::Pointer => seat.get_pointer(),
             GrabType::Touch => None,
