@@ -43,6 +43,8 @@ pub struct Config {
     pub spatial: Ignored,
     /// Command of the terminal opened by the shortcut.
     pub terminal: Option<String>,
+    /// Command of the screen locker opened by Mod+L or the dock lock button.
+    pub lock_command: Option<String>,
     /// Whether X11 applications can run, through XWayland; they can unless
     /// this says otherwise.
     pub xwayland: Option<bool>,
@@ -577,6 +579,7 @@ mod tests {
         assert_eq!(config.theme, Some(ThemeKind::Light));
         assert_eq!(config.accent.as_deref(), Some("#5b63e6"));
         assert_eq!(config.terminal.as_deref(), Some("kitty"));
+        assert_eq!(config.lock_command.as_deref(), Some("hyprlock"));
         assert_eq!(config.xwayland, Some(true));
         assert_eq!(config.keyboard.layout.as_deref(), Some("fr"));
         assert_eq!(config.game.sticky_edges_ms, Some(300));

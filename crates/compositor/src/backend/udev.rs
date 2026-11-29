@@ -700,6 +700,11 @@ impl Udev {
         self.pointer_devices.iter().any(is_touchpad)
     }
 
+    /// Whether this VT session currently holds the DRM master.
+    pub fn is_active(&self) -> bool {
+        self.active
+    }
+
     pub fn switch_vt(&mut self, vt: i32) {
         if let Err(error) = self.session.change_vt(vt) {
             warn!(vt, %error, "cannot switch terminal");
@@ -763,31 +768,56 @@ impl State {
                     .with_compositor(|compositor| compositor.reset_buffer_ages());
             }
         }
-        self.flush_configures();
-        self.shell.refresh_chrome(
-            &mut self.painter,
-            &self.theme,
-            self.hover,
-            self.capsule_hover,
-        );
+        let locked = self.is_locked();
         let scale = match &self.backend {
             Backend::Udev(udev) => udev.screens.get(index).map(|screen| screen.id),
             Backend::Winit(_) => None,
         }
         .map_or(Scale::ONE, |id| self.shell.scale_of(id));
         let cursor = self.cursor(true, scale);
-        let dnd_icon = self.dnd_cursor(scale);
-        self.refresh_switcher();
-        let overlay = self.overlay();
-        let overlay_alpha = self.overlay_alpha(!overlay.is_empty());
-        let accent = self.theme.accent;
-        let switcher = self
-            .switcher
-            .as_ref()
-            .and_then(|switcher| switcher.panel(self.switcher_look(switcher.rect), accent));
-        let panels = self.panels();
-        let wallpapers = self.active_wallpapers();
-        let freeze = self.active_freeze();
+        let (lock_surfaces, dnd_icon, overlay, overlay_alpha, switcher, panels, wallpapers, freeze) =
+            if locked {
+                (
+                    self.lock_surfaces_to_render(),
+                    None,
+                    Vec::new(),
+                    0.0,
+                    None,
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                )
+            } else {
+                self.flush_configures();
+                self.shell.refresh_chrome(
+                    &mut self.painter,
+                    &self.theme,
+                    self.hover,
+                    self.capsule_hover,
+                );
+                let dnd_icon = self.dnd_cursor(scale);
+                self.refresh_switcher();
+                let overlay = self.overlay();
+                let overlay_alpha = self.overlay_alpha(!overlay.is_empty());
+                let accent = self.theme.accent;
+                let switcher = self
+                    .switcher
+                    .as_ref()
+                    .and_then(|switcher| switcher.panel(self.switcher_look(switcher.rect), accent));
+                let panels = self.panels();
+                let wallpapers = self.active_wallpapers();
+                let freeze = self.active_freeze();
+                (
+                    Vec::new(),
+                    dnd_icon,
+                    overlay,
+                    overlay_alpha,
+                    switcher,
+                    panels,
+                    wallpapers,
+                    freeze,
+                )
+            };
         let Backend::Udev(udev) = &mut self.backend else {
             return;
         };
@@ -799,60 +829,69 @@ impl State {
         };
         let scale = scale.get();
 
-        self.panel_glass
-            .retain(|(surface, _), _| surface.is_alive());
-        let elements = scene::build(
-            &mut udev.renderer,
-            &udev.shaders,
-            &mut self.shell,
-            &self.theme,
-            Layers {
-                view,
-                scale,
-                overlay: &overlay,
-                panel: switcher.as_ref(),
-                panel_shapes: &mut self.switcher_shapes,
-                panels: &panels,
-                cursor,
-                dnd_icon,
-                wallpapers: &wallpapers,
-                freeze: &freeze,
-                glass: &self.glass,
-                panel_glass: &mut self.panel_glass,
-                bar_glass: &mut self.bar_glass,
-                drop_glass: &mut self.drop_glass,
-                bar_shadow: &mut self.bar_shadow,
-                overlay_shapes: &mut self.overlay_shapes,
-                overlay_alpha,
-                panel_motion: PanelAnimation {
-                    motions: &mut self.panel_motions,
-                    ghosts: &mut self.panel_ghosts,
-                    pace: self.pace,
-                    now: Instant::now(),
+        let elements = if locked {
+            scene::build_locked(&mut udev.renderer, view, scale, &lock_surfaces, cursor)
+        } else {
+            self.panel_glass
+                .retain(|(surface, _), _| surface.is_alive());
+            scene::build(
+                &mut udev.renderer,
+                &udev.shaders,
+                &mut self.shell,
+                &self.theme,
+                Layers {
+                    view,
+                    scale,
+                    overlay: &overlay,
+                    panel: switcher.as_ref(),
+                    panel_shapes: &mut self.switcher_shapes,
+                    panels: &panels,
+                    cursor,
+                    dnd_icon,
+                    wallpapers: &wallpapers,
+                    freeze: &freeze,
+                    glass: &self.glass,
+                    panel_glass: &mut self.panel_glass,
+                    bar_glass: &mut self.bar_glass,
+                    drop_glass: &mut self.drop_glass,
+                    bar_shadow: &mut self.bar_shadow,
+                    overlay_shapes: &mut self.overlay_shapes,
+                    overlay_alpha,
+                    panel_motion: PanelAnimation {
+                        motions: &mut self.panel_motions,
+                        ghosts: &mut self.panel_ghosts,
+                        pace: self.pace,
+                        now: Instant::now(),
+                    },
                 },
-            },
-        );
+            )
+        };
         let crtc = screen.crtc;
         // Game mode: a screen held by a fullscreen window may show the
-        // buffer of that window as it is, and follow its pace. Every other
-        // screen is composited, as it always was.
-        let anchored = self
-            .shell
-            .desk
-            .screen(screen.id)
-            .is_some_and(|model| model.anchored().is_some());
+        // buffer of that window as it is, and follow its pace. While locked,
+        // direct scanout and VRR are bypassed so the lock surface / black
+        // screen is always composited.
+        let anchored = !locked
+            && self
+                .shell
+                .desk
+                .screen(screen.id)
+                .is_some_and(|model| model.anchored().is_some());
         let id = screen.id;
         // The game hears which buffers the screen shows as they are; a
         // window that stopped being the game hears the usual again.
-        let game = self
-            .shell
-            .desk
-            .screen(id)
-            .and_then(|model| model.anchored())
-            .and_then(|window| self.shell.by_id(window))
-            .and_then(|managed| managed.window.wl_surface())
-            .map(|surface| surface.into_owned())
-            .filter(|_| screen.boost.scanout(true));
+        let game = if locked {
+            None
+        } else {
+            self.shell
+                .desk
+                .screen(id)
+                .and_then(|model| model.anchored())
+                .and_then(|window| self.shell.by_id(window))
+                .and_then(|managed| managed.window.wl_surface())
+                .map(|surface| surface.into_owned())
+                .filter(|_| screen.boost.scanout(true))
+        };
         if screen.fed != game {
             if let Some(feedback) = &screen.feedback {
                 if let Some(old) = screen.fed.take().filter(|old| old.alive()) {
@@ -864,7 +903,7 @@ impl State {
             }
             screen.fed = game;
         }
-        let wants_vrr = screen.boost.vrr(anchored);
+        let wants_vrr = !locked && screen.boost.vrr(anchored);
         if wants_vrr != screen.vrr_on {
             let switched = screen
                 .surface
@@ -883,14 +922,13 @@ impl State {
             }
         }
 
-        // Around a game the screen is black, which is also what lets its
-        // buffer be shown alone.
-        let clear = if anchored {
+        // Around a game (and while locked) the screen is solid black.
+        let clear = if locked || anchored {
             [0.0, 0.0, 0.0, 1.0]
         } else {
             self.theme.backdrop.premultiplied()
         };
-        let scanout = screen.boost.scanout(anchored) && self.screenshot_mode.is_none();
+        let scanout = !locked && screen.boost.scanout(anchored) && self.screenshot_mode.is_none();
         // The game's buffer on the primary plane whatever its format (10
         // bits, with alpha…), and the pointer on the cursor plane, so that a
         // game showing a pointer is still shown as it is. Whatever the
@@ -1024,7 +1062,9 @@ impl State {
                 screen.pacing = Pacing::Idle;
             }
         }
-        self.keep_animating();
+        if !locked {
+            self.keep_animating();
+        }
     }
 
     /// The screen showed the frame that was queued.
@@ -1066,6 +1106,7 @@ impl State {
         let id = screen.id;
         let active = udev.active;
 
+        self.lock_frame_presented(Some(id));
         self.send_frame_callbacks(Some(id));
         if self.redraw.is_due(id) && active {
             self.render_screen(index);
@@ -1083,6 +1124,7 @@ impl State {
                 udev.active = false;
                 udev.libinput.suspend();
                 udev.manager.pause();
+                self.confirm_pending_lock();
             }
             SessionEvent::ActivateSession => {
                 info!("session resumed");

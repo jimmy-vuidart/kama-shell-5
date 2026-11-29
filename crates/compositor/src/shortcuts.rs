@@ -50,6 +50,8 @@ pub enum Action {
     SpawnTerminal,
     /// Opens the settings screen of the shell.
     OpenSettings,
+    /// Launches the configured screen locker (`Mod+L`).
+    LockSession,
     /// Brings back the window minimized last.
     RestoreWindow,
     /// Puts the fullscreen window (the game) back in a window.
@@ -125,6 +127,8 @@ pub fn action_for(press: KeyPress<'_>) -> Option<Action> {
         Some(Action::SpawnTerminal)
     } else if has(Keysym::s) {
         Some(Action::OpenSettings)
+    } else if has(Keysym::l) {
+        Some(Action::LockSession)
     } else if has(Keysym::r) {
         Some(Action::RestoreWindow)
     } else if has(Keysym::Escape) {
@@ -135,6 +139,16 @@ pub fn action_for(press: KeyPress<'_>) -> Option<Action> {
         Some(Action::CycleTab { forward: false })
     } else {
         None
+    }
+}
+
+/// Actions allowed while the session is locked: only virtual terminal
+/// switching (`Ctrl+Alt+F1..F12`), so no shell shortcut can bypass or disturb
+/// the lock screen.
+pub fn action_for_locked(press: KeyPress<'_>) -> Option<Action> {
+    match action_for(press) {
+        Some(action @ Action::SwitchVt(_)) => Some(action),
+        _ => None,
     }
 }
 
@@ -379,5 +393,92 @@ mod tests {
             press(false, false, &[Keysym::Sys_Req]),
             Some(Action::ScreenshotRegion)
         );
+    }
+
+    #[test]
+    fn mod_l_locks_the_session() {
+        assert_eq!(press(true, false, &[Keysym::l]), Some(Action::LockSession));
+        assert_eq!(press(false, false, &[Keysym::l]), None);
+    }
+
+    #[test]
+    fn while_locked_only_vt_switching_is_allowed() {
+        let vt = KeyPress {
+            ctrl: true,
+            alt: true,
+            syms: &[Keysym::F2],
+            modified: Keysym::XF86_Switch_VT_2,
+            ..PLAIN
+        };
+        assert_eq!(action_for_locked(vt), Some(Action::SwitchVt(2)));
+
+        let blocked = [
+            KeyPress {
+                main: true,
+                shift: true,
+                syms: &[Keysym::e],
+                ..PLAIN
+            },
+            KeyPress {
+                ctrl: true,
+                alt: true,
+                syms: &[Keysym::BackSpace],
+                ..PLAIN
+            },
+            KeyPress {
+                main: true,
+                syms: &[Keysym::Return],
+                ..PLAIN
+            },
+            KeyPress {
+                main: true,
+                syms: &[Keysym::s],
+                ..PLAIN
+            },
+            KeyPress {
+                main: true,
+                syms: &[Keysym::l],
+                ..PLAIN
+            },
+            KeyPress {
+                main: true,
+                syms: &[Keysym::r],
+                ..PLAIN
+            },
+            KeyPress {
+                main: true,
+                syms: &[Keysym::Escape],
+                ..PLAIN
+            },
+            KeyPress {
+                alt: true,
+                syms: &[Keysym::Tab],
+                ..PLAIN
+            },
+            KeyPress {
+                syms: &[Keysym::Print],
+                ..PLAIN
+            },
+            KeyPress {
+                syms: &[Keysym::XF86_MonBrightnessUp],
+                ..PLAIN
+            },
+            KeyPress {
+                main: true,
+                syms: &[Keysym::Next],
+                ..PLAIN
+            },
+        ];
+        for key in blocked {
+            assert!(
+                action_for(key).is_some(),
+                "expected {key:?} to be a shortcut"
+            );
+            assert_eq!(
+                action_for_locked(key),
+                None,
+                "shortcut {key:?} must be blocked while locked"
+            );
+        }
     }
 }

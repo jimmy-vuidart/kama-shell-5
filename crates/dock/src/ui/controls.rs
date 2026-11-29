@@ -611,6 +611,7 @@ fn session<'a>(dock: &'a Dock, note: Option<&'a str>, palette: Palette) -> Eleme
     let actions = row![
         action(Glyph::Camera, Message::ScreenshotMenu, false),
         action(Glyph::Sliders, Message::Settings, false),
+        action(Glyph::Lock, Message::LockSession, false),
         action(
             Glyph::Logout,
             Message::Session(SessionAction::Logout),

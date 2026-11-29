@@ -284,6 +284,29 @@ impl State {
             }
         };
         debug!(?command, "asked by the shell");
+        if self.is_locked() {
+            match command {
+                Command::Lock => self.trigger_lock(),
+                Command::ReloadConfig => self.reload_config(),
+                Command::SetTheme { theme } => self.set_theme(theme.into()),
+                Command::SetGlass {
+                    namespace,
+                    screen,
+                    shapes,
+                } => {
+                    let key = (namespace, screen);
+                    if shapes.is_empty() {
+                        self.liquid.remove(&key);
+                    } else {
+                        self.liquid.insert(key, shapes);
+                    }
+                }
+                _ => {
+                    debug!(?command, "ignoring shell command while session is locked");
+                }
+            }
+            return;
+        }
         match command {
             Command::Activate { window } => {
                 // Focusing a hidden window brings it back; one a game hides
@@ -326,6 +349,7 @@ impl State {
                 info!("quitting: asked by the shell");
                 self.loop_signal.stop();
             }
+            Command::Lock => self.trigger_lock(),
             Command::SetGlass {
                 namespace,
                 screen,

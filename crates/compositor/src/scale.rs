@@ -43,6 +43,9 @@ impl State {
     /// The screen a surface shows on: its window's, its panel's, else the
     /// pointer's (where a new window opens).
     fn screen_of_surface(&self, surface: &WlSurface) -> Option<OutputId> {
+        if let Some(output) = self.lock_surface_output(surface) {
+            return Some(output);
+        }
         let window = self
             .shell
             .windows

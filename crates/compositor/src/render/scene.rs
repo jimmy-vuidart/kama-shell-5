@@ -1056,6 +1056,46 @@ pub struct PanelAnimation<'a> {
     pub now: Instant,
 }
 
+/// Builds the render elements for a locked frame: strictly the cursor and any
+/// mapped `ext-session-lock-v1` surfaces overlapping `view`, over a solid black
+/// background cleared by the caller. No windows, panels, decorations,
+/// wallpaper, blur, switcher, or drop zones are ever included.
+pub fn build_locked(
+    renderer: &mut GlesRenderer,
+    view: Rect,
+    scale: f64,
+    lock_surfaces: &[(WlSurface, Rect)],
+    cursor: Option<Cursor>,
+) -> Vec<SceneElement> {
+    let shift = ModelPoint::new(-view.x, -view.y);
+    let to_view: Point<i32, Logical> = (shift.x, shift.y).into();
+    let near_view = Rect::new(
+        view.x - CURSOR_REACH,
+        view.y - CURSOR_REACH,
+        view.w + 2 * CURSOR_REACH,
+        view.h + 2 * CURSOR_REACH,
+    );
+    let cursor = cursor.filter(|cursor| near_view.contains(cursor.point()));
+
+    let mut elements = Vec::new();
+    push_cursor(&mut elements, renderer, cursor, to_view, scale);
+    for (surface, rect) in lock_surfaces {
+        if !overlaps(*rect, view) {
+            continue;
+        }
+        let location = Point::<i32, Logical>::from((rect.x - view.x, rect.y - view.y));
+        elements.extend(render_elements_from_surface_tree::<_, SceneElement>(
+            renderer,
+            surface,
+            physical(location, scale),
+            scale,
+            1.0,
+            Kind::Unspecified,
+        ));
+    }
+    elements
+}
+
 /// Every element of a frame, topmost first: cursor, panels above everything,
 /// the shell's own panel, shell hints, menus, panels above the windows, windows from
 /// the top one down, capsules, panels under them. Positions are relative to the corner

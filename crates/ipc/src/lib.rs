@@ -156,6 +156,8 @@ pub enum Command {
     },
     /// Ends the session.
     Quit,
+    /// Locks the session by launching the configured screen locker.
+    Lock,
     /// The pieces of liquid glass of a panel of the shell: the panel named
     /// `namespace` on `screen`. The compositor bends and lights what is
     /// behind each of them; with none, it blurs behind the panel's opaque
@@ -318,6 +320,7 @@ mod tests {
             },
             Command::ReloadConfig,
             Command::Quit,
+            Command::Lock,
             Command::SetGlass {
                 namespace: "coquille-dock".into(),
                 screen: OutputRole::Left,

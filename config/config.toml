@@ -18,6 +18,10 @@
 # kitty, alacritty et foot.
 # terminal = "kitty"
 
+# Écran de verrouillage ouvert par Super+L ou le bouton « Verrouiller » du
+# dock ; par défaut le premier trouvé parmi hyprlock et swaylock.
+# lock_command = "hyprlock"
+
 # Applications X11 (dont beaucoup de jeux, via Steam et Proton) : elles
 # passent par XWayland, démarré avec le compositeur. `false` s'en passe.
 # xwayland = true

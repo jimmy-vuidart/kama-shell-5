@@ -31,6 +31,7 @@ impl State {
         let kind = config.theme.unwrap_or(self.theme.kind);
         self.restyle(kind, config.accent());
         self.terminal = config.terminal.clone().unwrap_or_else(default_terminal);
+        self.lock_command = config.lock_command.clone();
         self.sticky_edges_ms = config.game.sticky_edges_ms();
         if !self.keyboard_pinned {
             let keyboard = &config.keyboard;
@@ -317,6 +318,7 @@ impl State {
             );
         }
         self.refresh_wallpapers();
+        self.reconfigure_lock_surfaces();
         self.shell_changed();
     }
 

@@ -31,6 +31,7 @@ use smithay::wayland::relative_pointer::RelativePointerManagerState;
 use smithay::wayland::selection::data_device::DataDeviceState;
 use smithay::wayland::selection::ext_data_control::DataControlState as ExtDataControlState;
 use smithay::wayland::selection::wlr_data_control::DataControlState as WlrDataControlState;
+use smithay::wayland::session_lock::SessionLockManagerState;
 use smithay::wayland::shell::wlr_layer::WlrLayerShellState;
 use smithay::wayland::shell::xdg::XdgShellState;
 use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
@@ -53,6 +54,7 @@ use crate::game::{ModTap, StickyEdges};
 use crate::input::{Gesture, ScreenshotMode};
 use crate::ipc::Ipc;
 use crate::keyboard_layout::KeyboardLayout;
+use crate::lock::SessionLock;
 use crate::render::glass::GlassCache;
 use crate::render::scene::Cursor;
 use crate::shell::{CapsuleHit, ScreenInfo, Shell};
@@ -79,6 +81,8 @@ pub struct Options {
     pub mod_key: ModKey,
     /// Command of the terminal opened by the shortcut.
     pub terminal: String,
+    /// Optional command of the screen locker (`Mod+L` / dock lock button).
+    pub lock_command: Option<String>,
     /// Where habits are kept between sessions; `None` keeps nothing.
     pub state_dir: Option<PathBuf>,
     /// How long the pointer is held at the edge of a game's screen.
@@ -118,6 +122,9 @@ pub struct State {
     pub popups: PopupManager,
     pub xwayland_shell_state: XWaylandShellState,
     pub xdg_activation_state: XdgActivationState,
+    pub session_lock_state: SessionLockManagerState,
+    /// Active session lock state (`ext-session-lock-v1`).
+    pub lock: SessionLock,
     /// The X11 window manager, once XWayland runs. Never taken out again:
     /// X11 events rely on it.
     pub xwm: Option<X11Wm>,
@@ -156,6 +163,7 @@ pub struct State {
     pub sticky_edges: StickyEdges,
     pub sticky_edges_ms: u64,
     pub terminal: String,
+    pub lock_command: Option<String>,
     /// The layout of the keyboard in use, and whether the configuration
     /// file may change it.
     pub keyboard: KeyboardLayout,
@@ -276,6 +284,7 @@ impl State {
         // An application asks to come forward: its tray icon, a second
         // launch, a notification.
         let xdg_activation_state = XdgActivationState::new::<Self>(dh);
+        let session_lock_state = SessionLockManagerState::new::<Self, _>(dh, |_| true);
         let (dmabuf_state, dmabuf_global) = init_dmabuf(dh, renderer);
 
         let mut seat_state = SeatState::new();
@@ -353,6 +362,8 @@ impl State {
             popups: PopupManager::default(),
             xwayland_shell_state,
             xdg_activation_state,
+            session_lock_state,
+            lock: SessionLock::default(),
             xwm: None,
             xdisplay: None,
             x11_scale: Scale::ONE,
@@ -376,6 +387,7 @@ impl State {
             sticky_edges: StickyEdges::default(),
             sticky_edges_ms: options.sticky_edges_ms,
             terminal: options.terminal,
+            lock_command: options.lock_command,
             keyboard: options.keyboard,
             keyboard_pinned: options.keyboard_pinned,
             scale_pinned: options.scale_pinned,
@@ -480,6 +492,9 @@ impl State {
 
     /// Starts interactive region screenshot mode by pre-freezing the screens.
     pub fn start_region_screenshot(&mut self) {
+        if self.is_locked() {
+            return;
+        }
         let freeze = crate::screenshot::freeze_screens(self);
         self.screenshot_freeze = Some(freeze);
         self.screenshot_mode = Some(ScreenshotMode::SelectingRegion);

@@ -179,7 +179,7 @@ impl State {
     /// Hands an ongoing pointer press off to a native Wayland `DnDGrab`
     /// offering `paths` to any Wayland window the user drops them on.
     pub fn start_file_drag(&mut self, paths: Vec<PathBuf>, copy: bool) {
-        if paths.is_empty() {
+        if self.is_locked() || paths.is_empty() {
             return;
         }
         let Some(pointer) = self.seat.get_pointer() else {

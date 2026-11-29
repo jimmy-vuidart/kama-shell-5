@@ -199,6 +199,7 @@ impl State {
             self.arrange_panels(id);
         }
         self.apply_arrangement();
+        self.reconfigure_lock_surfaces();
     }
 
     /// Called at the refresh rate: draws if anything changed.
@@ -215,27 +216,52 @@ impl State {
     /// Draws every simulated screen into the host window, then tells visible
     /// clients they may draw their next frame.
     pub fn render_window(&mut self) {
-        self.flush_configures();
-        self.shell.refresh_chrome(
-            &mut self.painter,
-            &self.theme,
-            self.hover,
-            self.capsule_hover,
-        );
+        let locked = self.is_locked();
         let scale = self.winit().map_or(Scale::ONE, |winit| winit.scale);
         let cursor = self.cursor(false, scale);
-        let dnd_icon = self.dnd_cursor(scale);
-        self.refresh_switcher();
-        let overlay = self.overlay();
-        let overlay_alpha = self.overlay_alpha(!overlay.is_empty());
-        let accent = self.theme.accent;
-        let switcher = self
-            .switcher
-            .as_ref()
-            .and_then(|switcher| switcher.panel(self.switcher_look(switcher.rect), accent));
-        let panels = self.panels();
-        let wallpapers = self.active_wallpapers();
-        let freeze = self.active_freeze();
+        let (lock_surfaces, dnd_icon, overlay, overlay_alpha, switcher, panels, wallpapers, freeze) =
+            if locked {
+                (
+                    self.lock_surfaces_to_render(),
+                    None,
+                    Vec::new(),
+                    0.0,
+                    None,
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                )
+            } else {
+                self.flush_configures();
+                self.shell.refresh_chrome(
+                    &mut self.painter,
+                    &self.theme,
+                    self.hover,
+                    self.capsule_hover,
+                );
+                let dnd_icon = self.dnd_cursor(scale);
+                self.refresh_switcher();
+                let overlay = self.overlay();
+                let overlay_alpha = self.overlay_alpha(!overlay.is_empty());
+                let accent = self.theme.accent;
+                let switcher = self
+                    .switcher
+                    .as_ref()
+                    .and_then(|switcher| switcher.panel(self.switcher_look(switcher.rect), accent));
+                let panels = self.panels();
+                let wallpapers = self.active_wallpapers();
+                let freeze = self.active_freeze();
+                (
+                    Vec::new(),
+                    dnd_icon,
+                    overlay,
+                    overlay_alpha,
+                    switcher,
+                    panels,
+                    wallpapers,
+                    freeze,
+                )
+            };
         let full_redraw = self.redraw.take_everything().unwrap_or(false);
         let Backend::Winit(winit) = &mut self.backend else {
             return;
@@ -268,42 +294,48 @@ impl State {
 
         let damage = match winit.backend.bind() {
             Ok((renderer, mut framebuffer)) => {
-                self.panel_glass
-                    .retain(|(surface, _), _| surface.is_alive());
                 let canvas = scale.logical(ModelSize::new(size.w, size.h));
                 let view = Rect::new(0, 0, canvas.w, canvas.h);
-                let elements = scene::build(
-                    renderer,
-                    &winit.shaders,
-                    &mut self.shell,
-                    &self.theme,
-                    Layers {
-                        view,
-                        scale: scale.get(),
-                        overlay: &overlay,
-                        panel: switcher.as_ref(),
-                        panel_shapes: &mut self.switcher_shapes,
-                        panels: &panels,
-                        cursor,
-                        dnd_icon,
-                        wallpapers: &wallpapers,
-                        freeze: &freeze,
-                        glass: &self.glass,
-                        panel_glass: &mut self.panel_glass,
-                        bar_glass: &mut self.bar_glass,
-                        drop_glass: &mut self.drop_glass,
-                        bar_shadow: &mut self.bar_shadow,
-                        overlay_shapes: &mut self.overlay_shapes,
-                        overlay_alpha,
-                        panel_motion: PanelAnimation {
-                            motions: &mut self.panel_motions,
-                            ghosts: &mut self.panel_ghosts,
-                            pace: self.pace,
-                            now: Instant::now(),
+                let (elements, clear) = if locked {
+                    let elements =
+                        scene::build_locked(renderer, view, scale.get(), &lock_surfaces, cursor);
+                    (elements, [0.0, 0.0, 0.0, 1.0])
+                } else {
+                    self.panel_glass
+                        .retain(|(surface, _), _| surface.is_alive());
+                    let elements = scene::build(
+                        renderer,
+                        &winit.shaders,
+                        &mut self.shell,
+                        &self.theme,
+                        Layers {
+                            view,
+                            scale: scale.get(),
+                            overlay: &overlay,
+                            panel: switcher.as_ref(),
+                            panel_shapes: &mut self.switcher_shapes,
+                            panels: &panels,
+                            cursor,
+                            dnd_icon,
+                            wallpapers: &wallpapers,
+                            freeze: &freeze,
+                            glass: &self.glass,
+                            panel_glass: &mut self.panel_glass,
+                            bar_glass: &mut self.bar_glass,
+                            drop_glass: &mut self.drop_glass,
+                            bar_shadow: &mut self.bar_shadow,
+                            overlay_shapes: &mut self.overlay_shapes,
+                            overlay_alpha,
+                            panel_motion: PanelAnimation {
+                                motions: &mut self.panel_motions,
+                                ghosts: &mut self.panel_ghosts,
+                                pace: self.pace,
+                                now: Instant::now(),
+                            },
                         },
-                    },
-                );
-                let clear = self.theme.backdrop.premultiplied();
+                    );
+                    (elements, self.theme.backdrop.premultiplied())
+                };
                 let rendered =
                     damage_tracker.render_output(renderer, &mut framebuffer, age, &elements, clear);
                 match rendered {
@@ -336,8 +368,13 @@ impl State {
             }
         }
 
+        if locked {
+            self.lock_frame_presented(None);
+        }
         self.send_frame_callbacks(None);
-        self.keep_animating();
+        if !locked {
+            self.keep_animating();
+        }
         if screenshot.is_some() {
             self.loop_signal.stop();
         }
@@ -346,6 +383,10 @@ impl State {
     /// Tells the clients shown on `screen` (or on any screen) that a frame
     /// went out: they may draw their next one.
     pub fn send_frame_callbacks(&mut self, screen: Option<OutputId>) {
+        if self.is_locked() {
+            self.send_lock_frame_callbacks(screen);
+            return;
+        }
         let time = self.start_time.elapsed();
         let throttle = Some(Duration::ZERO);
         for managed in &self.shell.windows {

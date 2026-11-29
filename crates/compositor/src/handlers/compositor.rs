@@ -104,6 +104,7 @@ impl CompositorHandler for State {
         }
 
         self.commit_panel(surface);
+        self.commit_lock_surface(surface);
 
         self.popups.commit(surface);
         if let Some(PopupKind::Xdg(popup)) = self.popups.find_popup(surface) {
@@ -137,6 +138,14 @@ impl State {
                 }
                 return;
             }
+        }
+        // While locked, only lock surfaces (and the cursor above) are visible;
+        // hidden desktop windows and panels do not trigger redraws.
+        if self.is_locked() {
+            if let Some(id) = self.lock_surface_output(&root) {
+                self.queue_redraw_on(id);
+            }
+            return;
         }
         if let Some(managed) = self.shell.by_surface(&root) {
             let geometry = managed.geometry;

@@ -15,6 +15,7 @@ mod handlers;
 mod input;
 mod ipc;
 mod keyboard_layout;
+mod lock;
 mod outputs;
 mod panels;
 mod persist;
@@ -289,6 +290,7 @@ fn main() -> anyhow::Result<()> {
                 if let Err(error) = display.dispatch_clients(state) {
                     error!(%error, "cannot dispatch client requests");
                 }
+                state.maintain_lock();
                 Ok(PostAction::Continue)
             },
         )
@@ -520,6 +522,7 @@ fn options(cli: &Cli, config: &Config, mod_key: ModKey) -> Options {
         config_path: cli.config.clone(),
         mod_key,
         terminal: config.terminal.clone().unwrap_or_else(default_terminal),
+        lock_command: config.lock_command.clone(),
         state_dir: None,
         sticky_edges_ms: config.game.sticky_edges_ms(),
         glass: config.glass.clone(),

@@ -1078,6 +1078,9 @@ impl State {
     /// A client asks to be moved, because the user drags its own title bar:
     /// that is the same gesture as dragging the shell's.
     pub fn drag_from_client(&mut self, window: WindowId) {
+        if self.is_locked() {
+            return;
+        }
         let Some(pointer) = self.seat.get_pointer() else {
             return;
         };
@@ -1177,6 +1180,13 @@ impl State {
         let Some(keyboard) = self.seat.get_keyboard() else {
             return;
         };
+        if self.is_locked() {
+            let wanted = self.lock_keyboard_focus();
+            if keyboard.current_focus() != wanted {
+                keyboard.set_focus(self, wanted, SERIAL_COUNTER.next_serial());
+            }
+            return;
+        }
         // A popup grab owns the keyboard until it ends.
         if keyboard.is_grabbed() {
             return;

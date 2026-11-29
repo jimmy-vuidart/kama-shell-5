@@ -695,6 +695,11 @@ pub const SHORTCUT_GROUPS: [ShortcutGroup; 4] = [
                 keys: &["Luminosité −/+"],
             },
             ShortcutEntry {
+                title: "Verrouiller la session",
+                detail: "Lance l'écran de verrouillage configuré (hyprlock ou swaylock par défaut).",
+                keys: &["Super", "L"],
+            },
+            ShortcutEntry {
                 title: "Quitter la session",
                 detail: "Ferme coquille et met fin à la session graphique.",
                 keys: &["Super", "Maj", "E"],
