@@ -29,6 +29,9 @@ pub enum Glyph {
     History,
     Close,
     Headphones,
+    /// The microphone, listening and muted.
+    Microphone,
+    MicrophoneOff,
     Clock,
     /// The pages of the settings screen.
     Brush,
@@ -133,6 +136,12 @@ impl Glyph {
             Self::Close => r#"<path d="m6 6 12 12M18 6 6 18"/>"#,
             Self::Headphones => {
                 r#"<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/>"#
+            }
+            Self::Microphone => {
+                r#"<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>"#
+            }
+            Self::MicrophoneOff => {
+                r#"<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/><path d="m4 4 16 16"/>"#
             }
             Self::Clock => r#"<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>"#,
             Self::Brush => {
@@ -333,6 +342,8 @@ mod tests {
             Glyph::History,
             Glyph::Close,
             Glyph::Headphones,
+            Glyph::Microphone,
+            Glyph::MicrophoneOff,
             Glyph::Clock,
             Glyph::Brush,
             Glyph::Screens,

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local};
 use coquille_config::ShellMode;
-use coquille_ipc::{Command, Event, GlassShape, ScreenshotTarget, Snapshot, ThemeName};
+use coquille_ipc::{Command, Event, GlassShape, MediaKey, ScreenshotTarget, Snapshot, ThemeName};
 use coquille_model::OutputRole;
 use iced::widget::operation;
 use iced::{Color, Element, Point, Size, Subscription, Task, keyboard, window};
@@ -36,6 +36,7 @@ use crate::model::notify::{
     CloseReason, Icon as NoticeIcon, Notice, NotifyState, ToastAnchor, ToastGeometry,
     ToastSurfacePlan, toast_geometry, toast_surface_plan, toasts_that_fit,
 };
+use crate::model::osd::{self, Osd, Reading};
 use crate::model::syncthing::Syncthing;
 use crate::model::tray::TrayItem;
 use crate::model::widgets::{
@@ -96,6 +97,7 @@ pub struct Drag {
 /// The layer-shell names of the bars and of the notifications.
 const BAR_NAMESPACE: &str = "coquille-dock";
 const TOASTS_NAMESPACE: &str = "coquille-toasts";
+const OSD_NAMESPACE: &str = "coquille-osd";
 const HOME_NAMESPACE: &str = "coquille-home";
 const CONTROLS_NAMESPACE: &str = "coquille-controls";
 
@@ -341,6 +343,8 @@ pub enum Message {
     },
     /// Time to hide the toasts whose timeout has elapsed.
     ExpireToasts,
+    /// Time to hide the indicator of the hardware keys, if its time is up.
+    ExpireOsd,
     /// « Tout effacer » in the control center.
     ClearNotices,
     /// Toggle the decoupled spatial notifications or control-center popover.
@@ -463,6 +467,10 @@ pub struct Dock {
     pending_popup: Option<PendingPopup>,
     pub drawer: Option<Drawer>,
     pub toasts: Option<ToastSurface>,
+    /// The indicator of the hardware keys (volume, mute, brightness).
+    pub osd: Option<Osd>,
+    /// Its surface, and the screen it is on.
+    osd_surface: Option<(window::Id, OutputRole)>,
 
     pub audio: Audio,
     /// When the user last moved a volume slider, to ignore stale snapshots in flight.
@@ -599,6 +607,8 @@ impl Dock {
             menu: None,
             drawer: None,
             toasts: None,
+            osd: None,
+            osd_surface: None,
             audio_changed_at: None,
             levels: HashMap::new(),
             volumes,
@@ -1502,7 +1512,8 @@ impl Dock {
                     stream.muted = muted;
                 }
             }
-            Request::Levels(_) => {}
+            Request::MicMute(muted) => self.audio.mic_muted = muted,
+            Request::Levels(_) | Request::Media(_) => {}
             Request::Network(on) => self.network.on = on,
             Request::Bluetooth(on) => self.bluetooth.on = on,
             Request::Brightness(level) => self.brightness = Some(level),
@@ -2076,6 +2087,89 @@ impl Dock {
             return None;
         }
         self.notify.toast_bar(&self.notify_bars(), &anchored)
+    }
+
+    /// A multimedia key, forwarded by the compositor: the keys of the sound
+    /// change it here, so that the mixer follows at once; the others go to
+    /// the players.
+    fn media_key(&mut self, key: MediaKey) -> Task<Message> {
+        match key {
+            MediaKey::VolumeUp | MediaKey::VolumeDown => {
+                let up = key == MediaKey::VolumeUp;
+                let volume = mixer::volume_step(self.audio.volume, up);
+                self.audio_changed_at = Some(Instant::now());
+                self.request(Request::Volume(volume));
+                if up && self.audio.muted {
+                    self.request(Request::Mute(false));
+                }
+                self.show_osd(Reading::Volume {
+                    level: volume,
+                    muted: self.audio.muted,
+                })
+            }
+            MediaKey::Mute => {
+                self.request(Request::Mute(!self.audio.muted));
+                self.show_osd(Reading::Volume {
+                    level: self.audio.volume,
+                    muted: self.audio.muted,
+                })
+            }
+            MediaKey::MicMute => {
+                self.request(Request::MicMute(!self.audio.mic_muted));
+                self.show_osd(Reading::Microphone {
+                    muted: self.audio.mic_muted,
+                })
+            }
+            MediaKey::PlayPause
+            | MediaKey::Pause
+            | MediaKey::Next
+            | MediaKey::Previous
+            | MediaKey::Stop => {
+                self.request(Request::Media(key));
+                Task::none()
+            }
+        }
+    }
+
+    /// Shows the indicator of the hardware keys for a moment, on the dock's
+    /// screen, never over a game.
+    fn show_osd(&mut self, reading: Reading) -> Task<Message> {
+        let preferred = self.docks().first().map(|(screen, _)| *screen);
+        let screens: Vec<OutputRole> = self.snapshot.screens.iter().map(|s| s.role).collect();
+        let screens = if screens.is_empty() {
+            vec![OutputRole::Center]
+        } else {
+            screens
+        };
+        let Some(screen) = osd::screen_for(preferred, &screens, &self.anchored_roles()) else {
+            self.osd = None;
+            return self.close_osd();
+        };
+        self.osd = Some(Osd::new(reading, screen, Instant::now()));
+        if self.osd_surface.is_some_and(|(_, on)| on == screen) {
+            return Task::none();
+        }
+        let close = self.close_osd();
+        let (id, open) = Message::layershell_open(NewLayerShellSettings {
+            size: Some((osd::WIDTH, osd::HEIGHT)),
+            layer: Layer::Overlay,
+            anchor: Anchor::Bottom,
+            exclusive_zone: Some(-1),
+            margin: Some((0, 0, osd::MARGIN, 0)),
+            keyboard_interactivity: KeyboardInteractivity::None,
+            output_option: self.output_for_bar(screen),
+            events_transparent: true,
+            namespace: Some(OSD_NAMESPACE.to_owned()),
+        });
+        self.osd_surface = Some((id, screen));
+        close.chain(open)
+    }
+
+    fn close_osd(&mut self) -> Task<Message> {
+        match self.osd_surface.take() {
+            Some((id, _)) => window::close(id),
+            None => Task::none(),
+        }
     }
 
     fn close_toasts(&mut self) -> Task<Message> {
@@ -2669,6 +2763,9 @@ impl Dock {
                 self.spatial_homes.retain(|home| home.id != id);
                 if self.toasts.as_ref().is_some_and(|surface| surface.id == id) {
                     self.toasts = None;
+                }
+                if self.osd_surface.is_some_and(|(osd, _)| osd == id) {
+                    self.osd_surface = None;
                 }
                 self.bars.retain(|bar| bar.id != id);
                 if drawer || popover {
@@ -3297,6 +3394,13 @@ impl Dock {
             Message::NoticeDismiss(id) => self.dismiss_notice(id),
             Message::NoticeOpen(id) => self.open_notice(id),
             Message::NoticeAction { id, key } => self.invoke_notice(id, key),
+            Message::ExpireOsd => {
+                if self.osd.is_some_and(|osd| osd.expired(Instant::now())) {
+                    self.osd = None;
+                    return self.close_osd();
+                }
+                Task::none()
+            }
             Message::ExpireToasts => {
                 for id in self.notify.expire(Instant::now()) {
                     self.request(Request::NotifyClose {
@@ -3643,11 +3747,14 @@ impl Dock {
             }
             compositor::Update::Event(Event::ConfigChanged) => self.reload_config(),
             compositor::Update::Event(Event::Brightness { up }) => {
-                if let Some(level) = self.brightness {
-                    self.request(Request::Brightness(services::brightness_step(level, up)));
-                }
-                Task::none()
+                let Some(level) = self.brightness else {
+                    return Task::none();
+                };
+                let level = services::brightness_step(level, up);
+                self.request(Request::Brightness(level));
+                self.show_osd(Reading::Brightness { level })
             }
+            compositor::Update::Event(Event::Media { key }) => self.media_key(key),
             compositor::Update::Event(Event::State(snapshot)) => {
                 let prev_focused = self
                     .snapshot
@@ -3850,6 +3957,11 @@ impl Dock {
         } else {
             subscriptions.push(crate::backend::clock::subscription().map(|()| Message::Tick));
         }
+        // The indicator of the hardware keys goes when its time is up.
+        if self.osd.is_some() {
+            let pace = Duration::from_millis(250);
+            subscriptions.push(iced::time::every(pace).map(|_| Message::ExpireOsd));
+        }
         // Toasts on screen go when their time is up.
         if !self.notify.visible.is_empty() {
             let pace = Duration::from_millis(250);
@@ -3962,6 +4074,12 @@ impl Dock {
         }
         if let Some(surface) = self.toasts.as_ref().filter(|surface| surface.id == id) {
             return ui::toasts::view(self, surface);
+        }
+        if let Some(osd) = self
+            .osd
+            .filter(|_| self.osd_surface.is_some_and(|(s, _)| s == id))
+        {
+            return ui::osd::view(osd.reading, self.palette());
         }
         iced::widget::space().into()
     }

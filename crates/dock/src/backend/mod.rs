@@ -91,6 +91,8 @@ pub struct Audio {
     pub output_name: String,
     pub volume: f32,
     pub muted: bool,
+    /// The default microphone is muted.
+    pub mic_muted: bool,
     pub streams: Vec<Stream>,
     pub sinks: Vec<AudioSink>,
 }
@@ -131,6 +133,10 @@ pub enum Request {
     SelectOutput(String),
     StreamVolume(Vec<u32>, f32),
     StreamMute(Vec<u32>, bool),
+    /// Mutes or unmutes the default microphone.
+    MicMute(bool),
+    /// A multimedia key for the players (play, pause, next…), by `playerctl`.
+    Media(coquille_ipc::MediaKey),
     /// Whether to tell how loud each stream is: only while the mixer shows.
     Levels(bool),
     Network(bool),
@@ -177,7 +183,9 @@ impl Request {
             | Self::SelectOutput(_)
             | Self::StreamVolume(..)
             | Self::StreamMute(..)
-            | Self::Levels(_) => Backend::Audio,
+            | Self::Levels(_)
+            | Self::MicMute(_)
+            | Self::Media(_) => Backend::Audio,
             Self::Network(_) => Backend::Network,
             Self::Bluetooth(_) => Backend::Bluetooth,
             Self::Brightness(_) => Backend::Brightness,

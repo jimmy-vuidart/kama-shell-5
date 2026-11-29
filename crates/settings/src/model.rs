@@ -695,6 +695,36 @@ pub const SHORTCUT_GROUPS: [ShortcutGroup; 4] = [
                 keys: &["Luminosité −/+"],
             },
             ShortcutEntry {
+                title: "Volume",
+                detail: "Monte ou baisse le son de 5 %, même en jeu ; maintenir la touche répète.",
+                keys: &["Volume −/+"],
+            },
+            ShortcutEntry {
+                title: "Couper le son",
+                detail: "Coupe ou rétablit le son de la sortie audio.",
+                keys: &["Muet"],
+            },
+            ShortcutEntry {
+                title: "Couper le micro",
+                detail: "Coupe ou rétablit le microphone par défaut.",
+                keys: &["Micro muet"],
+            },
+            ShortcutEntry {
+                title: "Lecture / pause",
+                detail: "Lance ou met en pause le lecteur en cours (musique, vidéo).",
+                keys: &["Lecture/Pause"],
+            },
+            ShortcutEntry {
+                title: "Piste suivante ou précédente",
+                detail: "Passe à la piste suivante ou revient à la précédente.",
+                keys: &["Préc./Suiv."],
+            },
+            ShortcutEntry {
+                title: "Arrêter la lecture",
+                detail: "Arrête le lecteur en cours.",
+                keys: &["Stop"],
+            },
+            ShortcutEntry {
                 title: "Quitter la session",
                 detail: "Ferme coquille et met fin à la session graphique.",
                 keys: &["Super", "Maj", "E"],

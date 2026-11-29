@@ -7,6 +7,7 @@ pub mod drawer;
 pub mod mixer;
 pub mod motion;
 pub mod notify;
+pub mod osd;
 #[allow(dead_code)]
 pub mod spatial;
 pub mod syncthing;

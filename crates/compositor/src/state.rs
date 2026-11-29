@@ -17,7 +17,7 @@ use smithay::input::keyboard::XkbConfig;
 use smithay::input::pointer::{CursorImageAttributes, CursorImageStatus};
 use smithay::input::{Seat, SeatState};
 use smithay::output::Output;
-use smithay::reexports::calloop::{LoopHandle, LoopSignal};
+use smithay::reexports::calloop::{LoopHandle, LoopSignal, RegistrationToken};
 use smithay::reexports::wayland_server::DisplayHandle;
 use smithay::reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason};
 use smithay::utils::{IsAlive, Logical, Point};
@@ -143,6 +143,10 @@ pub struct State {
     pub dnd_visual: Option<crate::dnd::DragVisual>,
     /// Keys whose press triggered a shortcut: their release is swallowed too.
     pub suppressed_keys: Vec<u32>,
+    /// A held key whose shortcut repeats (volume, brightness): its code and
+    /// the timer that repeats it. Clients repeat keys themselves; shortcuts
+    /// the compositor keeps need their own repeat.
+    pub key_repeat: Option<(u32, RegistrationToken)>,
     pub mod_key: ModKey,
     /// Tells the shell modifier tapped alone from its use in a shortcut.
     pub mod_tap: ModTap,
@@ -369,6 +373,7 @@ impl State {
             cursor_images: CursorImages::load(),
             dnd_visual: None,
             suppressed_keys: Vec::new(),
+            key_repeat: None,
             mod_key: options.mod_key,
             mod_tap: ModTap::default(),
             pointer_freed: None,

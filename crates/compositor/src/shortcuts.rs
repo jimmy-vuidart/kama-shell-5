@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use coquille_ipc::MediaKey;
 use smithay::input::keyboard::{Keysym, ModifiersState};
 
 /// The modifier that marks a shortcut as meant for the shell.
@@ -60,6 +61,8 @@ pub enum Action {
     Brightness {
         up: bool,
     },
+    /// A multimedia key: sound and players, held by the dock.
+    Media(MediaKey),
     /// Starts interactive region screenshot selection.
     ScreenshotRegion,
     /// Alt+Tab: the window switcher, to the next window used, or with
@@ -81,6 +84,37 @@ pub struct KeyPress<'a> {
     pub syms: &'a [Keysym],
     /// Keysym of the key with the modifiers held.
     pub modified: Keysym,
+}
+
+impl Action {
+    /// Whether holding the key down repeats the action: volume and
+    /// brightness steps, nothing that toggles.
+    pub fn repeats(self) -> bool {
+        match self {
+            Self::Brightness { .. } => true,
+            Self::Media(key) => key.repeats(),
+            _ => false,
+        }
+    }
+}
+
+/// The multimedia key among these keysyms, if any.
+fn media_key(syms: &[Keysym]) -> Option<MediaKey> {
+    syms.iter().find_map(|sym| {
+        Some(match *sym {
+            Keysym::XF86_AudioRaiseVolume => MediaKey::VolumeUp,
+            Keysym::XF86_AudioLowerVolume => MediaKey::VolumeDown,
+            Keysym::XF86_AudioMute => MediaKey::Mute,
+            Keysym::XF86_AudioMicMute => MediaKey::MicMute,
+            // Most keyboards have one key, which sends Play: it toggles.
+            Keysym::XF86_AudioPlay => MediaKey::PlayPause,
+            Keysym::XF86_AudioPause => MediaKey::Pause,
+            Keysym::XF86_AudioNext => MediaKey::Next,
+            Keysym::XF86_AudioPrev => MediaKey::Previous,
+            Keysym::XF86_AudioStop => MediaKey::Stop,
+            _ => return None,
+        })
+    })
 }
 
 pub fn action_for(press: KeyPress<'_>) -> Option<Action> {
@@ -105,6 +139,9 @@ pub fn action_for(press: KeyPress<'_>) -> Option<Action> {
     }
     if has(Keysym::XF86_MonBrightnessDown) {
         return Some(Action::Brightness { up: false });
+    }
+    if let Some(key) = media_key(press.syms) {
+        return Some(Action::Media(key));
     }
     if has(Keysym::Print) || has(Keysym::Sys_Req) {
         return Some(Action::ScreenshotRegion);
@@ -363,6 +400,34 @@ mod tests {
         );
         assert_eq!(press(false, false, &[Keysym::Tab]), None);
         assert_eq!(press(true, false, &[Keysym::Tab]), None);
+    }
+
+    #[test]
+    fn the_media_keys_work_without_the_shell_modifier_and_with_it() {
+        let cases = [
+            (Keysym::XF86_AudioRaiseVolume, MediaKey::VolumeUp),
+            (Keysym::XF86_AudioLowerVolume, MediaKey::VolumeDown),
+            (Keysym::XF86_AudioMute, MediaKey::Mute),
+            (Keysym::XF86_AudioMicMute, MediaKey::MicMute),
+            (Keysym::XF86_AudioPlay, MediaKey::PlayPause),
+            (Keysym::XF86_AudioPause, MediaKey::Pause),
+            (Keysym::XF86_AudioNext, MediaKey::Next),
+            (Keysym::XF86_AudioPrev, MediaKey::Previous),
+            (Keysym::XF86_AudioStop, MediaKey::Stop),
+        ];
+        for (sym, key) in cases {
+            assert_eq!(press(false, false, &[sym]), Some(Action::Media(key)));
+            assert_eq!(press(true, true, &[sym]), Some(Action::Media(key)));
+        }
+    }
+
+    #[test]
+    fn only_steps_repeat_when_held() {
+        assert!(Action::Media(MediaKey::VolumeUp).repeats());
+        assert!(Action::Brightness { up: false }.repeats());
+        assert!(!Action::Media(MediaKey::Mute).repeats());
+        assert!(!Action::Media(MediaKey::Next).repeats());
+        assert!(!Action::ScreenshotRegion.repeats());
     }
 
     #[test]

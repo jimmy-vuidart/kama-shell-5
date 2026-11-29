@@ -20,6 +20,8 @@ use tokio::process::{Child, Command};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tracing::{debug, warn};
 
+use coquille_ipc::MediaKey;
+
 use super::{Audio, AudioSink, Backend, Request, Update};
 use crate::model::mixer::Stream;
 
@@ -141,6 +143,41 @@ async fn pactl(arguments: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+/// Whether `pactl get-source-mute` says the source is muted.
+pub fn parse_source_mute(answer: &str) -> bool {
+    answer
+        .split_once(':')
+        .is_some_and(|(_, value)| value.trim() == "yes")
+}
+
+/// What `playerctl` is told for a multimedia key; `None` for the keys of
+/// the sound, which are not the players'.
+pub fn playerctl_verb(key: MediaKey) -> Option<&'static str> {
+    Some(match key {
+        MediaKey::PlayPause => "play-pause",
+        MediaKey::Pause => "pause",
+        MediaKey::Next => "next",
+        MediaKey::Previous => "previous",
+        MediaKey::Stop => "stop",
+        MediaKey::VolumeUp | MediaKey::VolumeDown | MediaKey::Mute | MediaKey::MicMute => {
+            return None;
+        }
+    })
+}
+
+/// Tells the players (MPRIS) by `playerctl`; without it, nothing happens.
+async fn playerctl(verb: &str) {
+    let status = Command::new("playerctl")
+        .arg(verb)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await;
+    if let Err(error) = status {
+        debug!(%error, "playerctl is not there: the media keys do nothing");
+    }
+}
+
 /// Reads the whole state of the audio server.
 async fn read() -> Option<Audio> {
     let default = parse_default(&pactl(&["-f", "json", "info"]).await?)?;
@@ -148,11 +185,15 @@ async fn read() -> Option<Audio> {
     let (output, volume, muted) = parse_output(&sinks_json, &default)?;
     let sinks = parse_sinks(&sinks_json);
     let inputs = pactl(&["-f", "json", "list", "sink-inputs"]).await?;
+    let mic_muted = pactl(&["get-source-mute", "@DEFAULT_SOURCE@"])
+        .await
+        .is_some_and(|answer| parse_source_mute(&answer));
     Some(Audio {
         output,
         output_name: default,
         volume,
         muted,
+        mic_muted,
         streams: parse_streams(&inputs),
         sinks,
     })
@@ -169,6 +210,14 @@ async fn apply(request: Request) {
         }
         Request::SelectOutput(name) => {
             pactl(&["set-default-sink", &name]).await;
+        }
+        Request::MicMute(muted) => {
+            pactl(&["set-source-mute", "@DEFAULT_SOURCE@", flag(muted)]).await;
+        }
+        Request::Media(key) => {
+            if let Some(verb) = playerctl_verb(key) {
+                playerctl(verb).await;
+            }
         }
         Request::StreamVolume(ids, volume) => {
             for id in ids {
@@ -219,6 +268,9 @@ fn coalesce_requests(requests: impl IntoIterator<Item = Request>) -> Vec<Request
             }
             Request::Mute(_) => {
                 coalesced.retain(|prev| !matches!(prev, Request::Mute(_)));
+            }
+            Request::MicMute(_) => {
+                coalesced.retain(|prev| !matches!(prev, Request::MicMute(_)));
             }
             Request::SelectOutput(_) => {
                 coalesced.retain(|prev| !matches!(prev, Request::SelectOutput(_)));
@@ -363,6 +415,30 @@ fn service() -> impl FutureStream<Item = Update> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_mute_of_the_microphone_is_read_from_pactl() {
+        assert!(parse_source_mute("Mute: yes\n"));
+        assert!(!parse_source_mute("Mute: no\n"));
+        assert!(!parse_source_mute(""));
+    }
+
+    #[test]
+    fn the_players_get_the_playback_keys_only() {
+        assert_eq!(playerctl_verb(MediaKey::PlayPause), Some("play-pause"));
+        assert_eq!(playerctl_verb(MediaKey::Pause), Some("pause"));
+        assert_eq!(playerctl_verb(MediaKey::Next), Some("next"));
+        assert_eq!(playerctl_verb(MediaKey::Previous), Some("previous"));
+        assert_eq!(playerctl_verb(MediaKey::Stop), Some("stop"));
+        assert_eq!(playerctl_verb(MediaKey::VolumeUp), None);
+        assert_eq!(playerctl_verb(MediaKey::MicMute), None);
+    }
+
+    #[test]
+    fn only_the_last_microphone_mute_is_applied() {
+        let batch = coalesce_requests([Request::MicMute(true), Request::MicMute(false)]);
+        assert!(matches!(batch.as_slice(), [Request::MicMute(false)]));
+    }
 
     const INPUTS: &str = r#"[
       {"index": 178, "mute": false, "corked": false,
