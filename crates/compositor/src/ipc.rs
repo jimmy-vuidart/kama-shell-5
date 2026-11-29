@@ -2,7 +2,8 @@
 //! out each time it changes, commands come in. See the `coquille-ipc` crate
 //! for what is said.
 
-use std::io::{ErrorKind, Read, Write};
+use std::collections::VecDeque;
+use std::io::{self, ErrorKind, Read, Write};
 use std::net::Shutdown;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -34,24 +35,108 @@ pub struct Ipc {
 struct Client {
     id: u64,
     stream: UnixStream,
+    /// What the program has not taken yet.
+    outbox: Outbox,
+    /// The event loop watches the socket until the outbox is empty.
+    watching_write: bool,
+}
+
+/// Past this much unsent, a program is considered stuck and hung up on: it
+/// comes back and gets the whole state again.
+const OUTBOX_CAP: usize = 8 * 1024 * 1024;
+
+/// What happened when the outbox tried to empty itself.
+#[derive(Debug, PartialEq, Eq)]
+enum Flushed {
+    /// Everything went out.
+    All,
+    /// The socket is full: the rest waits until it can be written.
+    Pending,
+}
+
+/// The bytes waiting to go to one program, in order. A slow program does
+/// not block the compositor: what the socket cannot take now stays here.
+#[derive(Default)]
+struct Outbox {
+    pending: VecDeque<u8>,
+}
+
+impl Outbox {
+    /// Queues a line. Fails when the program is too far behind.
+    fn push(&mut self, line: &[u8]) -> io::Result<()> {
+        if self.pending.len() + line.len() > OUTBOX_CAP {
+            return Err(io::Error::other("too much left unsent"));
+        }
+        self.pending.extend(line);
+        Ok(())
+    }
+
+    /// Writes as much as the writer takes without blocking.
+    fn flush(&mut self, writer: &mut impl Write) -> io::Result<Flushed> {
+        while !self.pending.is_empty() {
+            let (front, _) = self.pending.as_slices();
+            match writer.write(front) {
+                Ok(0) => return Err(ErrorKind::WriteZero.into()),
+                Ok(count) => {
+                    self.pending.drain(..count);
+                }
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                    return Ok(Flushed::Pending);
+                }
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(Flushed::All)
+    }
+}
+
+impl Client {
+    /// Queues a line, if any, and sends what the socket takes now.
+    fn send(&mut self, line: Option<&[u8]>) -> io::Result<Flushed> {
+        if let Some(line) = line {
+            self.outbox.push(line)?;
+        }
+        let mut stream: &UnixStream = &self.stream;
+        self.outbox.flush(&mut stream)
+    }
+
+    fn hang_up(&self, error: &io::Error) {
+        if error.kind() == ErrorKind::Other {
+            warn!(client = self.id, %error, "a program of the shell is too slow, hanging up");
+        } else {
+            debug!(client = self.id, %error, "a program of the shell stopped listening");
+        }
+        let _ = self.stream.shutdown(Shutdown::Both);
+    }
 }
 
 impl Ipc {
-    /// Says something to every program listening. One that cannot take it
-    /// is hung up on: it will come back and get the whole state again.
-    fn broadcast(&mut self, event: &Event) {
+    /// Says something to every program listening. What a slow program
+    /// cannot take yet waits for it; one that is gone or far too slow is
+    /// hung up on, and will come back to get the whole state again. Returns
+    /// the programs whose socket must be watched until it can be written.
+    fn broadcast(&mut self, event: &Event) -> Vec<(u64, UnixStream)> {
         let line = encode(event);
-        self.clients.retain_mut(|client| {
-            let sent = client.stream.write_all(line.as_bytes()).is_ok();
-            if !sent {
-                debug!(
-                    client = client.id,
-                    "a program of the shell stopped listening"
-                );
-                let _ = client.stream.shutdown(Shutdown::Both);
-            }
-            sent
-        });
+        let mut to_watch = Vec::new();
+        self.clients
+            .retain_mut(|client| match client.send(Some(line.as_bytes())) {
+                Ok(Flushed::All) => true,
+                Ok(Flushed::Pending) => {
+                    if !client.watching_write {
+                        if let Ok(stream) = client.stream.try_clone() {
+                            client.watching_write = true;
+                            to_watch.push((client.id, stream));
+                        }
+                    }
+                    true
+                }
+                Err(error) => {
+                    client.hang_up(&error);
+                    false
+                }
+            });
+        to_watch
     }
 }
 
@@ -176,10 +261,61 @@ impl State {
             return;
         }
         debug!(client = id, "a program of the shell is listening");
-        ipc.clients.push(Client { id, stream });
+        ipc.clients.push(Client {
+            id,
+            stream,
+            outbox: Outbox::default(),
+            watching_write: false,
+        });
         // The newcomer needs the whole state; the others get it again.
         ipc.sent = None;
         ipc.stale = true;
+    }
+
+    /// Says something to every program listening.
+    fn ipc_broadcast(&mut self, event: &Event) {
+        if let Some(ipc) = self.ipc.as_mut() {
+            let to_watch = ipc.broadcast(event);
+            self.ipc_watch_write(to_watch);
+        }
+    }
+
+    /// Watches the sockets of slow programs until what waits for them has
+    /// gone out.
+    fn ipc_watch_write(&mut self, to_watch: Vec<(u64, UnixStream)>) {
+        for (id, stream) in to_watch {
+            let source = Generic::new(stream, Interest::WRITE, Mode::Level);
+            let watched = self
+                .loop_handle
+                .insert_source(source, move |_, _, state| Ok(state.ipc_writable(id)));
+            if let Err(error) = watched {
+                warn!(%error, client = id, "cannot watch a slow program of the shell");
+                self.ipc_gone(id);
+            }
+        }
+    }
+
+    /// The socket of a slow program can take more.
+    fn ipc_writable(&mut self, id: u64) -> PostAction {
+        let Some(ipc) = self.ipc.as_mut() else {
+            return PostAction::Remove;
+        };
+        let Some(index) = ipc.clients.iter().position(|client| client.id == id) else {
+            return PostAction::Remove;
+        };
+        let client = &mut ipc.clients[index];
+        match client.send(None) {
+            Ok(Flushed::Pending) => PostAction::Continue,
+            Ok(Flushed::All) => {
+                client.watching_write = false;
+                PostAction::Remove
+            }
+            Err(error) => {
+                client.hang_up(&error);
+                ipc.clients.remove(index);
+                PostAction::Remove
+            }
+        }
     }
 
     fn ipc_gone(&mut self, id: u64) {
@@ -209,8 +345,9 @@ impl State {
         };
         ipc.stale = false;
         if ipc.sent.as_ref() != Some(&snapshot) {
-            ipc.broadcast(&Event::State(snapshot.clone()));
+            let to_watch = ipc.broadcast(&Event::State(snapshot.clone()));
             ipc.sent = Some(snapshot);
+            self.ipc_watch_write(to_watch);
         }
     }
 
@@ -416,33 +553,25 @@ impl State {
                 }
             }
         }
-        if let Some(ipc) = self.ipc.as_mut() {
-            ipc.broadcast(&Event::ToggleLauncher { screen });
-        }
+        self.ipc_broadcast(&Event::ToggleLauncher { screen });
     }
 
     /// A brightness key was pressed: the dock, which holds the brightness of
     /// the screens and shows it, changes it.
     pub fn brightness_key(&mut self, up: bool) {
-        if let Some(ipc) = self.ipc.as_mut() {
-            ipc.broadcast(&Event::Brightness { up });
-        }
+        self.ipc_broadcast(&Event::Brightness { up });
     }
 
     /// A multimedia key was pressed: the dock, which holds the sound and
     /// talks to the players, acts on it.
     pub fn media_key(&mut self, key: coquille_ipc::MediaKey) {
-        if let Some(ipc) = self.ipc.as_mut() {
-            ipc.broadcast(&Event::Media { key });
-        }
+        self.ipc_broadcast(&Event::Media { key });
     }
 
     /// Tells the programs of the shell that read the configuration file to
     /// read it again.
     pub fn config_changed(&mut self) {
-        if let Some(ipc) = self.ipc.as_mut() {
-            ipc.broadcast(&Event::ConfigChanged);
-        }
+        self.ipc_broadcast(&Event::ConfigChanged);
     }
 
     /// Switches between the light and the dark theme, keeping the accent
@@ -476,5 +605,91 @@ impl State {
         self.redraw_whole();
         self.shell_changed();
         self.queue_redraw();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A socket that takes at most `room` bytes per call and refuses
+    /// (`WouldBlock`) once `budget` is spent, or fails with `error`.
+    struct Socket {
+        written: Vec<u8>,
+        room: usize,
+        budget: usize,
+        error: Option<ErrorKind>,
+    }
+
+    impl Socket {
+        fn new(room: usize, budget: usize) -> Self {
+            Self {
+                written: Vec::new(),
+                room,
+                budget,
+                error: None,
+            }
+        }
+    }
+
+    impl Write for Socket {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if let Some(kind) = self.error {
+                return Err(kind.into());
+            }
+            let count = buf.len().min(self.room).min(self.budget);
+            if count == 0 {
+                return Err(ErrorKind::WouldBlock.into());
+            }
+            self.budget -= count;
+            self.written.extend_from_slice(&buf[..count]);
+            Ok(count)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn partial_writes_all_go_out() {
+        let mut outbox = Outbox::default();
+        let mut socket = Socket::new(3, usize::MAX);
+        outbox.push(b"hello\n").unwrap();
+        assert_eq!(outbox.flush(&mut socket).unwrap(), Flushed::All);
+        assert_eq!(socket.written, b"hello\n");
+    }
+
+    #[test]
+    fn a_full_socket_keeps_the_rest_in_order() {
+        let mut outbox = Outbox::default();
+        let mut socket = Socket::new(4, 5);
+        outbox.push(b"one\n").unwrap();
+        outbox.push(b"two\n").unwrap();
+        assert_eq!(outbox.flush(&mut socket).unwrap(), Flushed::Pending);
+        outbox.push(b"three\n").unwrap();
+        socket.budget = usize::MAX;
+        assert_eq!(outbox.flush(&mut socket).unwrap(), Flushed::All);
+        assert_eq!(socket.written, b"one\ntwo\nthree\n");
+    }
+
+    #[test]
+    fn a_stuck_program_is_refused_past_the_cap() {
+        let mut outbox = Outbox::default();
+        let mut socket = Socket::new(usize::MAX, 0);
+        let line = vec![b'x'; OUTBOX_CAP / 2];
+        outbox.push(&line).unwrap();
+        outbox.push(&line).unwrap();
+        assert_eq!(outbox.flush(&mut socket).unwrap(), Flushed::Pending);
+        assert!(outbox.push(b"more").is_err());
+    }
+
+    #[test]
+    fn a_broken_pipe_is_an_error() {
+        let mut outbox = Outbox::default();
+        let mut socket = Socket::new(usize::MAX, usize::MAX);
+        socket.error = Some(ErrorKind::BrokenPipe);
+        outbox.push(b"line\n").unwrap();
+        assert!(outbox.flush(&mut socket).is_err());
     }
 }
