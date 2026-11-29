@@ -60,4 +60,13 @@ impl Backend {
             Self::Udev(udev) => udev.update_led_state(led_state),
         }
     }
+
+    /// Powers every connected output off (`false`, DPMS off) or back on
+    /// (`true`, DPMS on). Nested mode has no physical displays to switch.
+    pub fn set_outputs_power(&mut self, on: bool) {
+        match self {
+            Self::Winit(_) => tracing::debug!(on, "no DPMS power switch when nested"),
+            Self::Udev(udev) => udev.set_outputs_power(on),
+        }
+    }
 }

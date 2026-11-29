@@ -25,6 +25,8 @@ use smithay::wayland::compositor::{CompositorClientState, CompositorState, with_
 use smithay::wayland::cursor_shape::CursorShapeManagerState;
 use smithay::wayland::dmabuf::{DmabufFeedbackBuilder, DmabufGlobal, DmabufState};
 use smithay::wayland::fractional_scale::FractionalScaleManagerState;
+use smithay::wayland::idle_inhibit::IdleInhibitManagerState;
+use smithay::wayland::idle_notify::IdleNotifierState;
 use smithay::wayland::output::OutputManagerState;
 use smithay::wayland::pointer_constraints::PointerConstraintsState;
 use smithay::wayland::relative_pointer::RelativePointerManagerState;
@@ -44,12 +46,13 @@ use tracing::{info, warn};
 use crate::animation::Pace;
 use crate::app_theme::AppTheme;
 use crate::backend::Backend;
-use crate::config::{GlassConfig, LayoutConfig, WallpaperConfig};
+use crate::config::{GlassConfig, IdleConfig, LayoutConfig, WallpaperConfig};
 use crate::cursor::CursorImages;
 use crate::decoration::layout::TitlebarButton;
 use crate::decoration::naming::Applications;
 use crate::decoration::paint::Painter;
 use crate::game::{ModTap, StickyEdges};
+use crate::idle::IdleController;
 use crate::input::{Gesture, ScreenshotMode};
 use crate::ipc::Ipc;
 use crate::keyboard_layout::KeyboardLayout;
@@ -83,6 +86,8 @@ pub struct Options {
     pub state_dir: Option<PathBuf>,
     /// How long the pointer is held at the edge of a game's screen.
     pub sticky_edges_ms: u64,
+    /// Screen idle and DPMS power management settings.
+    pub idle: IdleConfig,
     pub glass: GlassConfig,
     pub wallpaper: WallpaperConfig,
     /// How each screen arranges the windows tidied into it.
@@ -118,6 +123,7 @@ pub struct State {
     pub popups: PopupManager,
     pub xwayland_shell_state: XWaylandShellState,
     pub xdg_activation_state: XdgActivationState,
+    pub idle_notifier_state: IdleNotifierState<State>,
     /// The X11 window manager, once XWayland runs. Never taken out again:
     /// X11 events rely on it.
     pub xwm: Option<X11Wm>,
@@ -135,7 +141,9 @@ pub struct State {
     _relative_pointer_state: RelativePointerManagerState,
     _viewporter_state: ViewporterState,
     _fractional_scale_state: FractionalScaleManagerState,
+    _idle_inhibit_state: IdleInhibitManagerState,
 
+    pub idle: IdleController,
     pub seat: Seat<State>,
     pub cursor_status: CursorImageStatus,
     pub cursor_images: CursorImages,
@@ -276,6 +284,10 @@ impl State {
         // An application asks to come forward: its tray icon, a second
         // launch, a notification.
         let xdg_activation_state = XdgActivationState::new::<Self>(dh);
+        // Idle notifications (`ext-idle-notify-v1`) and inhibition
+        // (`zwp_idle_inhibit_manager_v1`) for video players and screen lockers.
+        let idle_notifier_state = IdleNotifierState::new(dh, loop_handle.clone());
+        let idle_inhibit_state = IdleInhibitManagerState::new::<Self>(dh);
         let (dmabuf_state, dmabuf_global) = init_dmabuf(dh, renderer);
 
         let mut seat_state = SeatState::new();
@@ -353,6 +365,7 @@ impl State {
             popups: PopupManager::default(),
             xwayland_shell_state,
             xdg_activation_state,
+            idle_notifier_state,
             xwm: None,
             xdisplay: None,
             x11_scale: Scale::ONE,
@@ -364,6 +377,8 @@ impl State {
             _relative_pointer_state: relative_pointer_state,
             _viewporter_state: viewporter_state,
             _fractional_scale_state: fractional_scale_state,
+            _idle_inhibit_state: idle_inhibit_state,
+            idle: IdleController::new(options.idle),
             seat,
             cursor_status: CursorImageStatus::default_named(),
             cursor_images: CursorImages::load(),
@@ -430,6 +445,7 @@ impl State {
             wallpapers: Vec::new(),
         };
         state.refresh_wallpapers();
+        state.arm_idle_timer();
         Ok(state)
     }
 

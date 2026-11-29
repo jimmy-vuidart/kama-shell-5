@@ -77,7 +77,9 @@ impl Page {
             Self::ExternalServices => {
                 "Les clés d'accès aux services externes utilisés par le bureau."
             }
-            Self::System => "Le clavier, le terminal et les applications X11.",
+            Self::System => {
+                "Le clavier, la veille des écrans, le terminal et les applications X11."
+            }
         }
     }
 }
@@ -137,6 +139,58 @@ pub fn scale_of(choice: &Choice) -> Scale {
 /// The line of [`scale_choices`] for `scale`.
 pub fn scale_choice(scale: Scale) -> Option<Choice> {
     chosen(&scale_choices(), Some(&scale.get().to_string()))
+}
+
+/// Preset inactivity delays before powering screens off, in seconds (`0` = never).
+pub const IDLE_SCREEN_OFF_PRESETS: [(u64, &str); 5] = [
+    (0, "Jamais"),
+    (300, "5 min"),
+    (600, "10 min"),
+    (900, "15 min"),
+    (1800, "30 min"),
+];
+
+/// Choices for automatic DPMS screen-off. A custom value already set in the
+/// configuration file is kept in the list so it is never hidden.
+pub fn idle_screen_off_choices(current: u64) -> Vec<Choice> {
+    let mut choices: Vec<Choice> = IDLE_SCREEN_OFF_PRESETS
+        .iter()
+        .map(|(secs, label)| Choice::new(&secs.to_string(), *label))
+        .collect();
+    if !IDLE_SCREEN_OFF_PRESETS
+        .iter()
+        .any(|(secs, _)| *secs == current)
+    {
+        choices.push(Choice::new(
+            &current.to_string(),
+            format_idle_delay(current),
+        ));
+    }
+    choices
+}
+
+/// The line of [`idle_screen_off_choices`] matching `current`.
+pub fn idle_screen_off_choice(choices: &[Choice], current: u64) -> Option<Choice> {
+    chosen(choices, Some(&current.to_string()))
+}
+
+/// The delay in seconds a line of [`idle_screen_off_choices`] stands for.
+pub fn idle_screen_off_of(choice: &Choice) -> u64 {
+    choice
+        .value
+        .as_deref()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(Settings::DEFAULT_IDLE_SCREEN_OFF_SECS)
+}
+
+fn format_idle_delay(secs: u64) -> String {
+    if secs == 0 {
+        "Jamais".to_owned()
+    } else if secs.is_multiple_of(60) {
+        format!("{} min", secs / 60)
+    } else {
+        format!("{secs} s")
+    }
 }
 
 /// A line of a list: what it says, and what choosing it writes. `None` is
@@ -1083,5 +1137,29 @@ hidden = ["alsa_output.pci-0000_01_00.1.hdmi-stereo"]
         assert_eq!(sinks[1].nick.as_deref(), Some("Casque gaming"));
         assert!(sinks[1].visible);
         assert!(sinks[1].active);
+    }
+
+    #[test]
+    fn idle_screen_off_presets_and_custom_values_roundtrip() {
+        let presets = idle_screen_off_choices(600);
+        assert_eq!(presets.len(), IDLE_SCREEN_OFF_PRESETS.len());
+        let ten_min = idle_screen_off_choice(&presets, 600).unwrap();
+        assert_eq!(ten_min.label, "10 min");
+        assert_eq!(idle_screen_off_of(&ten_min), 600);
+
+        let never = idle_screen_off_choice(&presets, 0).unwrap();
+        assert_eq!(never.label, "Jamais");
+        assert_eq!(idle_screen_off_of(&never), 0);
+
+        let custom_min = idle_screen_off_choices(120);
+        assert_eq!(custom_min.len(), IDLE_SCREEN_OFF_PRESETS.len() + 1);
+        let two_min = idle_screen_off_choice(&custom_min, 120).unwrap();
+        assert_eq!(two_min.label, "2 min");
+        assert_eq!(idle_screen_off_of(&two_min), 120);
+
+        let custom_sec = idle_screen_off_choices(45);
+        let forty_five = idle_screen_off_choice(&custom_sec, 45).unwrap();
+        assert_eq!(forty_five.label, "45 s");
+        assert_eq!(idle_screen_off_of(&forty_five), 45);
     }
 }

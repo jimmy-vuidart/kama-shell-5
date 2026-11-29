@@ -972,6 +972,7 @@ impl State {
         }
 
         self.sync_keyboard_focus();
+        self.refresh_idle_inhibition();
         if live {
             // Only what the pointer moves: the screens it was and is on are
             // drawn again, and the shell hears only of what it shows (the

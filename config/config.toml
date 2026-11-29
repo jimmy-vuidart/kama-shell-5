@@ -77,6 +77,15 @@ right = "DP-1"
 # l'écran et le pilote la proposent. En cas de scintillement, mettre `false`.
 # vrr = true
 
+# Veille des écrans : extinction automatique (DPMS) après un délai d'inactivité,
+# en secondes (défaut : 600, soit 10 minutes ; 0 désactive l'extinction). Une
+# vidéo en lecture ou un jeu ancré empêche la mise en veille. Mettre
+# `wake_on_motion = false` pour ne réveiller les écrans que sur une touche, un
+# clic ou un défilement (un mouvement de souris ne les rallume pas).
+# [idle]
+# screen_off_secs = 600
+# wake_on_motion = true
+
 # Animations : les fenêtres glissent vers leur place, grandissent en
 # s'ouvrant, s'estompent en se fermant et rejoignent le dock quand on les
 # réduit ; les panneaux du dock arrivent en glissant ou en fondu. Jamais sur

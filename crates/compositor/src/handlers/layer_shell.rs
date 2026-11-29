@@ -79,5 +79,8 @@ impl WlrLayerShellHandler for State {
         // to the window that had it.
         self.arrange_panels(id);
         self.refresh_pointer_focus();
+        if self.idle.has_inhibitors() {
+            self.refresh_idle_inhibition();
+        }
     }
 }

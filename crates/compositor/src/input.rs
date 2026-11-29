@@ -201,13 +201,24 @@ impl State {
     pub fn process_input_event<I: InputBackend>(&mut self, event: InputEvent<I>) {
         match event {
             InputEvent::Keyboard { event, .. } => {
-                self.key(event.key_code(), event.state(), Event::time(&event));
+                let keycode = event.key_code();
+                let key_state = event.state();
+                if self.handle_idle_key(keycode.raw(), key_state) {
+                    return;
+                }
+                self.key(keycode, key_state, Event::time(&event));
             }
             InputEvent::PointerMotion { event, .. } => {
+                if self.handle_idle_motion() {
+                    return;
+                }
                 self.pointer_relative(event.delta(), event.delta_unaccel(), event.time());
             }
             // The nested window: a position inside the whole canvas.
             InputEvent::PointerMotionAbsolute { event, .. } => {
+                if self.handle_idle_motion() {
+                    return;
+                }
                 let canvas = self.shell.screens.iter().fold((0, 0), |size, screen| {
                     (
                         size.0.max(screen.rect.right()),
@@ -218,9 +229,33 @@ impl State {
                 self.pointer_absolute(location, event.time());
             }
             InputEvent::PointerButton { event, .. } => {
-                self.pointer_button(event.button_code(), event.state(), event.time());
+                let button = event.button_code();
+                let button_state = event.state();
+                if self.handle_idle_button(button, button_state) {
+                    return;
+                }
+                self.pointer_button(button, button_state, event.time());
             }
-            InputEvent::PointerAxis { event, .. } => self.on_axis::<I>(event),
+            InputEvent::PointerAxis { event, .. } => {
+                if self.handle_idle_other() {
+                    return;
+                }
+                self.on_axis::<I>(event);
+            }
+            InputEvent::TouchDown { .. }
+            | InputEvent::TouchMotion { .. }
+            | InputEvent::TouchUp { .. }
+            | InputEvent::TouchCancel { .. }
+            | InputEvent::GestureSwipeBegin { .. }
+            | InputEvent::GestureSwipeUpdate { .. }
+            | InputEvent::GestureSwipeEnd { .. }
+            | InputEvent::GesturePinchBegin { .. }
+            | InputEvent::GesturePinchUpdate { .. }
+            | InputEvent::GesturePinchEnd { .. }
+            | InputEvent::GestureHoldBegin { .. }
+            | InputEvent::GestureHoldEnd { .. } => {
+                let _ = self.handle_idle_other();
+            }
             // Closing the lid is logind's business (it suspends the machine
             // when nobody holds it back, and nothing here does). Opened
             // again, every screen is drawn whole: one woken from sleep may
@@ -229,6 +264,7 @@ impl State {
                 let closed = event.state() == SwitchState::On;
                 info!(closed, "lid");
                 if !closed {
+                    self.wake_idle();
                     self.redraw_whole();
                     self.queue_redraw();
                 }
