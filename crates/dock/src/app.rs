@@ -4002,15 +4002,18 @@ impl Dock {
         } else {
             subscriptions.push(crate::backend::clock::subscription().map(|()| Message::Tick));
         }
-        // The indicator of the hardware keys goes when its time is up.
-        if self.osd.is_some() {
-            let pace = Duration::from_millis(250);
-            subscriptions.push(iced::time::every(pace).map(|_| Message::ExpireOsd));
+        // The indicator of the hardware keys and the timed toasts go when
+        // their time is up: one wake-up at the deadline, none for sticky
+        // toasts. A changing period restarts the timer, always aimed at the
+        // same deadline; after a tick the next deadline is picked up.
+        let now = Instant::now();
+        if let Some(osd) = self.osd {
+            subscriptions
+                .push(iced::time::every(until(now, osd.until)).map(|_| Message::ExpireOsd));
         }
-        // Toasts on screen go when their time is up.
-        if !self.notify.visible.is_empty() {
-            let pace = Duration::from_millis(250);
-            subscriptions.push(iced::time::every(pace).map(|_| Message::ExpireToasts));
+        if let Some(deadline) = self.notify.next_expiry() {
+            subscriptions
+                .push(iced::time::every(until(now, deadline)).map(|_| Message::ExpireToasts));
         }
 
         if self.animating(Instant::now()) {
@@ -4222,6 +4225,14 @@ fn user_name() -> String {
         (name == login && !full.is_empty()).then(|| full.to_owned())
     });
     full.unwrap_or(login)
+}
+
+/// Time left until `deadline`, rounded up to the millisecond (so that the
+/// timer is not restarted for nanoseconds) and at least 50 ms.
+fn until(now: Instant, deadline: Instant) -> Duration {
+    let left = deadline.saturating_duration_since(now);
+    let ms = u64::try_from(left.as_nanos().div_ceil(1_000_000)).unwrap_or(u64::MAX);
+    Duration::from_millis(ms.max(50))
 }
 
 #[cfg(test)]
