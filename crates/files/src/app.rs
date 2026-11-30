@@ -18,6 +18,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tracing::{debug, warn};
 
 use crate::backend::clipboard::{self, FileClipboard};
+use crate::backend::dnd;
 use crate::backend::fs::{self, PropertiesInfo};
 use crate::backend::open;
 use crate::backend::ops::{self, ArchiveFormat};
@@ -124,9 +125,9 @@ pub enum Message {
     MouseLeftReleased,
     DragEnter(DropTarget),
     DragExit(DropTarget),
-    ExternalFileHovered,
-    ExternalFilesLeft,
-    FileDropped(PathBuf),
+    /// The window's Wayland display, to receive drops from other applications.
+    DisplayFound(Option<usize>),
+    ExternalDrop(dnd::DropEvent),
 
     // Navigation & tabs
     Navigate(Location),
@@ -514,8 +515,21 @@ impl App {
                 Task::none()
             }
             Message::WindowOpened(id) => {
+                let first = self.window_id.is_none();
                 self.window_id = Some(id);
-                Task::none()
+                if !first {
+                    return Task::none();
+                }
+                window::run(id, |window| {
+                    use window::raw_window_handle::RawDisplayHandle;
+                    match window.display_handle().map(|h| h.as_raw()) {
+                        Ok(RawDisplayHandle::Wayland(handle)) => {
+                            Some(handle.display.as_ptr() as usize)
+                        }
+                        _ => None,
+                    }
+                })
+                .map(Message::DisplayFound)
             }
             Message::WindowResized(size) => {
                 self.window_size = size;
@@ -659,25 +673,43 @@ impl App {
                     }
                 }
             }
-            Message::ExternalFileHovered => {
+            Message::DisplayFound(display) => {
+                let Some(display) = display else {
+                    return Task::none();
+                };
+                Task::run(dnd::listen(display), Message::ExternalDrop)
+            }
+            Message::ExternalDrop(dnd::DropEvent::Hovered) => {
                 self.external_drop_hover = true;
                 Task::none()
             }
-            Message::ExternalFilesLeft => {
+            Message::ExternalDrop(dnd::DropEvent::Left) => {
                 self.external_drop_hover = false;
                 Task::none()
             }
-            Message::FileDropped(path) => {
+            Message::ExternalDrop(dnd::DropEvent::Dropped { paths, is_move }) => {
                 self.external_drop_hover = false;
                 let Some(dest) = self.tabs.active().location.as_dir().map(Path::to_path_buf) else {
                     return Task::none();
                 };
-                if path.parent() == Some(dest.as_path()) {
+                let paths: Vec<PathBuf> = paths
+                    .into_iter()
+                    .filter(|p| p.parent() != Some(dest.as_path()))
+                    .collect();
+                if paths.is_empty() {
                     return Task::none();
                 }
-                self.busy_task = Some("Copie des fichiers déposés…".to_owned());
-                Task::perform(ops::transfer_entries(vec![path], dest, false), |res| {
-                    Message::OpFinished("Fichier copié dans ce dossier".to_owned(), res.map(|_| ()))
+                let (busy, done) = if is_move {
+                    (
+                        "Déplacement des fichiers déposés…",
+                        "Déposé dans ce dossier",
+                    )
+                } else {
+                    ("Copie des fichiers déposés…", "Copié dans ce dossier")
+                };
+                self.busy_task = Some(busy.to_owned());
+                Task::perform(ops::transfer_entries(paths, dest, is_move), move |res| {
+                    Message::OpFinished(done.to_owned(), res.map(|_| ()))
                 })
             }
 
@@ -1587,15 +1619,6 @@ impl App {
         subs.push(iced::event::listen_with(|event, _, id| match event {
             iced::Event::Window(window::Event::Opened { .. }) => Some(Message::WindowOpened(id)),
             iced::Event::Window(window::Event::Resized(size)) => Some(Message::WindowResized(size)),
-            iced::Event::Window(window::Event::FileHovered(_)) => {
-                Some(Message::ExternalFileHovered)
-            }
-            iced::Event::Window(window::Event::FilesHoveredLeft) => {
-                Some(Message::ExternalFilesLeft)
-            }
-            iced::Event::Window(window::Event::FileDropped(path)) => {
-                Some(Message::FileDropped(path))
-            }
             iced::Event::Mouse(mouse::Event::CursorMoved { position }) => {
                 Some(Message::CursorMoved(position))
             }
