@@ -6,6 +6,7 @@ use coquille_ui::style::{self, Palette};
 use iced::widget::{Column, button, column, container, mouse_area, row, scrollable, space, text};
 use iced::{Alignment, Color, Element, Length, Padding};
 
+use super::drop_zone::drop_zone;
 use crate::app::{App, DropTarget, Message};
 use crate::model::places::{Bookmark, PlaceIcon, Volume};
 use crate::model::tab::Location;
@@ -133,11 +134,7 @@ pub fn view<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
         .padding(Padding::from([7.0, 10.0]))
         .style(move |_| style::outlined(zone_bg, zone_border, 8.0));
 
-        list = list.push(
-            mouse_area(zone)
-                .on_enter(Message::DragEnter(DropTarget::Bookmark))
-                .on_exit(Message::DragExit(DropTarget::Bookmark)),
-        );
+        list = list.push(drop_zone(app, DropTarget::Bookmark, mouse_area(zone)));
     }
 
     // Section 3: Volumes (fstab + UDisks2)
@@ -275,13 +272,11 @@ fn place_row<'a>(
         btn.into()
     };
 
-    let mut area = mouse_area(wrapped).on_middle_press(Message::OpenTab(middle_target));
-    if let Some(dt) = drop_target {
-        area = area
-            .on_enter(Message::DragEnter(dt.clone()))
-            .on_exit(Message::DragExit(dt));
+    let area = mouse_area(wrapped).on_middle_press(Message::OpenTab(middle_target));
+    match drop_target {
+        Some(dt) => drop_zone(app, dt, area),
+        None => area.into(),
     }
-    area.into()
 }
 
 fn bookmark_row<'a>(
@@ -402,13 +397,9 @@ fn volume_row<'a>(
         .width(Length::Fill)
         .style(move |_| style::outlined(bg, border, 8.0));
 
-    if let Some(dt) = drop_target {
-        mouse_area(box_el)
-            .on_enter(Message::DragEnter(dt.clone()))
-            .on_exit(Message::DragExit(dt))
-            .into()
-    } else {
-        box_el.into()
+    match drop_target {
+        Some(dt) => drop_zone(app, dt, mouse_area(box_el)),
+        None => box_el.into(),
     }
 }
 
