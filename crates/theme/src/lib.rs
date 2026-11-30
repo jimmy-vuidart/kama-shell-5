@@ -161,9 +161,9 @@ pub struct Tokens {
     pub kind: ThemeKind,
     /// Background behind the wallpaper.
     pub backdrop: Color,
-    /// Bar, drawer, titlebars, sidebar.
+    /// Side bar, launcher, title bars.
     pub glass: Color,
-    /// Menus, tooltips, mixer, active capsule.
+    /// Menus, tooltips, mixer.
     pub glass_strong: Color,
     /// The veil over the liquid glass of the dock and its notifications:
     /// the compositor bends and lights what is behind, this only tints it.
@@ -184,7 +184,7 @@ pub struct Tokens {
     pub muted: Color,
     /// Soft shadows.
     pub shadow: Color,
-    /// Scrim veil behind drawer.
+    /// Scrim veil behind a popover.
     pub scrim: Color,
     /// Default periwinkle accent.
     pub accent: Color,

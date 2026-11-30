@@ -44,9 +44,6 @@ impl ModKey {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Quit,
-    CycleTab {
-        forward: bool,
-    },
     /// Opens a terminal: the way to start anything until the launcher exists.
     SpawnTerminal,
     /// Opens the settings screen of the shell.
@@ -170,10 +167,6 @@ pub fn action_for(press: KeyPress<'_>) -> Option<Action> {
         Some(Action::RestoreWindow)
     } else if has(Keysym::Escape) {
         Some(Action::LeaveFullscreen)
-    } else if has(Keysym::Next) {
-        Some(Action::CycleTab { forward: true })
-    } else if has(Keysym::Prior) {
-        Some(Action::CycleTab { forward: false })
     } else {
         None
     }
@@ -378,15 +371,9 @@ mod tests {
     }
 
     #[test]
-    fn page_keys_cycle_tabs() {
-        assert_eq!(
-            press(true, false, &[Keysym::Next]),
-            Some(Action::CycleTab { forward: true })
-        );
-        assert_eq!(
-            press(true, false, &[Keysym::Prior]),
-            Some(Action::CycleTab { forward: false })
-        );
+    fn page_keys_are_left_to_the_applications() {
+        assert_eq!(press(true, false, &[Keysym::Next]), None);
+        assert_eq!(press(true, false, &[Keysym::Prior]), None);
     }
 
     #[test]
@@ -549,11 +536,6 @@ mod tests {
             },
             KeyPress {
                 syms: &[Keysym::Print],
-                ..PLAIN
-            },
-            KeyPress {
-                main: true,
-                syms: &[Keysym::Next],
                 ..PLAIN
             },
         ];

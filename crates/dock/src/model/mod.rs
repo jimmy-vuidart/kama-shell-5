@@ -1,37 +1,23 @@
 //! What the dock shows, decided without drawing anything: every rule of the
-//! bar, of the drawer and of the mixer lives here, tested.
+//! side bar, of the launcher and of the mixer lives here, tested.
 
 pub mod bar;
 pub mod battery;
-pub mod drawer;
+pub mod launcher;
 pub mod mixer;
-pub mod motion;
 pub mod notify;
 pub mod osd;
-#[allow(dead_code)]
-pub mod spatial;
 pub mod syncthing;
 pub mod tray;
-#[allow(dead_code)]
 pub mod widgets;
 
 use crate::steam::Game;
 
-/// The edge of its screen an upright dock stands on.
+/// The edge of its screen the side bar stands on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Side {
     Left,
     Right,
-}
-
-/// Which way a dock lies on its screen.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Orientation {
-    /// A column on the left or the right edge; its launcher is a drawer
-    /// beside it.
-    Vertical(Side),
-    /// A row on the bottom edge; its launcher is a panel above it.
-    Horizontal,
 }
 use coquille_apps::{AppAction, Catalog};
 

@@ -10,10 +10,9 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 
 use coquille_ipc::{
-    Command, Event, Habit, LineBuffer, Screen, Snapshot, ThemeName, Window, decode, encode,
-    socket_path,
+    Command, Event, LineBuffer, Screen, Snapshot, ThemeName, Window, decode, encode, socket_path,
 };
-use coquille_model::{AppKey, Placement, WindowId};
+use coquille_model::{AppKey, WindowId};
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{Interest, Mode, PostAction};
 use tracing::{debug, info, warn};
@@ -366,7 +365,6 @@ impl State {
                 y: info.rect.y,
                 width: info.rect.w,
                 height: info.rect.h,
-                layout: model.layout(),
                 anchored: model.anchored().is_some(),
                 scale: info.scale,
                 pixel_width: screen.output.current_mode().map_or(0, |mode| mode.size.w),
@@ -376,25 +374,14 @@ impl State {
         let windows = desk.recent_windows().filter_map(|id| {
             let managed = self.shell.by_id(id)?;
             let geometry = managed.geometry;
-            let slot = match desk.placement(id) {
-                Some(Placement::Slot(slot)) => Some(slot.index),
-                _ => None,
-            };
             Some(Window {
                 id: id.0,
                 app: managed.app_id.clone(),
                 title: managed.title.clone(),
                 screen: self.shell.screen(geometry.output)?.role,
-                slot,
                 active: geometry.focused,
                 minimized: geometry.minimized,
             })
-        });
-        let habits = desk.memory().iter().map(|(app, place)| Habit {
-            app: app.as_str().to_owned(),
-            screen: place.role,
-            // A maximized habit tells the slot it goes back to, if any.
-            slot: place.slot.unwrap_or(0),
         });
         Snapshot {
             theme: self.theme.kind.into(),
@@ -402,13 +389,11 @@ impl State {
             simulated: matches!(self.backend, Backend::Winit(_)),
             screens: screens.collect(),
             windows: windows.collect(),
-            habits: habits.collect(),
             x11_scale: self.x11_scale,
             touchpad: match &self.backend {
                 Backend::Udev(udev) => udev.has_touchpad(),
                 Backend::Winit(_) => false,
             },
-            spatial: self.shell.desk.is_spatial(),
         }
     }
 
@@ -465,11 +450,6 @@ impl State {
                 if !matches!(asked, Some(Ok(()))) {
                     warn!(?screen, "the shell asked for a screen that is not there");
                 }
-            }
-            Command::Forget { app } => {
-                self.shell.desk.forget_app(&AppKey::new(app));
-                // Saves the habits, and tells the shell they changed.
-                self.apply_arrangement();
             }
             Command::ToggleLauncher => self.toggle_launcher(),
             Command::SetTheme { theme } => self.set_theme(theme.into()),
@@ -531,27 +511,26 @@ impl State {
         }
     }
 
-    /// The shortcut of the drawer: the dock opens or closes it. A game that
-    /// holds the pointer lets go of it, or the drawer could not be clicked.
+    /// The shortcut of the launcher: the dock opens or closes it. A game
+    /// that holds the pointer lets go of it, or the launcher could not be
+    /// clicked.
     pub fn toggle_launcher(&mut self) {
         self.free_pointer();
-        // Each screen may have its dock: the launcher opens where the
-        // pointer is.
+        // The launcher opens where the pointer is. On a screen without
+        // window, the one always there takes the keyboard instead.
         let pointer_screen = self.pointer_screen();
         let screen = pointer_screen.map(|screen| screen.role);
-        if self.shell.desk.is_spatial() {
-            let target = pointer_screen.or_else(|| self.shell.screens.first().copied());
-            if let Some(target) = target {
-                let has_visible = self
-                    .shell
-                    .windows
-                    .iter()
-                    .any(|w| w.geometry.output == target.id && w.geometry.visible);
-                if !has_visible {
-                    if let Some(home) = self.home_panel_on(target.role) {
-                        self.panel_focus = Some(home);
-                        self.sync_keyboard_focus();
-                    }
+        let target = pointer_screen.or_else(|| self.shell.screens.first().copied());
+        if let Some(target) = target {
+            let has_visible = self
+                .shell
+                .windows
+                .iter()
+                .any(|w| w.geometry.output == target.id && w.geometry.visible);
+            if !has_visible {
+                if let Some(home) = self.home_panel_on(target.role) {
+                    self.panel_focus = Some(home);
+                    self.sync_keyboard_focus();
                 }
             }
         }

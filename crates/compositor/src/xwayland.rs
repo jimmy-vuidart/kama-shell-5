@@ -31,10 +31,10 @@ use tracing::{debug, info, warn};
 use crate::shell::{NewWindow, ScreenInfo};
 use crate::state::State;
 
-/// Whether an X11 window follows the habits of its application: a main
-/// window does, a dialog, a splash screen or a toolbox does not.
-pub fn follows_habits(kind: Option<WmWindowType>, transient: bool) -> bool {
-    !transient && matches!(kind, None | Some(WmWindowType::Normal))
+/// Whether an X11 window is a dialog, a splash screen or a toolbox, which
+/// floats, rather than a main window, which covers its screen.
+pub fn is_dialog(kind: Option<WmWindowType>, transient: bool) -> bool {
+    transient || !matches!(kind, None | Some(WmWindowType::Normal))
 }
 
 /// The screen an X11 window covers exactly, which is how games say where
@@ -270,7 +270,7 @@ impl State {
         self.manage(NewWindow {
             app_id: window.class(),
             title: window.title(),
-            habits: follows_habits(window.window_type(), window.is_transient_for().is_some()),
+            dialog: is_dialog(window.window_type(), window.is_transient_for().is_some()),
             // A dialog opens over its window, on its screen.
             screen: parent.map(|parent| parent.geometry.output),
             parent: parent.map(|parent| parent.id),
@@ -296,16 +296,11 @@ impl State {
         }
     }
 
-    /// An X11 window asks to be maximized or restored.
-    fn maximize_x11(&mut self, window: &X11Surface, maximized: bool) {
-        let Some(managed) = self.shell.by_x11(window) else {
-            return;
-        };
-        if managed.setting_up() {
-            // Told again what it is.
+    /// An X11 window asks to be maximized or restored. The model alone
+    /// decides: the window is told again what it is.
+    fn refuse_maximize_x11(&mut self, window: &X11Surface) {
+        if self.shell.by_x11(window).is_some() {
             self.apply_arrangement();
-        } else {
-            self.set_maximized(managed.id, maximized);
         }
     }
 
@@ -486,14 +481,14 @@ impl XwmHandler for State {
         }
     }
 
-    /// Maximized over the slots of its screen, as for Wayland windows, and
-    /// with the same patience while the window sets itself up.
+    /// Ignored, as for Wayland windows: a window covers its screen, a
+    /// dialog floats.
     fn maximize_request(&mut self, _xwm: XwmId, window: X11Surface) {
-        self.maximize_x11(&window, true);
+        self.refuse_maximize_x11(&window);
     }
 
     fn unmaximize_request(&mut self, _xwm: XwmId, window: X11Surface) {
-        self.maximize_x11(&window, false);
+        self.refuse_maximize_x11(&window);
     }
 
     /// Games ask to be minimized when they lose the focus; a fullscreen one
@@ -604,18 +599,18 @@ mod tests {
     }
 
     #[test]
-    fn a_main_window_follows_the_habits_of_its_application() {
-        assert!(follows_habits(None, false));
-        assert!(follows_habits(Some(WmWindowType::Normal), false));
+    fn a_main_window_is_no_dialog() {
+        assert!(!is_dialog(None, false));
+        assert!(!is_dialog(Some(WmWindowType::Normal), false));
     }
 
     #[test]
-    fn dialogs_and_other_companions_have_no_habit() {
-        assert!(!follows_habits(Some(WmWindowType::Dialog), false));
-        assert!(!follows_habits(Some(WmWindowType::Splash), false));
-        assert!(!follows_habits(Some(WmWindowType::Utility), false));
-        assert!(!follows_habits(Some(WmWindowType::Normal), true));
-        assert!(!follows_habits(None, true));
+    fn dialogs_splash_screens_and_toolboxes_float() {
+        assert!(is_dialog(Some(WmWindowType::Dialog), false));
+        assert!(is_dialog(Some(WmWindowType::Splash), false));
+        assert!(is_dialog(Some(WmWindowType::Utility), false));
+        assert!(is_dialog(Some(WmWindowType::Normal), true));
+        assert!(is_dialog(None, true));
     }
 
     #[test]

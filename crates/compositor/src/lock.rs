@@ -431,10 +431,8 @@ impl State {
         self.screenshot_freeze = None;
         self.dnd_visual = None;
         self.hover = None;
-        self.capsule_hover = None;
         self.panel_focus = None;
         self.pointer_freed = None;
-        self.last_bar_press = None;
         self.swallowed_press = false;
         self.mod_tap = ModTap::default();
 

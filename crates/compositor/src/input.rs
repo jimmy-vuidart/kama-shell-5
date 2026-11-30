@@ -1,8 +1,6 @@
 //! Input events: shortcuts, focus on click, title bar buttons.
 
-use coquille_model::{
-    Insets, Lifted, OutputId, Placement, Point as ModelPoint, Rect, Size, StackId, WindowId,
-};
+use coquille_model::{Insets, Lifted, Point as ModelPoint, Rect, Size, WindowId};
 use smithay::backend::input::{
     AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, InputBackend, InputEvent,
     InputTime, KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
@@ -26,13 +24,12 @@ use smithay::wayland::shell::wlr_layer::Layer;
 use tracing::{debug, info, warn};
 
 use crate::debug::Step;
-use crate::decoration::capsules::CapsuleButton;
 use crate::decoration::layout::{TitlebarButton, TitlebarLayout};
 use crate::game::confine;
 use crate::outputs::cross;
 use crate::render::scene::Shape;
 use crate::resize::Edges;
-use crate::shell::{CapsuleHit, ManagedWindow};
+use crate::shell::ManagedWindow;
 use crate::shortcuts::{Action, KeyPress, action_for, action_for_locked, settings_command};
 use crate::state::State;
 use crate::theme::Rgba;
@@ -43,41 +40,12 @@ const BTN_RIGHT: u32 = 0x111;
 const BTN_MIDDLE: u32 = 0x112;
 /// How far one notch of a mouse wheel scrolls, as libinput reports it.
 const WHEEL_NOTCH: f64 = 15.0;
-/// Gap between a drop zone's outline and the slot it stands for.
-const ZONE_INSET: i32 = 4;
-/// How far from the gap between two slots their separation can be grabbed.
-const SEPARATOR_REACH: i32 = 8;
-
-/// How far the pointer must travel, button held, before a press on a
-/// window or on a capsule becomes a drag.
+/// How far the pointer must travel, button held, before a press on the
+/// title bar of a floating window becomes a drag.
 const DRAG_THRESHOLD: f64 = 8.0;
-/// How far a window in a slot (or maximized) must be dragged by its title
-/// bar before it leaves its place: a click that slips is not a move.
-const UNTIDY_THRESHOLD: f64 = 32.0;
-/// The longest a second press on a title bar may come after the first for
-/// both to make a double-click.
-const DOUBLE_CLICK_MS: u32 = 400;
-
-/// A press on the shell's title bar of a window, kept to recognize a
-/// double-click.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct BarPress {
-    pub window: WindowId,
-    /// Input time, in milliseconds.
-    pub time: u32,
-    pub at: Point<f64, Logical>,
-}
-
-impl BarPress {
-    /// `next` follows this press closely enough, on the same window and
-    /// about the same place, to make a double-click with it.
-    fn doubled_by(&self, next: &Self) -> bool {
-        let travelled = next.at - self.at;
-        let near = travelled.x.hypot(travelled.y) <= DRAG_THRESHOLD;
-        let soon = next.time.wrapping_sub(self.time) <= DOUBLE_CLICK_MS;
-        self.window == next.window && near && soon
-    }
-}
+/// How far a window over its whole screen must be dragged by its title bar
+/// before the screens it can go to show: a click that slips is not a move.
+const MOVE_SCREEN_THRESHOLD: f64 = 32.0;
 
 /// What lies under a point of the global space.
 #[derive(Debug, Default)]
@@ -88,11 +56,9 @@ struct Hit {
     /// The point is on the window's title bar.
     titlebar: bool,
     button: Option<TitlebarButton>,
-    /// The capsule there, above a slot.
-    capsule: Option<CapsuleHit>,
     /// The point is on these edges of a floating window.
     resize: Option<Edges>,
-    /// The panel of the shell there (the dock, its drawer).
+    /// The panel of the shell there (a side bar, a launcher).
     panel: Option<LayerSurface>,
 }
 
@@ -104,34 +70,25 @@ enum Hold {
     Confined(Option<RegionAttributes>),
 }
 
-/// What a press on a window becomes once the pointer has travelled.
+/// What a press on a title bar becomes once the pointer has travelled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Drag {
-    /// The window floats and follows the pointer.
+    /// A floating window: it follows the pointer.
     Move,
-    /// Drop zones are shown, and releasing on one places the window.
-    Place,
-    /// Spatial mode: target screens are shown, and releasing on one moves the
-    /// maximized window there.
+    /// A window over its whole screen: the other screens it can go to are
+    /// shown, and releasing on one moves it there.
     MoveScreen,
 }
 
 /// What the left mouse button is doing since it went down.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Gesture {
-    /// Down on a title bar, or anywhere on a window with the shell modifier,
-    /// not moved yet: a click, or the start of `drag`.
+    /// Down on a title bar, not moved yet: a click, or the start of `drag`.
     Pressed {
         window: WindowId,
         at: Point<f64, Logical>,
         button: Option<TitlebarButton>,
         drag: Drag,
-    },
-    /// Down on a capsule, not moved yet: a click on it or on the button of
-    /// it that was under the pointer, or the start of a drag of its window.
-    CapsulePressed {
-        capsule: CapsuleHit,
-        at: Point<f64, Logical>,
     },
     /// Dragging edges of a floating window. `from` is where the pointer went
     /// down and `frame` what the window was then, in the global space.
@@ -141,27 +98,17 @@ pub enum Gesture {
         from: Point<f64, Logical>,
         frame: Rect,
     },
-    /// Dragging separation `index` between the columns of a screen, with
-    /// the shell modifier.
-    Splitting { output: OutputId, index: usize },
-    /// Dragging a window with the shell modifier, or by its capsule: drop
-    /// zones are shown, and releasing on one places the window. `lifted` is
-    /// where it stood before being moved by its title bar, if it was:
-    /// `Escape` puts it back there.
-    Placing {
-        window: WindowId,
-        lifted: Option<Lifted>,
-    },
-    /// Dragging a window by its title bar: it floats and follows the
-    /// pointer. `grab` is where the pointer holds it, from its corner, and
-    /// `width` how wide it was then; `lifted` is where it stood before.
+    /// Dragging a floating window by its title bar: it follows the pointer.
+    /// `grab` is where the pointer holds it, from its corner, and `width`
+    /// how wide it was then; `lifted` is where it stood before: `Escape`
+    /// puts it back there.
     Moving {
         window: WindowId,
         grab: Point<f64, Logical>,
         width: i32,
         lifted: Option<Lifted>,
     },
-    /// Spatial mode: dragging a maximized window by its title bar to drop it
+    /// Dragging a window over its whole screen by its title bar, to drop it
     /// onto another screen.
     MovingScreen { window: WindowId },
 }
@@ -172,11 +119,8 @@ impl Gesture {
         match *self {
             Self::Pressed { window, .. }
             | Self::Resizing { window, .. }
-            | Self::Placing { window, .. }
             | Self::Moving { window, .. }
             | Self::MovingScreen { window } => Some(window),
-            Self::CapsulePressed { capsule, .. } => Some(capsule.window),
-            Self::Splitting { .. } => None,
         }
     }
 }
@@ -474,7 +418,7 @@ impl State {
             Some(SwitcherKey::Finish) => self.finish_switch(),
             None => {}
         }
-        // The shell modifier alone, pressed and released: the drawer of the
+        // The shell modifier alone, pressed and released: the launcher of the
         // dock, and with it the way out of a game that holds the pointer.
         if tapped {
             self.toggle_launcher();
@@ -507,79 +451,42 @@ impl State {
 
     fn run(&mut self, action: Action) {
         debug!(?action, "shortcut");
-        let screen = self.pointer_screen();
-        let desk = &mut self.shell.desk;
-        let result = match action {
+        match action {
             Action::Quit => {
                 info!("quitting on request");
                 self.loop_signal.stop();
-                return;
             }
             Action::SpawnTerminal => {
                 let terminal = self.terminal.clone();
                 self.spawn(&terminal);
-                return;
             }
             Action::OpenSettings => {
                 let beside = std::env::current_exe().ok();
                 let beside = beside.as_deref().and_then(std::path::Path::parent);
                 let command = settings_command(beside, self.config_path.as_deref());
                 self.spawn(&command);
-                return;
             }
-            Action::LockSession => {
-                self.trigger_lock();
-                return;
-            }
+            Action::LockSession => self.trigger_lock(),
             Action::RestoreWindow => {
-                if desk.restore_last().is_some() {
+                if self.shell.desk.restore_last().is_some() {
                     self.apply_arrangement();
                 }
-                return;
             }
             Action::LeaveFullscreen => {
-                let game = screen.and_then(|screen| desk.game_to_release(screen.id));
+                let screen = self.pointer_screen();
+                let game = screen.and_then(|screen| self.shell.desk.game_to_release(screen.id));
                 if let Some(game) = game {
                     self.leave_fullscreen(game);
                 }
-                return;
             }
-            Action::SwitchVt(vt) => {
-                self.backend.switch_vt(vt);
-                return;
-            }
-            Action::Brightness { up } => {
-                // The dock holds the brightness, and shows it.
-                self.brightness_key(up);
-                return;
-            }
-            Action::Media(key) => {
-                // The dock holds the sound and talks to the players.
-                self.media_key(key);
-                return;
-            }
-            Action::ScreenshotRegion => {
-                self.start_region_screenshot();
-                return;
-            }
-            Action::SwitchWindow { forward } => {
-                self.switch_window(forward);
-                return;
-            }
-            Action::CycleTab { forward } => {
-                match desk.focused().and_then(|id| desk.placement(id)) {
-                    Some(Placement::Slot(slot)) => desk.cycle_tab(slot, forward),
-                    Some(Placement::Maximized(output)) => {
-                        desk.cycle_tab(StackId::Maximized(output), forward)
-                    }
-                    _ => Ok(()),
-                }
-            }
-        };
-        if let Err(error) = result {
-            warn!(%error, "shortcut refused");
+            Action::SwitchVt(vt) => self.backend.switch_vt(vt),
+            // The dock holds the brightness, and shows it.
+            Action::Brightness { up } => self.brightness_key(up),
+            // The dock holds the sound and talks to the players.
+            Action::Media(key) => self.media_key(key),
+            Action::ScreenshotRegion => self.start_region_screenshot(),
+            Action::SwitchWindow { forward } => self.switch_window(forward),
         }
-        self.apply_arrangement();
     }
 
     /// A mouse moved by `delta`: the pointer moves from where it is, stays
@@ -891,7 +798,6 @@ impl State {
             let from = pointer.current_location();
             let surface = self.lock_surface_under(location);
             self.hover = None;
-            self.capsule_hover = None;
             if surface.is_none() && !pointer.is_grabbed() {
                 self.set_cursor(CursorImageStatus::Named(CursorIcon::Default));
             }
@@ -958,13 +864,7 @@ impl State {
         // While the shell drags a window, clients see no pointer at all.
         let dragging = matches!(
             self.gesture,
-            Some(
-                Gesture::Placing { .. }
-                    | Gesture::Moving { .. }
-                    | Gesture::MovingScreen { .. }
-                    | Gesture::Resizing { .. }
-                    | Gesture::Splitting { .. }
-            )
+            Some(Gesture::Moving { .. } | Gesture::MovingScreen { .. } | Gesture::Resizing { .. })
         );
         let hit = if dragging {
             Hit::default()
@@ -973,7 +873,6 @@ impl State {
         };
 
         self.hover = hit.window.zip(hit.button);
-        self.capsule_hover = hit.capsule;
         // Freed from a window, the pointer is free until it leaves it.
         if self.pointer_freed.is_some() && self.pointer_freed != hit.window {
             self.pointer_freed = None;
@@ -984,17 +883,9 @@ impl State {
         if hit.surface.is_none() && (!pointer.is_grabbed() || dragging) {
             let shape = match self.gesture {
                 Some(Gesture::Resizing { edges, .. }) => edges.cursor(),
-                Some(Gesture::Splitting { .. }) => CursorIcon::ColResize,
                 Some(Gesture::MovingScreen { .. }) => CursorIcon::Grabbing,
                 Some(_) => CursorIcon::Default,
-                // A separation is only looked for with the modifier held.
-                None => match hit.resize {
-                    Some(edges) => edges.cursor(),
-                    None if self.mod_held() && self.separator_at(location).is_some() => {
-                        CursorIcon::ColResize
-                    }
-                    None => CursorIcon::Default,
-                },
+                None => hit.resize.map_or(CursorIcon::Default, Edges::cursor),
             };
             self.set_cursor(CursorImageStatus::Named(shape));
         }
@@ -1018,12 +909,7 @@ impl State {
         // The pointer itself may have to be redrawn, and so may a hover:
         // on the screens it left and reached. The drop zones show on every
         // screen.
-        if self.dnd_visual.is_some()
-            || matches!(
-                self.gesture,
-                Some(Gesture::Placing { .. } | Gesture::MovingScreen { .. })
-            )
-        {
+        if self.dnd_visual.is_some() || matches!(self.gesture, Some(Gesture::MovingScreen { .. })) {
             self.queue_redraw();
         } else {
             for point in [from, location] {
@@ -1045,66 +931,22 @@ impl State {
             let travelled = (location - at).to_i32_round::<i32>();
             f64::from(travelled.x.pow(2) + travelled.y.pow(2)).sqrt() > threshold
         };
-        let far = |at| beyond(at, DRAG_THRESHOLD);
-        let floating = |window| {
-            self.shell
-                .by_id(window)
-                .is_some_and(|managed| managed.geometry.floating)
-        };
         match self.gesture {
             Some(Gesture::Pressed {
                 window,
                 at,
                 button: None,
                 drag: Drag::Move,
-            }) if (!self.shell.desk.is_spatial() || floating(window))
-                && beyond(
-                    at,
-                    if floating(window) {
-                        DRAG_THRESHOLD
-                    } else {
-                        UNTIDY_THRESHOLD
-                    },
-                ) =>
-            {
-                self.start_moving(window, at, location)
-            }
+            }) if beyond(at, DRAG_THRESHOLD) => self.start_moving(window, at, location),
             Some(Gesture::Pressed {
                 window,
                 at,
                 button: None,
                 drag: Drag::MoveScreen,
-            }) if beyond(at, UNTIDY_THRESHOLD) => {
+            }) if beyond(at, MOVE_SCREEN_THRESHOLD) => {
                 if !self.shell.desk.screen_drop_zones(window).is_empty() {
                     self.gesture = Some(Gesture::MovingScreen { window });
                 }
-            }
-            Some(
-                Gesture::Pressed {
-                    window,
-                    at,
-                    button: None,
-                    drag: Drag::Place,
-                }
-                | Gesture::CapsulePressed {
-                    capsule:
-                        CapsuleHit {
-                            window,
-                            button: None,
-                            ..
-                        },
-                    at,
-                },
-            ) if far(at) => {
-                self.gesture = Some(Gesture::Placing {
-                    window,
-                    lifted: None,
-                })
-            }
-            // The modifier pressed while moving a window: it stops where it
-            // is, and the drop zones show where it can go.
-            Some(Gesture::Moving { window, lifted, .. }) if self.mod_held() => {
-                self.gesture = Some(Gesture::Placing { window, lifted });
             }
             Some(Gesture::Moving {
                 window,
@@ -1124,9 +966,6 @@ impl State {
                     edges.apply(frame, moved.x, moved.y, self.min_size()),
                 );
             }
-            Some(Gesture::Splitting { output, index }) => {
-                self.move_separation(output, index, location)
-            }
             _ => {}
         }
     }
@@ -1134,12 +973,6 @@ impl State {
     /// The smallest a floating window may be dragged to.
     fn min_size(&self) -> Size {
         Size::new(160, self.shell.desk.metrics().titlebar_height + 60)
-    }
-
-    fn mod_held(&self) -> bool {
-        self.seat
-            .get_keyboard()
-            .is_some_and(|keyboard| self.mod_key.is_held(&keyboard.modifier_state()))
     }
 
     /// Gives a floating window the frame `wanted` (global space), on its own
@@ -1157,37 +990,6 @@ impl State {
         let output = managed.geometry.output;
         let local = wanted.translated(ModelPoint::new(-managed.origin.x, -managed.origin.y));
         if self.shell.desk.float_window(window, output, local).is_ok() {
-            self.apply_arrangement();
-        }
-    }
-
-    /// The screen and the separation between its columns close enough to
-    /// `location` to be grabbed.
-    fn separator_at(&self, location: Point<f64, Logical>) -> Option<(OutputId, usize)> {
-        let point = model_point(location);
-        let screen = self.shell.screen_at(point)?;
-        let gaps = self.shell.desk.separators(screen.id);
-        let index = gaps.iter().position(|gap| {
-            let gap = gap.translated(screen.rect.origin());
-            let reach = Rect::new(
-                gap.x - SEPARATOR_REACH,
-                gap.y - SEPARATOR_REACH,
-                gap.w + 2 * SEPARATOR_REACH,
-                gap.h + 2 * SEPARATOR_REACH,
-            );
-            reach.contains(point)
-        })?;
-        Some((screen.id, index))
-    }
-
-    /// Puts separation `index` of a screen under the pointer.
-    fn move_separation(&mut self, output: OutputId, index: usize, location: Point<f64, Logical>) {
-        let Some(origin) = self.shell.screen(output).map(|screen| screen.rect.origin()) else {
-            return;
-        };
-        let point = model_point(location);
-        let local = ModelPoint::new(point.x - origin.x, point.y - origin.y);
-        if self.shell.desk.move_separator(output, index, local) == Ok(true) {
             self.apply_arrangement();
         }
     }
@@ -1231,8 +1033,8 @@ impl State {
             return;
         };
         let size = managed.frame().size();
-        // Out of a slot, a window goes back to the size its client chooses:
-        // the pointer keeps holding the same share of its title bar.
+        // Should its client change its width meanwhile, the pointer keeps
+        // holding the same share of its title bar.
         let grab = Point::from((held_at(grab.x, width, size.w), grab.y));
         if let Some(Gesture::Moving {
             grab: held,
@@ -1267,21 +1069,8 @@ impl State {
         }
     }
 
-    /// Places a dragged window where it was released.
-    fn drop_window(&mut self, window: WindowId, location: Point<f64, Logical>) {
-        let point = model_point(location);
-        let zones = self.shell.drop_zones(window);
-        let Some((_, slot, _)) = zones.into_iter().find(|(rect, ..)| rect.contains(point)) else {
-            return;
-        };
-        if let Err(error) = self.shell.desk.move_to_slot(window, slot) {
-            warn!(%error, "cannot place the window there");
-        }
-        self.apply_arrangement();
-    }
-
-    /// Moves a spatial window to the screen under `location` when released on
-    /// one of its target screens.
+    /// Moves a window to the screen under `location` when released on one of
+    /// the screens it can go to.
     fn drop_on_screen(&mut self, window: WindowId, location: Point<f64, Logical>) {
         let point = model_point(location);
         let Some(target) = self.shell.screen_at(point).map(|screen| screen.id) else {
@@ -1302,17 +1091,12 @@ impl State {
         self.apply_arrangement();
     }
 
-    /// `Escape` can end the gesture in progress: a window being moved,
-    /// placed or resized.
+    /// `Escape` can end the gesture in progress: a window being moved or
+    /// resized.
     fn can_cancel_gesture(&self) -> bool {
         matches!(
             self.gesture,
-            Some(
-                Gesture::Moving { .. }
-                    | Gesture::Placing { .. }
-                    | Gesture::MovingScreen { .. }
-                    | Gesture::Resizing { .. }
-            )
+            Some(Gesture::Moving { .. } | Gesture::MovingScreen { .. } | Gesture::Resizing { .. })
         )
     }
 
@@ -1320,16 +1104,10 @@ impl State {
     /// when locking the session).
     pub fn cancel_gesture_silent(&mut self) {
         match self.gesture.take() {
-            Some(
-                Gesture::Moving {
-                    lifted: Some(lifted),
-                    ..
-                }
-                | Gesture::Placing {
-                    lifted: Some(lifted),
-                    ..
-                },
-            ) => {
+            Some(Gesture::Moving {
+                lifted: Some(lifted),
+                ..
+            }) => {
                 if let Err(error) = self.shell.desk.put_down(lifted) {
                     warn!(%error, "cannot put the window back where it was");
                 }
@@ -1341,20 +1119,13 @@ impl State {
     }
 
     /// The user changed their mind (`Escape`): the window dragged goes back
-    /// where it was, its habit with it, and releasing the button does
-    /// nothing more.
+    /// where it was, and releasing the button does nothing more.
     fn cancel_gesture(&mut self) {
         match self.gesture.take() {
-            Some(
-                Gesture::Moving {
-                    lifted: Some(lifted),
-                    ..
-                }
-                | Gesture::Placing {
-                    lifted: Some(lifted),
-                    ..
-                },
-            ) => {
+            Some(Gesture::Moving {
+                lifted: Some(lifted),
+                ..
+            }) => {
                 if let Err(error) = self.shell.desk.put_down(lifted) {
                     warn!(%error, "cannot put the window back where it was");
                 }
@@ -1528,22 +1299,13 @@ impl State {
             });
         };
 
-        match self.gesture {
-            Some(Gesture::Placing { window, .. }) => {
-                for (rect, ..) in self.shell.drop_zones(window) {
-                    let aimed = rect.contains(point);
-                    push_zone(rect.inset(Insets::uniform(ZONE_INSET)), aimed);
-                }
+        if let Some(Gesture::MovingScreen { window }) = self.gesture {
+            let inset = self.shell.desk.metrics().gap;
+            let pointer_output = self.shell.screen_at(point).map(|screen| screen.id);
+            for (rect, output) in self.shell.screen_drop_zones(window) {
+                let aimed = pointer_output == Some(output);
+                push_zone(rect.inset(Insets::uniform(inset)), aimed);
             }
-            Some(Gesture::MovingScreen { window }) => {
-                let inset = self.shell.desk.metrics().gap;
-                let pointer_output = self.shell.screen_at(point).map(|screen| screen.id);
-                for (rect, output) in self.shell.screen_drop_zones(window) {
-                    let aimed = pointer_output == Some(output);
-                    push_zone(rect.inset(Insets::uniform(inset)), aimed);
-                }
-            }
-            _ => {}
         }
         shapes
     }
@@ -1633,14 +1395,13 @@ impl State {
                     self.focus_window(window);
                 }
                 // A click on a panel that accepts the keyboard gives it to
-                // that panel; a click on a window or on a capsule takes it
-                // back.
-                if hit.panel.is_some() || hit.window.is_some() || hit.capsule.is_some() {
+                // that panel; a click on a window takes it back.
+                if hit.panel.is_some() || hit.window.is_some() {
                     self.panel_focus = hit.panel.clone();
                     self.sync_keyboard_focus();
                 }
                 if button == BTN_LEFT {
-                    for_clients = !self.start_gesture(&hit, location, time);
+                    for_clients = !self.start_gesture(&hit, location);
                     self.swallowed_press = !for_clients;
                 }
             }
@@ -1657,11 +1418,6 @@ impl State {
                             self.click_titlebar_button(window, pressed);
                         }
                     }
-                    Some(Gesture::CapsulePressed { capsule, .. }) => {
-                        let released = self.hit_test(location).capsule;
-                        self.click_capsule(capsule, released);
-                    }
-                    Some(Gesture::Placing { window, .. }) => self.drop_window(window, location),
                     Some(Gesture::MovingScreen { window }) => {
                         ended_screen_drag = true;
                         self.set_cursor(CursorImageStatus::Named(CursorIcon::Default));
@@ -1678,14 +1434,11 @@ impl State {
                         if let Some(surface) = surface {
                             self.follow_client_size(&surface);
                         }
-                        // What the drag held back (sizes, habits, the
-                        // shell's state) goes out now.
+                        // What the drag held back (sizes, the shell's state)
+                        // goes out now.
                         self.apply_arrangement();
                     }
-                    // Its widths are kept once the separation is let go.
-                    Some(Gesture::Splitting { .. } | Gesture::Moving { .. }) => {
-                        self.apply_arrangement()
-                    }
+                    Some(Gesture::Moving { .. }) => self.apply_arrangement(),
                     Some(Gesture::Pressed { .. }) | None => {}
                 }
                 for_clients = !std::mem::take(&mut self.swallowed_press);
@@ -1717,29 +1470,14 @@ impl State {
 
     /// Decides what a left press starts. Returns whether the shell keeps the
     /// press for itself.
-    fn start_gesture(&mut self, hit: &Hit, location: Point<f64, Logical>, time: InputTime) -> bool {
-        let mod_held = self.mod_held();
-        // With the modifier, the separation wins over the windows next to it.
-        if let Some((output, index)) = self.separator_at(location).filter(|_| mod_held) {
-            self.gesture = Some(Gesture::Splitting { output, index });
-            return true;
-        }
-        if let Some(capsule) = hit.capsule {
-            self.gesture = Some(Gesture::CapsulePressed {
-                capsule,
-                at: location,
-            });
-            return true;
-        }
+    fn start_gesture(&mut self, hit: &Hit, location: Point<f64, Logical>) -> bool {
         let Some(managed) = hit.window.and_then(|window| self.shell.by_id(window)) else {
             return false;
         };
         let window = managed.id;
-        let anchored = managed.geometry.anchored;
         let floating = managed.geometry.floating;
-        let spatial = self.shell.desk.is_spatial();
 
-        if let Some(edges) = hit.resize.filter(|_| !mod_held && (floating || !spatial)) {
+        if let Some(edges) = hit.resize {
             self.gesture = Some(Gesture::Resizing {
                 window,
                 edges,
@@ -1748,39 +1486,13 @@ impl State {
             });
             return true;
         }
-        if mod_held && !anchored && !spatial {
-            // Anywhere on the window: dragged from there, it shows where it
-            // can be placed.
-            self.gesture = Some(Gesture::Pressed {
-                window,
-                at: location,
-                button: None,
-                drag: Drag::Place,
-            });
-            return true;
-        }
-        if hit.titlebar && hit.button.is_none() && !spatial {
-            // Twice on its title bar: maximized, or back in its place.
-            let press = BarPress {
-                window,
-                time: time.millis(),
-                at: location,
-            };
-            let previous = self.last_bar_press.replace(press);
-            if previous.is_some_and(|previous| previous.doubled_by(&press)) {
-                self.last_bar_press = None;
-                self.toggle_maximized(window);
-                return true;
-            }
-        }
         if hit.titlebar {
-            // Classic mode (or a floating dialog): dragged by its title bar, it
-            // floats and follows the pointer. Spatial maximized windows drag to
-            // move onto another screen.
-            let drag = if spatial && !floating {
-                Drag::MoveScreen
-            } else {
+            // Dragged by its title bar, a floating window follows the
+            // pointer; one over its whole screen goes to another screen.
+            let drag = if floating {
                 Drag::Move
+            } else {
+                Drag::MoveScreen
             };
             self.gesture = Some(Gesture::Pressed {
                 window,
@@ -1827,34 +1539,14 @@ impl State {
         self.apply_arrangement();
     }
 
-    /// A press on a capsule ended without becoming a drag: on a button, it
-    /// counts when it ends on that same button; elsewhere, it shows the
-    /// window of the capsule, which also brings it back when minimized.
-    fn click_capsule(&mut self, pressed: CapsuleHit, released: Option<CapsuleHit>) {
-        match pressed.button {
-            Some(_) if released != Some(pressed) => {}
-            Some(CapsuleButton::Close) => self.close_window(pressed.window),
-            Some(CapsuleButton::Minimize) => self.minimize_window(pressed.window),
-            Some(CapsuleButton::Maximize) => self.toggle_maximized(pressed.window),
-            None => {
-                let desk = &mut self.shell.desk;
-                if let Err(error) = desk.activate_tab(pressed.stack, pressed.index) {
-                    warn!(%error, "cannot show the window of this capsule");
-                }
-                self.apply_arrangement();
-            }
-        }
-    }
-
     fn click_titlebar_button(&mut self, window: WindowId, button: TitlebarButton) {
         match button {
             TitlebarButton::Close => self.close_window(window),
             TitlebarButton::Minimize => self.minimize_window(window),
-            TitlebarButton::Maximize => self.toggle_maximized(window),
         }
     }
 
-    /// Hides a window until it is restored (its tab, or the shortcut).
+    /// Hides a window until it is restored (the dock, or the shortcut).
     pub fn minimize_window(&mut self, window: WindowId) {
         if let Err(error) = self.shell.desk.minimize(window) {
             warn!(%error, "cannot minimize this window");
@@ -1863,9 +1555,8 @@ impl State {
     }
 
     /// Finds what is under `location`, in the order things are drawn: the
-    /// panels above everything, menus, the panels above
-    /// the windows, the windows from the top one down, the capsules, then
-    /// the panels under them.
+    /// panels above everything, menus, the panels above the windows, the
+    /// windows from the top one down, then the panels under them.
     fn hit_test(&self, location: Point<f64, Logical>) -> Hit {
         if self.is_locked() {
             return Hit {
@@ -1950,8 +1641,7 @@ impl State {
                 };
             }
             if let Some(bar) = managed.titlebar().filter(|bar| bar.contains(point)) {
-                let layout =
-                    TitlebarLayout::new(bar.size(), managed.buttons(self.shell.desk.is_spatial()));
+                let layout = TitlebarLayout::new(bar.size());
                 let local = ModelPoint::new(point.x - bar.x, point.y - bar.y);
                 let button = layout.button_at(local);
                 return Hit {
@@ -1970,14 +1660,6 @@ impl State {
                     ..Hit::default()
                 };
             }
-        }
-        // The capsules never cover a tidied window, and floating ones
-        // cover them.
-        if let Some(capsule) = self.shell.capsule_at(point) {
-            return Hit {
-                capsule: Some(capsule),
-                ..Hit::default()
-            };
         }
         panel_at(&[Layer::Bottom, Layer::Background]).unwrap_or_default()
     }
@@ -2125,35 +1807,5 @@ mod tests {
         state.update_key(num_lock_kc, xkb::KeyDirection::Up);
 
         assert!(!state.mod_index_is_active(num_mod, xkb::STATE_MODS_LOCKED));
-    }
-
-    fn bar_press(window: u64, time: u32, x: f64) -> BarPress {
-        BarPress {
-            window: WindowId(window),
-            time,
-            at: Point::from((x, 20.0)),
-        }
-    }
-
-    #[test]
-    fn two_quick_presses_at_the_same_place_make_a_double_click() {
-        let first = bar_press(1, 1000, 300.0);
-
-        assert!(first.doubled_by(&bar_press(1, 1350, 304.0)));
-    }
-
-    #[test]
-    fn a_slow_second_press_is_a_new_click() {
-        let first = bar_press(1, 1000, 300.0);
-
-        assert!(!first.doubled_by(&bar_press(1, 1401, 300.0)));
-    }
-
-    #[test]
-    fn a_second_press_elsewhere_or_on_another_window_is_a_new_click() {
-        let first = bar_press(1, 1000, 300.0);
-
-        assert!(!first.doubled_by(&bar_press(1, 1100, 320.0)));
-        assert!(!first.doubled_by(&bar_press(2, 1100, 300.0)));
     }
 }

@@ -1,5 +1,5 @@
-//! Reusable control center, notifications history, and per-app audio mixer
-//! views shared between the classic launcher drawer and spatial popovers.
+//! The control center, the history of the notifications and the mixer by
+//! application, as the popovers beside the side bar show them.
 
 use iced::widget::text::Wrapping;
 use iced::widget::{
@@ -191,9 +191,7 @@ fn switch<'a>(
 
 /// The control center: switches two by two, the sliders one under the other,
 /// then the session.
-/// Renders the control center switches, sliders, and session footer without
-/// an outer card container (used directly inside spatial popovers).
-pub fn control_center_body<'a>(
+pub fn control_center<'a>(
     dock: &'a Dock,
     view: ControlView<'a>,
     palette: Palette,
@@ -298,15 +296,14 @@ pub fn control_center_body<'a>(
     let mut volume = row![mute, level(dock.audio.volume, palette, Message::Volume)]
         .spacing(8)
         .align_y(Alignment::Center);
-    // Above a lying bar, the mixer is always under the control center.
     if view.show_mixer_toggle {
         let (mixer_idle, mixer_fg) = if view.mixer_open {
             (palette.accent, palette.active_text())
         } else {
             (palette.card, palette.text)
         };
-        // The mixer opens beside the drawer, away from the bar: the arrow
-        // points to it.
+        // The mixer opens beside the control center, away from the bar: the
+        // arrow points to it.
         let towards = match view.side {
             Side::Right => Glyph::ChevronLeft,
             Side::Left => Glyph::ChevronRight,
@@ -351,25 +348,9 @@ pub fn control_center_body<'a>(
     .into()
 }
 
-/// Renders the control center inside a rounded card (for the classic launcher drawer).
-pub fn control_center<'a>(
-    dock: &'a Dock,
-    view: ControlView<'a>,
-    palette: Palette,
-) -> Element<'a, Message> {
-    shine::panel(
-        container(control_center_body(dock, view, palette))
-            .padding(12)
-            .style(move |_| style::fill(palette.card, 14.0)),
-        palette,
-        14.0,
-    )
-    .into()
-}
-
-/// Renders the notifications history header and list (or empty state) without
-/// an outer card container (used directly inside spatial popovers).
-pub fn notifications_body<'a>(dock: &'a Dock, palette: Palette) -> Element<'a, Message> {
+/// The notices still open, newest first: a click opens one, its cross
+/// closes it, « Tout effacer » closes them all.
+pub fn notifications<'a>(dock: &'a Dock, palette: Palette) -> Element<'a, Message> {
     let count = dock.notify.history.len();
     let detail = if count == 0 {
         String::new()
@@ -428,21 +409,6 @@ pub fn notifications_body<'a>(dock: &'a Dock, palette: Palette) -> Element<'a, M
             .into()
     };
     column![header, body].spacing(8).into()
-}
-
-/// The notices still open, newest first, in a card as high as the control
-/// center beside it: a click opens one, its cross closes it, « Tout
-/// effacer » closes them all.
-pub fn notifications<'a>(dock: &'a Dock, palette: Palette) -> Element<'a, Message> {
-    shine::panel(
-        container(notifications_body(dock, palette))
-            .height(Length::Fill)
-            .padding(12)
-            .style(move |_| style::fill(palette.card, 14.0)),
-        palette,
-        14.0,
-    )
-    .into()
 }
 
 /// One notice: its icon, its summary and a cross; under them the
@@ -839,31 +805,8 @@ fn mixer_lines<'a>(dock: &'a Dock, palette: Palette) -> Column<'a, Message> {
     lines
 }
 
-/// The mixer under the control center of the launcher above a lying bar,
-/// in a card like it, down to the foot of the launcher: the volume of each
-/// application, the general one being just above.
-pub fn mixer_card<'a>(dock: &'a Dock, palette: Palette) -> Element<'a, Message> {
-    let lines = scrollable(mixer_lines(dock, palette))
-        .height(Length::Fill)
-        .direction(scrollable::Direction::Vertical(
-            scrollable::Scrollbar::new()
-                .width(4)
-                .scroller_width(4)
-                .spacing(4),
-        ));
-    shine::panel(
-        container(column![mixer_header(dock, palette), lines].spacing(10))
-            .height(Length::Fill)
-            .padding(12)
-            .style(move |_| style::fill(palette.card, 14.0)),
-        palette,
-        14.0,
-    )
-    .into()
-}
-
-/// The mixer beside an upright bar: the general volume, then one line per
-/// application playing.
+/// The mixer beside the control center: the general volume, then one line
+/// per application playing.
 pub fn mixer_panel<'a>(dock: &'a Dock, palette: Palette) -> Element<'a, Message> {
     let percent = (dock.audio.volume * 100.0).round() as u32;
     let general = row![

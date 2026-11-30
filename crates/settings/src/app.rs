@@ -71,7 +71,7 @@ pub enum Message {
     AudioNickSubmit(String),
     /// What `pactl` said about the audio outputs, queried off the UI thread.
     AudioSinksLoaded(model::PactlSinks),
-    /// Spatial tasks API token.
+    /// API token of the « Vie quotidienne » card of the launcher.
     TasksTokenChanged(String),
     TasksTokenSubmit,
     TasksTokenToggleVisible,
@@ -110,11 +110,11 @@ pub struct App {
     pactl_sinks: model::PactlSinks,
     /// The draft nickname for each audio sink by name.
     pub audio_nick_inputs: HashMap<String, String>,
-    /// Draft API token for the spatial launcher's tasks widget.
+    /// Draft API token of the « Vie quotidienne » card.
     pub tasks_token_input: String,
     /// Whether the API token field is shown in clear text.
     pub tasks_token_visible: bool,
-    /// Draft API token for the spatial launcher's Kama-Foundry widget.
+    /// Draft API token of the « Tâches des projets » card (Kama-Foundry).
     pub foundry_token_input: String,
     /// Whether the Kama-Foundry API token field is shown in clear text.
     pub foundry_token_visible: bool,

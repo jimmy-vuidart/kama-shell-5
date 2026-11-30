@@ -2,8 +2,8 @@
 //! settings screen asks for it.
 //!
 //! What takes effect at once: theme, accent, terminal, keyboard layout,
-//! the role, layout and scale of each screen, and what game
-//! mode may do on the hardware. XWayland (the scale of X11 applications
+//! the role and scale of each screen, and what game mode may do on the
+//! hardware. XWayland (the scale of X11 applications
 //! included) is decided when the compositor starts.
 
 use coquille_model::{OutputId, OutputRole, Point as ModelPoint, Rect, Size};
@@ -43,7 +43,6 @@ impl State {
         }
         self.pace.set_enabled(config.animations.enabled());
         self.set_outputs(&config.outputs, &config.scale);
-        self.set_layouts(&config.layout);
         if !self.scale_pinned {
             self.set_scales(&config.scale);
         }
@@ -169,11 +168,9 @@ impl State {
             })
             .collect();
 
-        self.save_proportions();
-        let proportions = self.saved_proportions.clone();
         let role_pairs: Vec<(OutputId, OutputRole)> =
             screens.iter().map(|s| (s.id, s.role)).collect();
-        if let Err(error) = self.shell.desk.set_output_roles(&role_pairs, &proportions) {
+        if let Err(error) = self.shell.desk.set_output_roles(&role_pairs) {
             warn!(%error, "cannot reassign screen roles");
             return;
         }
@@ -211,29 +208,6 @@ impl State {
             }
         }
         self.after_rescale();
-    }
-
-    /// Gives each screen the layout the configuration names; windows move
-    /// only where a screen loses columns.
-    fn set_layouts(&mut self, layout: &config::LayoutConfig) {
-        let screens: Vec<_> = self
-            .shell
-            .desk
-            .screens()
-            .iter()
-            .map(|screen| (screen.id(), screen.role(), screen.layout()))
-            .collect();
-        let mut changed = false;
-        for (output, role, current) in screens {
-            let wanted = layout.of(role);
-            if wanted != current && self.shell.desk.set_layout(output, wanted).is_ok() {
-                info!(?role, layout = wanted.name(), "layout changed");
-                changed = true;
-            }
-        }
-        if changed {
-            self.apply_arrangement();
-        }
     }
 
     /// Gives each screen the scale the configuration names: screens keep

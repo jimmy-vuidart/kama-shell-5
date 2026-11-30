@@ -1,16 +1,16 @@
-//! The state of the dock, shared by its surfaces (the bar, its menu, the
-//! drawer), and everything that changes it.
+//! The state of the dock, shared by its surfaces (the side bars, their
+//! menus, the launchers, the popovers, the notifications), and everything
+//! that changes it.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local};
-use coquille_config::ShellMode;
 use coquille_ipc::{Command, Event, GlassShape, MediaKey, ScreenshotTarget, Snapshot};
 use coquille_model::OutputRole;
 use iced::widget::operation;
-use iced::{Color, Element, Point, Size, Subscription, Task, keyboard, window};
+use iced::{Color, Element, Size, Subscription, Task, keyboard, window};
 use iced_layershell::actions::{ActionCallback, IcedNewPopupSettings};
 use iced_layershell::reexport::{
     Anchor, KeyboardInteractivity, Layer, NewLayerShellSettings, OutputOption, PopupAnchor,
@@ -29,12 +29,11 @@ use crate::backend::{
 use crate::config::{self, Config};
 use crate::model::bar::{self, Click, Entry, MenuAction};
 use crate::model::battery::{self, Alert, Battery, Charge};
-use crate::model::drawer::{self, LyingLayout, Step};
+use crate::model::launcher;
 use crate::model::mixer::{self, Volumes};
-use crate::model::motion::{self, Launch, Pace, Reveal, durations};
 use crate::model::notify::{
-    CloseReason, Icon as NoticeIcon, Notice, NotifyState, ToastAnchor, ToastGeometry,
-    ToastSurfacePlan, toast_geometry, toast_surface_plan, toasts_that_fit,
+    CloseReason, Icon as NoticeIcon, MAX_VISIBLE, Notice, NotifyState, ToastAnchor, ToastGeometry,
+    ToastSurfacePlan, toast_geometry, toast_surface_plan,
 };
 use crate::model::osd::{self, Osd, Reading};
 use crate::model::syncthing::Syncthing;
@@ -42,20 +41,16 @@ use crate::model::tray::TrayItem;
 use crate::model::widgets::{
     DailyTask, DailyTasksStatus, GameNotes, ProjectTask, ProjectTasksStatus, WidgetsState,
 };
-use crate::model::{Identity, Orientation, Side, identify};
+use crate::model::{Identity, Side, identify};
 use crate::steam::{self, Game};
 use crate::ui;
 use crate::ui::icons::{self, IconStyle, Icons};
 use crate::ui::style::{Palette, parse_color};
 use coquille_apps::{App, Catalog};
 
-/// How long the bar takes to unfold under the pointer.
-const UNFOLD: Duration = Duration::from_millis(140);
-/// How often the spatial widgets are fetched again: checked at each tick of
-/// the clock, once a minute, which may come a hair early.
-const SPATIAL_REFRESH: Duration = Duration::from_secs(59);
-/// The identifier of the search field, to give it the keyboard.
-pub const SEARCH: &str = "search";
+/// How often the cards of the launcher are fetched again: checked at each
+/// tick of the clock, once a minute, which may come a hair early.
+const WIDGETS_REFRESH: Duration = Duration::from_secs(59);
 
 /// How the dock was started.
 #[derive(Debug, Clone)]
@@ -67,14 +62,11 @@ pub struct Options {
     pub config: PathBuf,
     /// Where the volumes of applications are kept.
     pub state_dir: PathBuf,
-    /// Open the drawer at once (to capture it without a click).
-    pub drawer: bool,
-    /// Open the mixer at once (to capture it without a click).
+    /// Open the launcher at once (to capture it without a click).
+    pub launcher: bool,
+    /// Open the control center and its mixer at once (to capture them
+    /// without a click).
     pub mixer: bool,
-    /// How many times slower the dock moves.
-    pub slowdown: f32,
-    /// Force spatial mode regardless of config file.
-    pub spatial: bool,
 }
 
 impl Options {
@@ -92,32 +84,28 @@ pub struct Drag {
     pub moved: bool,
 }
 
-/// A bar of the dock, on its screen. Each screen may have one, upright on
-/// its left or its right edge, or lying on its bottom edge.
-/// The layer-shell names of the bars and of the notifications.
+/// The layer-shell names of the panels of the dock.
 const BAR_NAMESPACE: &str = "coquille-dock";
 const TOASTS_NAMESPACE: &str = "coquille-toasts";
 const OSD_NAMESPACE: &str = "coquille-osd";
 const HOME_NAMESPACE: &str = "coquille-home";
+const LAUNCHER_NAMESPACE: &str = "coquille-launcher";
 const CONTROLS_NAMESPACE: &str = "coquille-controls";
 
+/// The side bar of a screen: every screen has one, on its left or its
+/// right edge, from top to bottom.
 pub struct BarState {
     pub id: window::Id,
     pub screen: OutputRole,
     pub output_name: Option<String>,
-    pub orientation: Orientation,
+    pub side: Side,
     /// What it shows: the same applications on every bar, but "here" is
     /// its own screen.
     pub entries: Vec<Entry>,
     /// The size of its surface.
     size: (u32, u32),
-    hovered: bool,
-    /// From 0 (folded) to 1 (unfolded): an upright bar only.
-    pub unfold: f32,
     pub hover_entry: Option<usize>,
     pub hover_tray: Option<usize>,
-    /// The entries that came in lately, by key: their tiles grow in.
-    pub arrivals: HashMap<String, Instant>,
 }
 
 impl BarState {
@@ -127,108 +115,42 @@ impl BarState {
     }
 }
 
-/// The launcher, while it is open: a drawer beside an upright bar, a panel
-/// above a lying one.
+/// The launcher opened over the window of its screen, while it is open.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Drawer {
+pub struct Launcher {
     pub id: window::Id,
-    /// The screen it is on: the one of the bar that opened it.
+    /// The screen it is on.
     pub screen: OutputRole,
-    pub orientation: Orientation,
     pub query: String,
     /// The page of the grid of applications, from 0.
     pub page: usize,
-    /// The item the arrow keys are on.
-    pub selected: Option<usize>,
-    pub mixer: bool,
-    /// The session action waiting for its confirmation.
-    pub confirm: Option<SessionAction>,
-    /// The screenshot selector is open in the drawer footer.
-    pub screenshot_prompt: bool,
-    /// What the last session action did, when it was only simulated.
-    pub note: Option<String>,
-    /// How wide the drawer is now (upright).
-    pub width: f32,
-    /// How high the panel is now (lying).
-    pub height: f32,
-    /// How far it is out from behind its bar.
-    pub reveal: Reveal,
-    /// How far the mixer is open, beside an upright bar.
-    pub mixer_reveal: Reveal,
-    /// The user is dragging its edge.
-    pub resizing: bool,
     /// The size of the screen it is on, once the surface says.
     pub surface: Option<Size>,
 }
 
-impl Drawer {
-    /// Whether the mixer shows: always under the control center of the
-    /// launcher above a lying bar, beside an upright one when asked for.
-    pub fn mixer_shown(&self) -> bool {
-        self.mixer || self.orientation == Orientation::Horizontal
-    }
-
-    /// How the launcher above a lying bar shares its screen out, with or
-    /// without `pinned` applications above the grid; before its surface
-    /// says how large the screen is, as on a 16:9 one.
-    pub fn lying_layout(&self, pinned: bool) -> Option<LyingLayout> {
-        if self.orientation != Orientation::Horizontal {
-            return None;
-        }
-        let screen = self.surface.unwrap_or(Size::new(1920.0, 1080.0));
-        let layout = drawer::lying_layout(screen.width, screen.height, self.height, pinned);
-        Some(layout)
-    }
-
-    /// How many columns the grid of applications has.
-    pub fn app_columns(&self, pinned: bool) -> usize {
-        let layout = self.lying_layout(pinned);
-        layout.map_or(drawer::COLUMNS, |layout| layout.app_columns)
-    }
-
-    /// How many applications a page of the grid holds.
-    pub fn page_size(&self, pinned: bool) -> usize {
-        let layout = self.lying_layout(pinned);
-        layout.map_or(drawer::COLUMNS * drawer::ROWS, |layout| layout.page())
-    }
-
-    /// How many columns the results of a search have.
-    pub fn result_columns(&self) -> usize {
-        let layout = self.lying_layout(false);
-        layout.map_or(drawer::COLUMNS, |layout| layout.result_columns)
-    }
-
-    /// How many results a search shows.
-    pub fn results_shown(&self) -> usize {
-        let layout = self.lying_layout(false);
-        let upright = drawer::COLUMNS * drawer::RESULT_ROWS;
-        layout.map_or(upright, |layout| layout.results_shown())
-    }
-}
-
-/// Which decoupled popover is open beside the spatial sidebar.
+/// Which popover is open beside the side bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SpatialPopoverKind {
+pub enum PopoverKind {
     Notifications,
     Controls,
 }
 
-/// The decoupled notifications or control-center popover of spatial mode.
+/// The notifications or the control center, beside the side bar.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SpatialPopover {
+pub struct Popover {
     pub id: window::Id,
     pub screen: OutputRole,
     pub side: Side,
-    pub kind: SpatialPopoverKind,
+    pub kind: PopoverKind,
     pub mixer: bool,
     pub confirm: Option<SessionAction>,
     pub screenshot_prompt: bool,
     pub note: Option<String>,
 }
 
-/// Permanent spatial home surface (`Layer::Bottom`) on an output.
+/// The launcher always there (`Layer::Bottom`) on a screen without window.
 #[derive(Debug, Clone, PartialEq)]
-pub struct SpatialHome {
+pub struct Home {
     pub id: window::Id,
     pub screen: OutputRole,
     pub output_name: Option<String>,
@@ -242,19 +164,10 @@ pub struct SpatialHome {
 pub struct ToastSurface {
     pub id: window::Id,
     pub screen: OutputRole,
-    pub orientation: Orientation,
+    pub side: Side,
     pub geometry: ToastGeometry,
     /// How many capsules it shows: the newest that fit.
     pub shown: usize,
-}
-
-/// Something of the drawer that can be opened.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Target {
-    /// An application, by its key.
-    App(String),
-    /// A game of the Steam library.
-    Game(u64),
 }
 
 /// A switch of the control center.
@@ -271,8 +184,6 @@ pub enum Toggle {
 pub enum Message {
     /// Once a second: the clock.
     Tick,
-    /// While something moves.
-    Frame(Instant),
     Compositor(compositor::Update),
     Backend(backend::Update),
     IconsLoaded(Icons),
@@ -280,13 +191,8 @@ pub enum Message {
     /// was installed they were read for.
     Installed(u64, Catalog, Vec<Game>),
     Window(window::Id, window::Event),
-    /// The edge of the drawer is grabbed, dragged to a place, let go.
-    ResizeStart,
-    ResizeTo(Point),
-    ResizeEnd,
     Closed(window::Id),
     /// What happens on a bar says which bar.
-    BarHover(window::Id, bool),
     EntryHover(window::Id, Option<usize>),
     EntryPress(window::Id, usize),
     EntryRelease(window::Id, usize),
@@ -306,12 +212,7 @@ pub enum Message {
     Launcher(Option<OutputRole>),
     Menu(MenuAction),
     Key(keyboard::Event),
-    Query(String),
-    Submit,
-    Page(usize),
-    TurnPage(bool),
-    Open(Target),
-    CloseDrawer,
+    CloseLauncher,
     ToggleMixer,
     Toggle(Toggle),
     Volume(f32),
@@ -330,8 +231,6 @@ pub enum Message {
     Screenshot(ScreenshotTarget),
     CancelScreenshot,
     Settings,
-    /// The whole Steam library.
-    Library,
     /// The close button of a toast, or of a line of history.
     NoticeDismiss(u32),
     /// A click on a toast or a line of history: its default action, or
@@ -348,25 +247,25 @@ pub enum Message {
     ExpireOsd,
     /// « Tout effacer » in the control center.
     ClearNotices,
-    /// Toggle the decoupled spatial notifications or control-center popover.
-    SpatialPopoverToggle(OutputRole, SpatialPopoverKind),
-    /// Close the spatial popover.
-    CloseSpatialPopover,
-    /// Update search query in spatial launcher (`None` = overlay, `Some` = bottom home).
-    SpatialQuery(Option<OutputRole>, String),
-    /// Submit search (Enter) in spatial launcher.
-    SpatialSubmit(Option<OutputRole>),
-    /// Jump to a specific application page in the spatial launcher.
-    SpatialPage(Option<OutputRole>, usize),
-    /// Turn the application grid page forward (`true`) or backward (`false`) in the spatial launcher.
-    SpatialTurnPage(Option<OutputRole>, bool),
-    /// Show a page of the « Jeux » or « Agenda » card of the spatial launcher.
-    SpatialCardPage(crate::ui::spatial::cards::CardKind, usize),
-    /// Launch or teleport an application from the spatial launcher grid onto a screen.
-    SpatialLaunchApp(OutputRole, String),
-    /// Open context menu for an app tile from the spatial launcher grid.
-    SpatialAppMenu(window::Id, OutputRole, String),
-    /// Toggle a « Vie quotidienne » task in the spatial launcher.
+    /// Opens or closes the notifications or the control center of a screen.
+    PopoverToggle(OutputRole, PopoverKind),
+    ClosePopover,
+    /// The search of a launcher changed (`None`: the one over a window,
+    /// `Some`: the one always there on that screen).
+    Query(Option<OutputRole>, String),
+    /// Enter in the search of a launcher.
+    Submit(Option<OutputRole>),
+    /// Jump to a page of the grid of applications of a launcher.
+    Page(Option<OutputRole>, usize),
+    /// Turn the page of the grid forward (`true`) or backward (`false`).
+    TurnPage(Option<OutputRole>, bool),
+    /// Show a page of the « Jeux » or « Agenda » card of the launcher.
+    CardPage(crate::ui::cards::CardKind, usize),
+    /// Start or bring an application from the grid onto a screen.
+    LaunchApp(OutputRole, String),
+    /// The menu of an application of the grid.
+    AppMenu(window::Id, OutputRole, String),
+    /// Toggle a « Vie quotidienne » task of the launcher.
     DailyTaskToggle(String),
     /// Start inline editing of a game's personal comment.
     GameNoteEdit(String, String),
@@ -376,8 +275,8 @@ pub enum Message {
     GameNoteSave,
     /// Cancel inline editing of a game comment.
     GameNoteCancel,
-    /// Launch a game card from the spatial launcher.
-    SpatialLaunchGame(String),
+    /// Launch a game from its card in the launcher.
+    LaunchGame(String),
     /// Refresh daily tasks from the remote API.
     RefreshDailyTasks,
     /// Result of fetching daily tasks from the remote API.
@@ -418,7 +317,8 @@ enum PendingPopup {
         bar_id: window::Id,
         address: String,
     },
-    SpatialApp {
+    /// The menu of an application of the grid of a launcher.
+    App {
         settings: IcedNewPopupSettings,
         surface_id: window::Id,
         key: String,
@@ -430,7 +330,7 @@ pub struct Dock {
     pub options: Options,
     pub config: Config,
     pub catalog: Catalog,
-    /// The applications of the drawer, from A to Z.
+    /// The applications of the launcher, from A to Z.
     pub apps: Vec<App>,
     pub games: Vec<Game>,
     /// What was installed when `catalog` and `games` were read, summed up.
@@ -449,16 +349,9 @@ pub struct Dock {
     pub now: DateTime<Local>,
     pub user: String,
 
-    last_frame: Option<Instant>,
-    /// The time of the frame being drawn, for what moves.
-    pub moment: Instant,
-    /// The launcher going back behind its bar, closed once it is there.
-    leaving: Option<Drawer>,
-    /// The applications started from the bar whose icons hop.
-    pub launches: Vec<Launch>,
     pub drag: Option<Drag>,
-    /// The menu, with the bar/surface it opened from and the key of its
-    /// application, plus an optional synthesized entry for spatial app-grid menus.
+    /// The menu, with the bar or launcher it opened from and the key of its
+    /// application, plus the entry made up for an application of the grid.
     pub menu: Option<(window::Id, window::Id, String, Option<Entry>)>,
     pub tray: Vec<TrayItem>,
     pub tray_menu: Option<(window::Id, window::Id, String)>,
@@ -466,7 +359,7 @@ pub struct Dock {
     closing_popups: Vec<window::Id>,
     /// Next popup to open once every closing popup has been destroyed.
     pending_popup: Option<PendingPopup>,
-    pub drawer: Option<Drawer>,
+    pub launcher: Option<Launcher>,
     pub toasts: Option<ToastSurface>,
     /// The indicator of the hardware keys (volume, mute, brightness).
     pub osd: Option<Osd>,
@@ -483,7 +376,8 @@ pub struct Dock {
     pub brightness: Option<f32>,
     /// A laptop's battery; `None` on a desktop.
     pub battery: Option<Battery>,
-    /// Local Syncthing status (indicator in spatial pill + card in control center).
+    /// Local Syncthing status (indicator in the pill of the bar, card in the
+    /// control center).
     pub syncthing: Syncthing,
     pub do_not_disturb: bool,
     pub night_light: bool,
@@ -492,12 +386,12 @@ pub struct Dock {
     pub widgets: WidgetsState,
     /// Inline game note editor: `(game_key, draft_text)`.
     pub editing_game: Option<(String, String)>,
-    /// Current page of the spatial « Jeux » card.
+    /// Current page of the « Jeux » card.
     pub games_page: usize,
-    /// Current page of the spatial « Agenda » card.
+    /// Current page of the « Agenda » card.
     pub calendar_page: usize,
-    pub spatial_popover: Option<SpatialPopover>,
-    pub spatial_homes: Vec<SpatialHome>,
+    pub popover: Option<Popover>,
+    pub homes: Vec<Home>,
     pub tasks_fetching: bool,
     tasks_fetch_seq: u64,
     last_tasks_fetch: Option<Instant>,
@@ -531,14 +425,13 @@ impl Dock {
                 ProjectTasksStatus::MissingToken
             };
         }
-        let apps = drawer_apps(&catalog);
+        let apps = launcher_apps(&catalog);
         let theme = config.theme.unwrap_or_default();
         let icon_style = icons::style(theme, config.accent.as_deref().unwrap_or_default());
         let simulated = |backend| !options.is_real(backend);
         let snapshot = if simulated(Backend::Compositor) {
             let mut snapshot = mock::snapshot(theme, &config.favorites);
             snapshot.accent = config.accent.clone().unwrap_or_default();
-            snapshot.spatial = options.spatial || config.mode == ShellMode::Spatial;
             snapshot
         } else {
             Snapshot::default()
@@ -600,13 +493,9 @@ impl Dock {
             bars: Vec::new(),
             now: Local::now(),
             user: user_name(),
-            last_frame: None,
-            moment: Instant::now(),
-            leaving: None,
-            launches: Vec::new(),
             drag: None,
             menu: None,
-            drawer: None,
+            launcher: None,
             toasts: None,
             osd: None,
             osd_surface: None,
@@ -621,8 +510,8 @@ impl Dock {
             editing_game: None,
             games_page: 0,
             calendar_page: 0,
-            spatial_popover: None,
-            spatial_homes: Vec::new(),
+            popover: None,
+            homes: Vec::new(),
             tasks_fetching: false,
             tasks_fetch_seq: 0,
             last_tasks_fetch: None,
@@ -631,21 +520,22 @@ impl Dock {
             last_foundry_fetch: None,
             ticks: 0,
         };
-        let mut tasks = vec![
-            dock.load_icons(),
-            dock.show_bars(),
-            dock.sync_spatial_homes(),
-        ];
-        if dock.is_spatial() && dock.config.tasks_token.is_some() {
+        let mut tasks = vec![dock.load_icons(), dock.show_bars(), dock.sync_homes()];
+        if dock.config.tasks_token.is_some() {
             tasks.push(dock.fetch_daily_tasks());
         }
-        if dock.is_spatial() && dock.config.foundry_token.is_some() {
+        if dock.config.foundry_token.is_some() {
             tasks.push(dock.fetch_project_tasks());
         }
-        if dock.options.drawer || dock.options.mixer {
+        if dock.options.launcher {
             tasks.push(Task::done(Message::Launcher(None)));
         }
         if dock.options.mixer {
+            let screen = dock.bars.first().map_or(OutputRole::Left, |bar| bar.screen);
+            tasks.push(Task::done(Message::PopoverToggle(
+                screen,
+                PopoverKind::Controls,
+            )));
             tasks.push(Task::done(Message::ToggleMixer));
         }
         (dock, Task::batch(tasks))
@@ -689,25 +579,18 @@ impl Dock {
         Palette::new(self.snapshot.theme, accent)
     }
 
-    pub fn metrics(&self) -> ui::bar::Metrics {
-        ui::bar::Metrics::new(self.config.icon_size()).with_battery(self.battery.is_some())
+    /// The measures of the side bars, for the icon size of the configuration.
+    pub fn metrics(&self) -> ui::sidebar::Metrics {
+        ui::sidebar::Metrics::new(self.config.icon_size())
     }
 
-    pub fn spatial_metrics(&self) -> ui::spatial::bar::Metrics {
-        ui::spatial::bar::Metrics::new(self.config.icon_size())
+    /// The measures of the notifications.
+    pub fn toast_metrics(&self) -> ui::toasts::Metrics {
+        ui::toasts::Metrics::new(self.config.icon_size())
     }
 
     pub fn identify(&self, name: &str) -> Identity {
         identify(&self.catalog, &self.games, name)
-    }
-
-    pub fn unread_of(&self, entry: &Entry) -> u32 {
-        let named = |name: &String| entry.identity.names.iter().any(|own| own == name);
-        let found = self
-            .unread
-            .iter()
-            .find(|(name, _)| named(name) || *name == entry.identity.key);
-        found.map_or(0, |(_, count)| *count)
     }
 
     pub fn bar(&self, id: window::Id) -> Option<&BarState> {
@@ -723,18 +606,13 @@ impl Dock {
         self.bars.iter().find(|bar| bar.screen == screen)
     }
 
-    /// Whether the dock is running in spatial mode.
-    pub fn is_spatial(&self) -> bool {
-        self.options.spatial || self.config.mode == ShellMode::Spatial || self.snapshot.spatial
-    }
-
     /// Whether any screen is currently held by a fullscreen game.
     pub fn any_anchored(&self) -> bool {
         self.snapshot.screens.iter().any(|screen| screen.anchored)
     }
 
     /// Visible unread notification count for an application entry (0 when DND/game).
-    pub fn spatial_unread_for(&self, entry: &Entry) -> usize {
+    pub fn unread_for(&self, entry: &Entry) -> usize {
         let count = self
             .notify
             .unread_for_app(&entry.identity.names, self.any_anchored());
@@ -749,7 +627,7 @@ impl Dock {
     }
 
     /// Total visible unread notification count for the bottom pill badge.
-    pub fn spatial_visible_unread(&self) -> usize {
+    pub fn visible_unread(&self) -> usize {
         let count = self.notify.visible_unread_count(self.any_anchored());
         if count > 0 || self.notify.effective_dnd(self.any_anchored()) {
             return count;
@@ -757,37 +635,24 @@ impl Dock {
         self.unread.iter().map(|(_, n)| *n as usize).sum()
     }
 
-    /// Whether the spatial launcher is currently shown on `screen` (either as
-    /// overlay or because no non-minimized window is visible on `screen`).
-    pub fn spatial_launcher_visible_on(&self, screen: OutputRole) -> bool {
+    /// Whether a launcher shows on `screen`: the one opened over its
+    /// window, or the one always there because no window covers it.
+    pub fn launcher_visible_on(&self, screen: OutputRole) -> bool {
         let overlay = self
-            .drawer
+            .launcher
             .as_ref()
-            .is_some_and(|drawer| drawer.screen == screen);
-        overlay || !crate::model::spatial::screen_has_visible_window(&self.snapshot.windows, screen)
+            .is_some_and(|launcher| launcher.screen == screen);
+        overlay || !launcher::screen_has_visible_window(&self.snapshot.windows, screen)
     }
 
-    /// Finds an entry for a context menu: on the originating bar first, or
-    /// synthesized for an app right-clicked from the spatial launcher grid.
+    /// Finds an entry for a context menu: on the bar it opened from, else
+    /// made up for an application of the grid of a launcher.
     fn entry_for_menu(&self, parent: window::Id, key: &str) -> Option<Entry> {
         if let Some(bar) = self.bar(parent) {
             if let Some(entry) = bar.entries.iter().find(|entry| entry.identity.key == key) {
                 return Some(entry.clone());
             }
         }
-        // Synthesize from the screen of the spatial launcher/home surface.
-        let screen = self
-            .drawer
-            .as_ref()
-            .filter(|drawer| drawer.id == parent)
-            .map(|drawer| drawer.screen)
-            .or_else(|| {
-                self.spatial_homes
-                    .iter()
-                    .find(|home| home.id == parent)
-                    .map(|home| home.screen)
-            })
-            .unwrap_or(OutputRole::Center);
         let identity = self.identify(key);
         let windows: Vec<_> = self
             .snapshot
@@ -801,28 +666,19 @@ impl Dock {
             .favorites
             .iter()
             .any(|fav| self.identify(fav).key == identity.key);
-        let here = windows.iter().any(|window| window.screen == screen);
-        let indicator = match (windows.is_empty(), here) {
-            (true, _) => crate::model::bar::Indicator::None,
-            (false, true) => crate::model::bar::Indicator::Here,
-            (false, false) => crate::model::bar::Indicator::Elsewhere,
-        };
         Some(Entry {
             identity,
             pinned,
             windows,
-            indicator,
-            subtitle: String::new(),
-            habit: None,
         })
     }
 
-    /// Whether the launcher covers bar `id`, drawing it again over itself.
+    /// Whether the launcher is open on the screen of bar `id`.
     fn covered(&self, id: window::Id) -> bool {
         let screen = self.bar(id).map(|bar| bar.screen);
-        self.drawer
+        self.launcher
             .as_ref()
-            .is_some_and(|drawer| Some(drawer.screen) == screen)
+            .is_some_and(|launcher| Some(launcher.screen) == screen)
     }
 
     /// What a menu of bar `id` hangs from, and next to what: `rect` is in
@@ -833,25 +689,25 @@ impl Dock {
         id: window::Id,
         rect: (i32, i32, i32, i32),
     ) -> (window::Id, (i32, i32, i32, i32)) {
-        let drawer = self.drawer.as_ref().filter(|_| self.covered(id));
-        let (Some(drawer), Some(bar), Some(screen)) = (drawer, self.bar(id), self.drawer_screen())
-        else {
+        let launcher = self.launcher.as_ref().filter(|_| self.covered(id));
+        let screen = self.launcher_screen_size();
+        let (Some(launcher), Some(bar), Some(screen)) = (launcher, self.bar(id), screen) else {
             return (id, rect);
         };
         let (left, top) = crate::model::tray::surface_origin(
-            bar.orientation,
+            bar.side,
             (screen.width as i32, screen.height as i32),
             (bar.size.0 as i32, bar.size.1 as i32),
         );
         let (x, y, width, height) = rect;
-        (drawer.id, (left + x, top + y, width, height))
+        (launcher.id, (left + x, top + y, width, height))
     }
 
     /// Closes the launcher when it covers bar `id`: what was clicked on the
     /// bar it shows is what the user went for.
-    fn leave_drawer_of(&mut self, id: window::Id) -> Task<Message> {
+    fn leave_launcher_of(&mut self, id: window::Id) -> Task<Message> {
         if self.covered(id) {
-            self.update(Message::CloseDrawer)
+            self.update(Message::CloseLauncher)
         } else {
             Task::none()
         }
@@ -859,7 +715,7 @@ impl Dock {
 
     /// Likewise for a click on the tray item at `address`, from whichever
     /// bar it was made on.
-    fn leave_drawer_for_tray(&mut self, address: &str) -> Task<Message> {
+    fn leave_launcher_for_tray(&mut self, address: &str) -> Task<Message> {
         let index = self.tray.iter().position(|item| item.address == address);
         let clicked = self
             .bars
@@ -867,14 +723,14 @@ impl Dock {
             .find(|bar| index.is_some() && bar.hover_tray == index)
             .map(|bar| bar.id);
         match clicked {
-            Some(id) => self.leave_drawer_of(id),
+            Some(id) => self.leave_launcher_of(id),
             None => Task::none(),
         }
     }
 
     /// The launcher of `screen` is gone without the pointer leaving the bar
-    /// it showed: that bar shows no icon under the pointer any more.
-    fn forget_drawer_pointer(&mut self, screen: OutputRole) {
+    /// beside it: that bar shows no icon under the pointer any more.
+    fn forget_launcher_pointer(&mut self, screen: OutputRole) {
         if let Some(bar) = self.bars.iter_mut().find(|bar| bar.screen == screen) {
             bar.hover_entry = None;
             bar.hover_tray = None;
@@ -896,21 +752,16 @@ impl Dock {
         let Some(screen) = self.screen(bar.screen) else {
             return (0, 0);
         };
-        let pinned = bar.pinned();
-        let (x, y, width, height) = self.metrics().tray_rect(
-            bar.orientation,
-            index,
-            pinned,
-            bar.entries.len() - pinned,
+        let (x, y, width, height) = self.metrics().tray_menu_rect(
+            bar.side,
+            bar.size.0,
+            bar.size.1.max(1080),
             self.tray.len(),
-            bar.unfold > 0.5 && !self.covered(id),
+            index,
         );
         let surface = (bar.size.0 as i32, bar.size.1 as i32);
-        let (left, top) = crate::model::tray::surface_origin(
-            bar.orientation,
-            (screen.width, screen.height),
-            surface,
-        );
+        let (left, top) =
+            crate::model::tray::surface_origin(bar.side, (screen.width, screen.height), surface);
         let x11 =
             |logical: i32| (f64::from(logical) * self.snapshot.x11_scale.get()).round() as i32;
         (
@@ -953,16 +804,9 @@ impl Dock {
             .collect()
     }
 
-    /// The screens that have a dock, as the configuration and the screens
-    /// plugged in say: a lone screen always has one in classic mode, and every
-    /// screen has one by default in spatial mode, unless turned off.
-    fn docks(&self) -> Vec<(OutputRole, Orientation)> {
-        let mode = if self.is_spatial() {
-            ShellMode::Spatial
-        } else {
-            ShellMode::Classic
-        };
-        self.config.docks_in_mode(&self.present_screens(), mode)
+    /// The screens plugged in, each with the edge its side bar stands on.
+    fn docks(&self) -> Vec<(OutputRole, Side)> {
+        self.config.docks(&self.present_screens())
     }
 
     fn screen(&self, role: OutputRole) -> Option<&coquille_ipc::Screen> {
@@ -972,113 +816,34 @@ impl Dock {
             .find(|screen| screen.role == role)
     }
 
-    /// What a bar on `here` shows.
-    fn entries_for(&self, here: OutputRole) -> Vec<Entry> {
+    /// What the bars show: the same applications on every screen.
+    fn entries(&self) -> Vec<Entry> {
         let world = bar::World {
             favorites: &self.config.favorites,
             windows: &self.snapshot.windows,
-            screens: &self.snapshot.screens,
-            habits: &self.snapshot.habits,
-            here,
         };
         bar::entries(&world, &|name| self.identify(name))
     }
 
     fn rebuild_entries(&mut self) {
-        let lists: Vec<Vec<Entry>> = self
-            .bars
-            .iter()
-            .map(|bar| self.entries_for(bar.screen))
-            .collect();
-        let now = Instant::now();
-        let pace = self.pace();
-        for (bar, entries) in self.bars.iter_mut().zip(lists) {
-            if pace.enabled {
-                let known = |key: &str| bar.entries.iter().any(|entry| entry.identity.key == key);
-                let new: Vec<String> = entries
-                    .iter()
-                    .map(|entry| entry.identity.key.clone())
-                    .filter(|key| !known(key))
-                    .collect();
-                bar.arrivals.extend(new.into_iter().map(|key| (key, now)));
-            }
-            bar.entries = entries;
-        }
-        self.watch_launches(now);
-    }
-
-    /// How the dock moves now.
-    pub fn pace(&self) -> Pace {
-        Pace::new(self.config.animations, self.options.slowdown)
-    }
-
-    /// The windows the entry `key` has, on any bar; `None` without one.
-    fn windows_of(&self, key: &str) -> Option<usize> {
-        self.bars
-            .iter()
-            .flat_map(|bar| &bar.entries)
-            .find(|entry| entry.identity.key == key)
-            .map(|entry| entry.windows.len())
-    }
-
-    /// An application was started: its icon hops until its window comes.
-    fn launched(&mut self, key: &str) {
-        let Some(windows) = self.windows_of(key) else {
-            return;
-        };
-        let now = Instant::now();
-        let pace = self.pace();
-        self.launches.retain(|launch| launch.key != key);
-        let launch = Launch::new(key.to_owned(), windows, now, pace);
-        if !launch.over(now) {
-            self.moment = now;
-            self.launches.push(launch);
+        let entries = self.entries();
+        for bar in &mut self.bars {
+            bar.entries.clone_from(&entries);
         }
     }
 
-    /// The icons that hop land once their window came, or it is too late.
-    fn watch_launches(&mut self, now: Instant) {
-        let counts: Vec<usize> = self
-            .launches
-            .iter()
-            .map(|launch| self.windows_of(&launch.key).unwrap_or(usize::MAX))
-            .collect();
-        for (launch, windows) in self.launches.iter_mut().zip(counts) {
-            launch.watch(windows, now);
-        }
-        self.launches.retain(|launch| !launch.over(now));
-    }
-
-    /// Whether anything moves at `now`: frames are then needed.
-    fn animating(&self, now: Instant) -> bool {
-        let pace = self.pace();
-        let spatial = self.is_spatial();
-        self.bars.iter().any(|bar| {
-            (!spatial && bar.unfold != unfold_target(bar))
-                || bar
-                    .arrivals
-                    .values()
-                    .any(|since| motion::arriving(*since, now, pace))
-        }) || self.leaving.is_some()
-            || !self.launches.is_empty()
-            || self
-                .drawer
-                .as_ref()
-                .is_some_and(|drawer| drawer.reveal.moving(now) || drawer.mixer_reveal.moving(now))
-    }
-
-    /// Opens the bar of each screen that must have one, once the dock knows
-    /// which output that screen is.
+    /// Opens the side bar of each screen, once the dock knows which output
+    /// that screen is.
     fn show_bars(&mut self) -> Task<Message> {
         let simulated = !self.options.is_real(Backend::Compositor);
-        let spatial = self.is_spatial();
+        let metrics = self.metrics();
         let mut tasks = Vec::new();
-        for (index, (screen, orientation)) in self.docks().into_iter().enumerate() {
+        for (index, (screen, side)) in self.docks().into_iter().enumerate() {
             if self.bar_on(screen).is_some() {
                 continue;
             }
-            // `--output` names the screen of the first dock; a made-up
-            // world has no real output to put the others on.
+            // `--output` names the screen of the first bar; a made-up world
+            // has no real output to put the others on.
             let named = self.options.output.clone().filter(|_| index == 0);
             let (output, output_name) = match (named, simulated) {
                 (Some(name), _) => (OutputOption::OutputName(name.clone()), Some(name)),
@@ -1093,56 +858,18 @@ impl Dock {
                     None => continue,
                 },
             };
-            let entries = self.entries_for(screen);
-            let pinned = entries.iter().filter(|entry| entry.pinned).count();
-            let (orientation, size, anchor, exclusive_zone) = if spatial {
-                let side = match orientation {
-                    Orientation::Vertical(side) => side,
-                    Orientation::Horizontal => Side::Left,
-                };
-                let anchor = match side {
-                    Side::Left => Anchor::Left | Anchor::Top | Anchor::Bottom,
-                    Side::Right => Anchor::Right | Anchor::Top | Anchor::Bottom,
-                };
-                let height = self.screen(screen).map_or(1080, |s| s.height.max(1) as u32);
-                let sm = self.spatial_metrics();
-                (
-                    Orientation::Vertical(side),
-                    (sm.surface_width, height),
-                    anchor,
-                    sm.exclusive_zone,
-                )
-            } else {
-                let metrics = self.metrics();
-                let size = metrics.surface_size(
-                    orientation,
-                    pinned,
-                    entries.len() - pinned,
-                    self.tray.len(),
-                );
-                let anchor = match orientation {
-                    Orientation::Vertical(Side::Left) => Anchor::Left,
-                    Orientation::Vertical(Side::Right) => Anchor::Right,
-                    Orientation::Horizontal => Anchor::Bottom,
-                };
-                (
-                    orientation,
-                    size,
-                    anchor,
-                    metrics.exclusive_zone_for(orientation),
-                )
+            let anchor = match side {
+                Side::Left => Anchor::Left | Anchor::Top | Anchor::Bottom,
+                Side::Right => Anchor::Right | Anchor::Top | Anchor::Bottom,
             };
-            let layer_size = if spatial {
-                // Anchored Top | Bottom: height 0 stretches to the full output height.
-                Some((size.0, 0))
-            } else {
-                Some(size)
-            };
+            let height = self.screen(screen).map_or(1080, |s| s.height.max(1) as u32);
             let (id, task) = Message::layershell_open(NewLayerShellSettings {
-                size: layer_size,
+                // Anchored top and bottom: no height stretches it to the
+                // whole height of the output.
+                size: Some((metrics.surface_width, 0)),
                 layer: Layer::Top,
                 anchor,
-                exclusive_zone: Some(exclusive_zone),
+                exclusive_zone: Some(metrics.exclusive_zone),
                 margin: None,
                 keyboard_interactivity: KeyboardInteractivity::None,
                 output_option: output,
@@ -1153,33 +880,22 @@ impl Dock {
                 id,
                 screen,
                 output_name,
-                orientation,
-                entries,
-                size,
-                hovered: false,
-                unfold: 0.0,
+                side,
+                entries: self.entries(),
+                size: (metrics.surface_width, height),
                 hover_entry: None,
                 hover_tray: None,
-                arrivals: HashMap::new(),
             });
             tasks.push(task);
         }
         Task::batch(tasks)
     }
 
-    /// Maintains a `Layer::Bottom` Spatial Home surface on every connected
-    /// screen in spatial mode that is empty (or whose windows are all
-    /// minimized), so that it always displays the Spatial Launcher. A screen
+    /// Keeps the launcher always there (`Layer::Bottom`) on every screen
+    /// that no window covers (or whose windows are all minimized). A screen
     /// covered by a window, or held by a game, has none: a full-screen wgpu
     /// surface nobody sees costs its swapchain in video memory.
-    fn sync_spatial_homes(&mut self) -> Task<Message> {
-        if !self.is_spatial() {
-            if self.spatial_homes.is_empty() {
-                return Task::none();
-            }
-            let gone = std::mem::take(&mut self.spatial_homes);
-            return Task::batch(gone.into_iter().map(|home| window::close(home.id)));
-        }
+    fn sync_homes(&mut self) -> Task<Message> {
         let simulated = !self.options.is_real(Backend::Compositor);
         let wanted: Vec<(OutputRole, Option<String>, OutputOption)> = if simulated {
             // In `--mock`, a single active output exists.
@@ -1191,13 +907,13 @@ impl Dock {
                 .map_or(OutputOption::Active, OutputOption::OutputName);
             vec![(screen, self.options.output.clone(), output)]
                 .into_iter()
-                .filter(|(role, ..)| crate::model::spatial::shows_home(&self.snapshot, *role))
+                .filter(|(role, ..)| launcher::shows_home(&self.snapshot, *role))
                 .collect()
         } else {
             self.snapshot
                 .screens
                 .iter()
-                .filter(|screen| crate::model::spatial::shows_home(&self.snapshot, screen.role))
+                .filter(|screen| launcher::shows_home(&self.snapshot, screen.role))
                 .map(|screen| {
                     (
                         screen.role,
@@ -1207,22 +923,21 @@ impl Dock {
                 })
                 .collect()
         };
-        let (kept, gone): (Vec<SpatialHome>, Vec<SpatialHome>) =
-            std::mem::take(&mut self.spatial_homes)
-                .into_iter()
-                .partition(|home| {
-                    wanted
-                        .iter()
-                        .any(|(role, name, _)| *role == home.screen && *name == home.output_name)
-                });
-        self.spatial_homes = kept;
+        let (kept, gone): (Vec<Home>, Vec<Home>) = std::mem::take(&mut self.homes)
+            .into_iter()
+            .partition(|home| {
+                wanted
+                    .iter()
+                    .any(|(role, name, _)| *role == home.screen && *name == home.output_name)
+            });
+        self.homes = kept;
         let mut tasks: Vec<Task<Message>> = gone
             .into_iter()
             .map(|home| window::close(home.id))
             .collect();
         for (role, output_name, output) in wanted {
             if self
-                .spatial_homes
+                .homes
                 .iter()
                 .any(|home| home.screen == role && home.output_name == output_name)
             {
@@ -1232,7 +947,7 @@ impl Dock {
                 size: None,
                 layer: Layer::Bottom,
                 anchor: Anchor::Left | Anchor::Right | Anchor::Top | Anchor::Bottom,
-                // Respects the 56 px exclusive zone of the sidebar automatically.
+                // Beside the side bar, which keeps its edge.
                 exclusive_zone: Some(0),
                 margin: None,
                 keyboard_interactivity: KeyboardInteractivity::OnDemand,
@@ -1240,7 +955,7 @@ impl Dock {
                 events_transparent: false,
                 namespace: Some(HOME_NAMESPACE.to_owned()),
             });
-            self.spatial_homes.push(SpatialHome {
+            self.homes.push(Home {
                 id,
                 screen: role,
                 output_name,
@@ -1253,7 +968,8 @@ impl Dock {
         Task::batch(tasks)
     }
 
-    fn spatial_page_size(&self, screen: OutputRole, surface: Option<Size>) -> usize {
+    /// How many applications a page of the grid of a launcher holds.
+    fn page_size_on(&self, screen: OutputRole, surface: Option<Size>) -> usize {
         let fallback = self.snapshot.screens.iter().find(|s| s.role == screen);
         let width = surface
             .map(|size| size.width)
@@ -1263,27 +979,23 @@ impl Dock {
             .map(|size| size.height)
             .or_else(|| fallback.map(|s| s.height as f32))
             .unwrap_or(1080.0);
-        crate::model::spatial::SpatialLayout::for_size(width, height).page_size()
+        launcher::Layout::for_size(width, height).page_size()
     }
 
-    fn close_spatial_popover(&mut self) -> Task<Message> {
-        let Some(popover) = self.spatial_popover.take() else {
+    fn close_popover(&mut self) -> Task<Message> {
+        let Some(popover) = self.popover.take() else {
             return Task::none();
         };
         self.request(Request::Levels(false));
         window::close(popover.id).chain(self.sync_toasts())
     }
 
-    fn toggle_spatial_popover(
-        &mut self,
-        screen: OutputRole,
-        kind: SpatialPopoverKind,
-    ) -> Task<Message> {
+    fn toggle_popover(&mut self, screen: OutputRole, kind: PopoverKind) -> Task<Message> {
         let close_menus = self.close_menu().chain(self.close_tray_menu());
-        if let Some(popover) = &mut self.spatial_popover {
+        if let Some(popover) = &mut self.popover {
             if popover.screen == screen {
                 if popover.kind == kind {
-                    return close_menus.chain(self.close_spatial_popover());
+                    return close_menus.chain(self.close_popover());
                 }
                 popover.kind = kind;
                 popover.mixer = false;
@@ -1294,19 +1006,14 @@ impl Dock {
                 return close_menus.chain(self.sync_toasts());
             }
         }
-        let close_prev = self.close_spatial_popover();
-        let side = self
-            .bar_on(screen)
-            .map_or(Side::Left, |bar| match bar.orientation {
-                Orientation::Vertical(side) => side,
-                Orientation::Horizontal => Side::Left,
-            });
+        let close_prev = self.close_popover();
+        let side = self.bar_on(screen).map_or(Side::Left, |bar| bar.side);
         let output = self.output_for_bar(screen);
         let (id, open) = Message::layershell_open(NewLayerShellSettings {
             size: None,
             layer: Layer::Overlay,
             anchor: Anchor::Left | Anchor::Right | Anchor::Top | Anchor::Bottom,
-            // Respects the 56 px sidebar so the sidebar pill stays directly clickable.
+            // Beside the side bar, whose pill stays within reach.
             exclusive_zone: Some(0),
             margin: None,
             keyboard_interactivity: KeyboardInteractivity::Exclusive,
@@ -1314,7 +1021,7 @@ impl Dock {
             events_transparent: false,
             namespace: Some(CONTROLS_NAMESPACE.to_owned()),
         });
-        self.spatial_popover = Some(SpatialPopover {
+        self.popover = Some(Popover {
             id,
             screen,
             side,
@@ -1330,51 +1037,25 @@ impl Dock {
             .chain(self.sync_toasts())
     }
 
-    /// Gives each bar the size its entries need, and limits what takes the
-    /// pointer to what shows.
+    /// Gives each bar the width of the icon size of the configuration, the
+    /// edge it keeps, and limits what takes the pointer to what shows.
     fn fit_bars(&mut self) -> Task<Message> {
-        if self.is_spatial() {
-            let sm = self.spatial_metrics();
-            let mut tasks = Vec::new();
-            for index in 0..self.bars.len() {
-                let id = self.bars[index].id;
-                let resize = if self.bars[index].size.0 != sm.surface_width {
-                    self.bars[index].size.0 = sm.surface_width;
-                    Task::done(Message::SizeChange {
-                        id,
-                        size: (sm.surface_width, 0),
-                    })
-                } else {
-                    Task::none()
-                };
-                let exclusive = Task::done(Message::ExclusiveZoneChange {
-                    id,
-                    zone_size: sm.exclusive_zone,
-                });
-                tasks.push(resize.chain(exclusive).chain(self.input_region(id)));
-            }
-            return Task::batch(tasks);
-        }
-        let mut tasks = Vec::new();
         let metrics = self.metrics();
+        let mut tasks = Vec::new();
         for index in 0..self.bars.len() {
-            let bar = &self.bars[index];
-            let (id, pinned, orientation) = (bar.id, bar.pinned(), bar.orientation);
-            let size = metrics.surface_size(
-                bar.orientation,
-                pinned,
-                bar.entries.len() - pinned,
-                self.tray.len(),
-            );
-            let resize = if size == bar.size {
-                Task::none()
+            let id = self.bars[index].id;
+            let resize = if self.bars[index].size.0 != metrics.surface_width {
+                self.bars[index].size.0 = metrics.surface_width;
+                Task::done(Message::SizeChange {
+                    id,
+                    size: (metrics.surface_width, 0),
+                })
             } else {
-                self.bars[index].size = size;
-                Task::done(Message::SizeChange { id, size })
+                Task::none()
             };
             let exclusive = Task::done(Message::ExclusiveZoneChange {
                 id,
-                zone_size: metrics.exclusive_zone_for(orientation),
+                zone_size: metrics.exclusive_zone,
             });
             tasks.push(resize.chain(exclusive).chain(self.input_region(id)));
         }
@@ -1382,52 +1063,18 @@ impl Dock {
     }
 
     /// A bar takes the pointer where it shows only: the windows beside it
-    /// stay clickable.
+    /// stay clickable, and its tooltips let the clicks through.
     fn input_region(&self, id: window::Id) -> Task<Message> {
         let Some(bar) = self.bar(id) else {
             return Task::none();
         };
-        let (x, y, width, height) = if self.is_spatial() {
-            let side = match bar.orientation {
-                Orientation::Vertical(side) => side,
-                Orientation::Horizontal => Side::Left,
-            };
-            self.spatial_metrics()
-                .input_region(side, bar.size.0, bar.size.1.max(1080))
-        } else {
-            let unfolded = bar.hovered || bar.unfold > 0.0;
+        let (x, y, width, height) =
             self.metrics()
-                .input_region(bar.orientation, bar.size, unfolded)
-        };
+                .input_region(bar.side, bar.size.0, bar.size.1.max(1080));
         Task::done(Message::SetInputRegion {
             id,
             callback: ActionCallback::new(move |region| region.add(x, y, width, height)),
         })
-    }
-
-    /// The surface of the launcher says how large its screen is: the
-    /// launcher keeps inside it.
-    fn fit_drawer(&mut self, screen: Size) {
-        if let Some(drawer) = &mut self.drawer {
-            drawer.surface = Some(screen);
-        }
-        let wanted = self
-            .drawer
-            .as_ref()
-            .map(|drawer| (drawer.width, drawer.height, drawer.resizing));
-        let Some((width, height, resizing)) = wanted else {
-            return;
-        };
-        // Without a height of its own, the launcher takes a share of the
-        // screen, now that it is known.
-        let kept = resizing || self.config.drawer_height.is_some();
-        let (width, height) = (
-            self.drawer_width(Some(width)) as f32,
-            self.drawer_height(kept.then_some(height)) as f32,
-        );
-        if let Some(drawer) = &mut self.drawer {
-            (drawer.width, drawer.height) = (width, height);
-        }
     }
 
     /// Asks the compositor for something; simulated, the made-up world
@@ -1474,7 +1121,6 @@ impl Dock {
                     known.active = false;
                 }
             }
-            Command::Forget { app } => self.snapshot.habits.retain(|habit| habit.app != app),
             Command::SetTheme { theme } => self.snapshot.theme = theme,
             Command::OpenOn { .. }
             | Command::ToggleLauncher
@@ -1629,9 +1275,7 @@ impl Dock {
         self.widgets.daily_tasks.clear();
         if self.config.tasks_token.is_some() {
             self.widgets.daily_tasks_status = DailyTasksStatus::Loading;
-            if self.is_spatial() {
-                return self.fetch_daily_tasks();
-            }
+            return self.fetch_daily_tasks();
         } else {
             self.widgets.daily_tasks_status = DailyTasksStatus::MissingToken;
         }
@@ -1639,7 +1283,7 @@ impl Dock {
     }
 
     fn fetch_daily_tasks_if_due(&mut self, interval: Duration) -> Task<Message> {
-        if !self.is_spatial() || self.config.tasks_token.is_none() || self.tasks_fetching {
+        if self.config.tasks_token.is_none() || self.tasks_fetching {
             return Task::none();
         }
         let due = self
@@ -1685,9 +1329,7 @@ impl Dock {
         self.widgets.project_tasks.clear();
         if self.config.foundry_token.is_some() {
             self.widgets.project_tasks_status = ProjectTasksStatus::Loading;
-            if self.is_spatial() {
-                return self.fetch_project_tasks();
-            }
+            return self.fetch_project_tasks();
         } else {
             self.widgets.project_tasks_status = ProjectTasksStatus::MissingToken;
         }
@@ -1695,7 +1337,7 @@ impl Dock {
     }
 
     fn fetch_project_tasks_if_due(&mut self, interval: Duration) -> Task<Message> {
-        if !self.is_spatial() || self.config.foundry_token.is_none() || self.foundry_fetching {
+        if self.config.foundry_token.is_none() || self.foundry_fetching {
             return Task::none();
         }
         let due = self
@@ -1731,7 +1373,7 @@ impl Dock {
         )
     }
 
-    fn fetch_spatial_widgets_if_due(&mut self, interval: Duration) -> Task<Message> {
+    fn fetch_widgets_if_due(&mut self, interval: Duration) -> Task<Message> {
         Task::batch([
             self.fetch_daily_tasks_if_due(interval),
             self.fetch_project_tasks_if_due(interval),
@@ -1758,7 +1400,7 @@ impl Dock {
         )
     }
 
-    /// The applications and the games, as they are now: the drawer lists
+    /// The applications and the games, as they are now: the launchers list
     /// them, the bars name and draw them so.
     fn installed_read(
         &mut self,
@@ -1774,29 +1416,48 @@ impl Dock {
         let before = (self.catalog.apps().len(), self.games.len());
         self.catalog = catalog;
         self.games = games;
-        self.apps = drawer_apps(&self.catalog);
+        self.apps = launcher_apps(&self.catalog);
         info!(
             applications = self.catalog.apps().len(),
             games = self.games.len(),
             ?before,
             "installed applications read again"
         );
-        let pinned = self.pinned_in_drawer();
-        if let Some(drawer) = &mut self.drawer {
-            let pages = drawer::page_count(self.apps.len(), drawer.page_size(pinned));
-            drawer.page = drawer.page.min(pages - 1);
-            drawer.selected = None;
+        // The grids lost or gained pages: none shows past its last one.
+        if let Some(open) = &self.launcher {
+            let page = self.clamped_page(open.screen, &open.query, open.page, open.surface);
+            if let Some(open) = &mut self.launcher {
+                open.page = page;
+            }
+        }
+        for index in 0..self.homes.len() {
+            let home = &self.homes[index];
+            let page = self.clamped_page(home.screen, &home.query, home.page, home.surface);
+            self.homes[index].page = page;
         }
         // The favorites are told apart by application: read them again.
         let mut tasks = vec![self.reload_config()];
         self.rebuild_entries();
-        tasks.push(self.fit_bars());
         tasks.push(self.load_icons());
         Task::batch(tasks)
     }
 
-    /// A bar whose screen lost its dock, or whose dock now lies the other
-    /// way, goes; `show_bars` opens the ones that are missing.
+    /// `page` of the grid of a launcher, or its last one when there are
+    /// fewer.
+    fn clamped_page(
+        &self,
+        screen: OutputRole,
+        query: &str,
+        page: usize,
+        surface: Option<Size>,
+    ) -> usize {
+        let count = launcher::filter_apps(&self.apps, query).len();
+        let pages = launcher::page_count(count, self.page_size_on(screen, surface));
+        page.min(pages - 1)
+    }
+
+    /// A bar whose screen is gone, or which changed sides, goes; `show_bars`
+    /// opens the ones that are missing.
     fn drop_stale_bars(&mut self) -> Task<Message> {
         let simulated = !self.options.is_real(Backend::Compositor);
         let docks = self.docks();
@@ -1807,7 +1468,7 @@ impl Dock {
                     || self
                         .screen(bar.screen)
                         .is_some_and(|s| bar.output_name.as_deref() == Some(s.name.as_str()));
-                docks.contains(&(bar.screen, bar.orientation)) && same_output
+                docks.contains(&(bar.screen, bar.side)) && same_output
             });
         self.bars = kept;
         if gone.is_empty() {
@@ -1815,10 +1476,10 @@ impl Dock {
         }
         self.drag = None;
         let mut tasks = Vec::new();
-        // The launcher goes with the bar that opened it.
-        let orphan = |drawer: &Drawer| gone.iter().any(|bar| bar.screen == drawer.screen);
-        if self.drawer.as_ref().is_some_and(orphan) {
-            tasks.push(self.update(Message::CloseDrawer));
+        // The launcher goes with the bar of its screen.
+        let orphan = |launcher: &Launcher| gone.iter().any(|bar| bar.screen == launcher.screen);
+        if self.launcher.as_ref().is_some_and(orphan) {
+            tasks.push(self.update(Message::CloseLauncher));
         }
         tasks.extend(gone.iter().map(|bar| window::close(bar.id)));
         Task::batch(tasks)
@@ -1863,14 +1524,15 @@ impl Dock {
         self.save_config(move |text| config::with_favorites(text, &favorites));
     }
 
-    /// Opens the launcher, or closes it. It opens on the screen asked for
-    /// when that screen has a dock and no game, else on the first screen
-    /// that does; its shape follows the bar of that screen.
-    fn toggle_drawer(&mut self, asked: Option<OutputRole>) -> Task<Message> {
-        if self.drawer.is_some() {
-            return self.update(Message::CloseDrawer);
+    /// Opens the launcher, or closes it. It opens over the window of the
+    /// screen asked for when no game holds it, else on the first screen
+    /// with a bar no game holds. On a screen without window, the launcher
+    /// always there takes the keyboard instead.
+    fn toggle_launcher(&mut self, asked: Option<OutputRole>) -> Task<Message> {
+        if self.launcher.is_some() {
+            return self.update(Message::CloseLauncher);
         }
-        let close_popover = self.close_spatial_popover();
+        let close_popover = self.close_popover();
         let held = |role| self.screen(role).is_some_and(|screen| screen.anchored);
         let docks: Vec<(OutputRole, bool)> = self
             .bars
@@ -1878,90 +1540,41 @@ impl Dock {
             .map(|bar| (bar.screen, held(bar.screen)))
             .collect();
         let every_screen = self.every_screen_held();
-        let (screen, orientation) = if self.is_spatial() {
-            let screen = asked
-                .filter(|role| !held(*role) || every_screen)
-                .or_else(|| bar::launcher_screen(&docks, asked, every_screen))
-                .or_else(|| self.snapshot.screens.first().map(|s| s.role));
-            let Some(screen) = screen else {
-                return close_popover;
-            };
-            // On an empty screen (or one whose windows are all minimized),
-            // the permanent `coquille-home` surface is already visible: just
-            // focus its search input instead of opening a duplicate overlay.
-            if !crate::model::spatial::screen_has_visible_window(&self.snapshot.windows, screen)
-                && !held(screen)
-            {
-                let focus = operation::focus(ui::spatial::launcher::search_id(Some(screen)));
-                let refresh = self.fetch_spatial_widgets_if_due(Duration::from_secs(10));
-                return Task::batch([close_popover, focus, refresh]);
-            }
-            let orientation = self
-                .bar_on(screen)
-                .map_or(Orientation::Vertical(Side::Left), |bar| bar.orientation);
-            (screen, orientation)
-        } else {
-            let picked = bar::launcher_screen(&docks, asked, every_screen)
-                .and_then(|screen| self.bar_on(screen));
-            let Some((screen, orientation)) = picked.map(|bar| (bar.screen, bar.orientation))
-            else {
-                return close_popover;
-            };
-            (screen, orientation)
+        let screen = asked
+            .filter(|role| !held(*role) || every_screen)
+            .or_else(|| bar::launcher_screen(&docks, asked, every_screen))
+            .or_else(|| self.snapshot.screens.first().map(|s| s.role));
+        let Some(screen) = screen else {
+            return close_popover;
         };
-        let output = self.output_for_bar(screen);
-        let exclusive_zone = if self.is_spatial() {
-            // Leave the 56 px sidebar uncovered and directly clickable.
-            Some(0)
-        } else {
-            // Classic: over everything, the bar included (drawer draws its own copy).
-            Some(-1)
-        };
+        if !launcher::screen_has_visible_window(&self.snapshot.windows, screen) && !held(screen) {
+            let focus = operation::focus(ui::launcher::search_id(Some(screen)));
+            let refresh = self.fetch_widgets_if_due(Duration::from_secs(10));
+            return Task::batch([close_popover, focus, refresh]);
+        }
         let (id, task) = Message::layershell_open(NewLayerShellSettings {
             size: None,
             layer: Layer::Overlay,
             anchor: Anchor::Left | Anchor::Right | Anchor::Top | Anchor::Bottom,
-            exclusive_zone,
+            // Beside the side bar, which stays within reach.
+            exclusive_zone: Some(0),
             margin: None,
             keyboard_interactivity: KeyboardInteractivity::Exclusive,
-            output_option: output,
+            output_option: self.output_for_bar(screen),
             events_transparent: false,
-            namespace: Some("coquille-drawer".to_owned()),
+            namespace: Some(LAUNCHER_NAMESPACE.to_owned()),
         });
-        // One still going back goes at once.
-        let gone = match self.leaving.take() {
-            Some(leaving) => window::close(leaving.id),
-            None => Task::none(),
-        };
-        let now = Instant::now();
-        self.moment = now;
-        self.drawer = Some(Drawer {
+        self.launcher = Some(Launcher {
             id,
             screen,
-            orientation,
             query: String::new(),
             page: 0,
-            selected: None,
-            mixer: false,
-            confirm: None,
-            screenshot_prompt: false,
-            note: None,
-            width: self.drawer_width(None) as f32,
-            height: self.drawer_height(None) as f32,
-            resizing: false,
             surface: None,
-            reveal: Reveal::coming(now, self.pace().of(durations::DRAWER)),
-            mixer_reveal: Reveal::at_rest(0.0, now),
         });
-        if !self.is_spatial() && orientation == Orientation::Horizontal {
-            // Its mixer is always there: its levels move.
-            self.request(Request::Levels(true));
-        }
         // The control center shows the notices: no toast over it.
         let toasts = self.sync_toasts();
-        let refresh = self.fetch_spatial_widgets_if_due(Duration::from_secs(10));
+        let refresh = self.fetch_widgets_if_due(Duration::from_secs(10));
         close_popover
-            .chain(gone)
             .chain(self.close_menu())
             .chain(task)
             .chain(toasts)
@@ -1970,34 +1583,14 @@ impl Dock {
 
     /// The size of the screen of the launcher: what its surface says, and
     /// before that the compositor's word.
-    fn drawer_screen(&self) -> Option<Size> {
-        let drawer = self.drawer.as_ref()?;
+    fn launcher_screen_size(&self) -> Option<Size> {
+        let launcher = self.launcher.as_ref()?;
         let told = || {
             let real = self.options.is_real(Backend::Compositor);
-            let screen = self.screen(drawer.screen).filter(|_| real)?;
+            let screen = self.screen(launcher.screen).filter(|_| real)?;
             Some(Size::new(screen.width as f32, screen.height as f32))
         };
-        drawer.surface.or_else(told)
-    }
-
-    /// Whether the launcher shows pinned applications above the grid.
-    pub fn pinned_in_drawer(&self) -> bool {
-        !self.config.pinned.is_empty()
-    }
-
-    /// The width of the drawer when `wanted` is asked for; without it, the
-    /// width kept in the configuration.
-    fn drawer_width(&self, wanted: Option<f32>) -> u32 {
-        let kept = self.config.drawer_width.map(|width| width as f32);
-        let screen = self.drawer_screen().map(|screen| screen.width);
-        drawer::width(wanted.or(kept), screen)
-    }
-
-    /// The height of the horizontal launcher, likewise.
-    fn drawer_height(&self, wanted: Option<f32>) -> u32 {
-        let kept = self.config.drawer_height.map(|height| height as f32);
-        let screen = self.drawer_screen().map(|screen| screen.height);
-        drawer::height(wanted.or(kept), screen)
+        launcher.surface.or_else(told)
     }
 
     fn close_menu(&mut self) -> Task<Message> {
@@ -2048,7 +1641,7 @@ impl Dock {
                 self.tray_menu = Some((popup, bar_id, address));
                 open
             }
-            PendingPopup::SpatialApp {
+            PendingPopup::App {
                 settings,
                 surface_id,
                 key,
@@ -2061,11 +1654,8 @@ impl Dock {
         }
     }
 
-    fn notify_bars(&self) -> Vec<(OutputRole, Orientation)> {
-        self.bars
-            .iter()
-            .map(|bar| (bar.screen, bar.orientation))
-            .collect()
+    fn notify_bars(&self) -> Vec<(OutputRole, Side)> {
+        self.bars.iter().map(|bar| (bar.screen, bar.side)).collect()
     }
 
     fn anchored_roles(&self) -> Vec<OutputRole> {
@@ -2080,11 +1670,11 @@ impl Dock {
     /// Bar that should host toasts: none on an anchored screen, when DND
     /// is in effect, or while the launcher (and its control center, that
     /// lists the notices) is open.
-    fn toast_target(&self) -> Option<(OutputRole, Orientation)> {
+    fn toast_target(&self) -> Option<(OutputRole, Side)> {
         let anchored = self.anchored_roles();
         if self.notify.effective_dnd(!anchored.is_empty())
-            || self.drawer.is_some()
-            || self.spatial_popover.is_some()
+            || self.launcher.is_some()
+            || self.popover.is_some()
         {
             return None;
         }
@@ -2193,37 +1783,23 @@ impl Dock {
         }
     }
 
-    /// Where toasts go now: the bar's screen, its orientation, how many
-    /// capsules show and the overlay that holds them. `None` when none is
-    /// to show.
-    fn toast_layout(&self) -> Option<(OutputRole, Orientation, usize, ToastGeometry)> {
+    /// Where toasts go now: the bar's screen, its side, how many capsules
+    /// show and the overlay that holds them. `None` when none is to show.
+    fn toast_layout(&self) -> Option<(OutputRole, Side, usize, ToastGeometry)> {
         if self.notify.visible.is_empty() {
             return None;
         }
-        let (screen, orientation) = self.toast_target()?;
-        let metrics = self.metrics();
-        let thickness = metrics.thickness(orientation).0.round() as u32;
-        let bar_height = self.bar_on(screen).map_or(0.0, |bar| {
-            let pinned = bar.pinned();
-            let others = bar.entries.len() - pinned;
-            metrics.bar_height(pinned, others, self.tray.len())
-        });
-        let screen_height = self.screen(screen).map(|known| known.height.max(0) as u32);
-        let fit = toasts_that_fit(
-            orientation,
-            screen_height,
-            bar_height.ceil() as u32,
-            thickness,
-        );
-        let shown = self.notify.visible.len().min(fit);
-        let geometry = toast_geometry(orientation, shown, thickness);
-        Some((screen, orientation, shown, geometry))
+        let (screen, side) = self.toast_target()?;
+        let thickness = self.toast_metrics().thickness.round() as u32;
+        let shown = self.notify.visible.len().min(MAX_VISIBLE);
+        let geometry = toast_geometry(side, shown, thickness);
+        Some((screen, side, shown, geometry))
     }
 
     fn open_toasts(
         &mut self,
         screen: OutputRole,
-        orientation: Orientation,
+        side: Side,
         shown: usize,
         geometry: ToastGeometry,
     ) -> Task<Message> {
@@ -2235,9 +1811,8 @@ impl Dock {
             size: Some((geometry.width, geometry.height)),
             layer: Layer::Overlay,
             anchor,
-            // Classic: in the corner itself under the centered dock.
-            // Spatial: beside the full-height 56 px sidebar.
-            exclusive_zone: Some(if self.is_spatial() { 0 } else { -1 }),
+            // Beside the side bar, in the corner of the screen.
+            exclusive_zone: Some(0),
             margin: None,
             keyboard_interactivity: KeyboardInteractivity::None,
             output_option: self.output_for_bar(screen),
@@ -2247,7 +1822,7 @@ impl Dock {
         self.toasts = Some(ToastSurface {
             id,
             screen,
-            orientation,
+            side,
             geometry,
             shown,
         });
@@ -2282,20 +1857,17 @@ impl Dock {
         match toast_surface_plan(open, wanted) {
             ToastSurfacePlan::Close => self.close_toasts(),
             ToastSurfacePlan::Open | ToastSurfacePlan::Relocate => {
-                let (screen, orientation, shown, geometry) =
+                let (screen, side, shown, geometry) =
                     layout.expect("the plan opens a wanted overlay");
                 let close = self.close_toasts();
-                close.chain(self.open_toasts(screen, orientation, shown, geometry))
+                close.chain(self.open_toasts(screen, side, shown, geometry))
             }
             plan @ (ToastSurfacePlan::Keep | ToastSurfacePlan::Resize { .. }) => {
-                let (Some(surface), Some((_, orientation, shown, geometry))) =
-                    (&mut self.toasts, layout)
+                let (Some(surface), Some((_, side, shown, geometry))) = (&mut self.toasts, layout)
                 else {
                     return Task::none();
                 };
-                // The same corner: a lying bar and an upright one on the
-                // right share it.
-                surface.orientation = orientation;
+                surface.side = side;
                 surface.shown = shown;
                 surface.geometry = geometry;
                 let id = surface.id;
@@ -2346,7 +1918,7 @@ impl Dock {
         self.notify.mark_read(id);
         let default = notice.actions.iter().any(|(key, _)| key == "default");
         if let Some(window) = self.window_of_notice(&notice) {
-            if let Some(popover) = &self.spatial_popover {
+            if let Some(popover) = &self.popover {
                 self.send(Command::MoveToScreen {
                     window,
                     screen: popover.screen,
@@ -2355,7 +1927,7 @@ impl Dock {
                 self.send(Command::Activate { window });
             }
         }
-        let close_pop = self.close_spatial_popover();
+        let close_pop = self.close_popover();
         let rest = if default {
             self.invoke_notice(id, "default".into())
         } else {
@@ -2389,120 +1961,28 @@ impl Dock {
         })
     }
 
-    /// What the drawer lists for the search in progress: applications,
-    /// then games.
-    pub fn hits(&self, query: &str) -> Vec<(Target, Identity)> {
-        let apps = drawer::search_with(&self.apps, |app| &app.name, search_terms, query);
-        let games = drawer::search(&self.games, |game| &game.name, query);
-        let apps = apps
-            .into_iter()
-            .map(|app| (Target::App(app.id.clone()), self.identify(&app.id)));
-        let games = games
-            .into_iter()
-            .map(|game| (Target::Game(game.id), self.identify(&game.window_class())));
-        apps.chain(games).collect()
-    }
-
-    /// Starts what was picked in the drawer, where its label says.
-    fn open(&mut self, target: &Target) {
-        let identity = match target {
-            Target::App(key) => self.identify(key),
-            Target::Game(id) => self.identify(&format!("steam_app_{id}")),
-        };
-        // Playing on a laptop, the launcher is the only way to the windows
-        // the game hides: an application already open comes over the game
-        // instead of starting again.
-        if self.every_screen_held() {
-            let named = |app: &str| {
-                identity
-                    .names
-                    .iter()
-                    .any(|name| name.eq_ignore_ascii_case(app))
-            };
-            let open = self
-                .snapshot
-                .windows
-                .iter()
-                .find(|window| named(&window.app));
-            if let Some(window) = open {
-                self.send(Command::Activate { window: window.id });
-                return;
-            }
-        }
-        if identity.game {
-            // Belt and braces: the compositor sends games to the center
-            // by itself.
-            self.send(Command::OpenOn {
-                apps: identity.names.clone(),
-                screen: OutputRole::Center,
-            });
-        }
-        match &identity.command {
-            Some(command) => {
-                spawn(command);
-                self.launched(&identity.key);
-            }
-            None => warn!(name = identity.name, "no command known to start this"),
-        }
-    }
-
-    /// The launcher goes back behind its bar, and closes once there.
-    fn leave(&mut self, mut drawer: Drawer) -> Task<Message> {
-        let now = Instant::now();
-        let gone = match self.leaving.take() {
-            Some(leaving) => window::close(leaving.id),
-            None => Task::none(),
-        };
-        let duration = self.pace().of(durations::DRAWER_CLOSE);
-        if duration.is_zero() {
-            return gone.chain(window::close(drawer.id));
-        }
-        drawer.reveal.go(0.0, now, duration);
-        self.moment = now;
-        self.leaving = Some(drawer);
-        gone
-    }
-
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let task = self.handle(message);
         self.tell_glass();
         task
     }
 
-    /// Where the liquid glass of each panel is now: the bars, and the
-    /// capsules of the notifications.
+    /// Where the liquid glass of each panel is now: the capsules of the
+    /// notifications. The side bars are frosted glass, drawn from their
+    /// pixels.
     fn glass(&self) -> HashMap<(&'static str, OutputRole), Vec<GlassShape>> {
-        let metrics = self.metrics();
         let mut glass = HashMap::new();
-        let spatial = self.is_spatial();
-        for bar in &self.bars {
-            if spatial {
-                // Edge-to-edge spatial sidebars use Dual Kawase frosted glass
-                // (`Mask::Alpha` via `palette.glass`) with a single inner rim,
-                // avoiding the 4-sided specular border of floating liquid glass.
-                continue;
-            }
-            let pinned = bar.pinned();
-            let shape = metrics.glass_shape(
-                bar.orientation,
-                bar.size,
-                (pinned, bar.entries.len() - pinned),
-                self.tray.len(),
-                bar.unfold,
-            );
-            glass.insert((BAR_NAMESPACE, bar.screen), vec![shape]);
-        }
         if let Some(toasts) = &self.toasts {
-            let (thickness, radius) = metrics.thickness(toasts.orientation);
+            let metrics = self.toast_metrics();
             let (x, y, width, _) = toasts.geometry.pile;
-            let step = thickness.round() as u32 + crate::model::notify::TOAST_GAP;
+            let step = metrics.thickness.round() as u32 + crate::model::notify::TOAST_GAP;
             let capsules = (0..toasts.shown as u32)
                 .map(|index| GlassShape {
                     x: x as i32,
                     y: (y + index * step) as i32,
                     width: width as i32,
-                    height: thickness.round() as i32,
-                    radius: radius.round() as i32,
+                    height: metrics.thickness.round() as i32,
+                    radius: metrics.radius.round() as i32,
                 })
                 .collect();
             glass.insert((TOASTS_NAMESPACE, toasts.screen), capsules);
@@ -2556,63 +2036,8 @@ impl Dock {
                     self.levels = mock::levels(&self.audio, self.ticks).into_iter().collect();
                 }
                 // Ticks come once a minute: a little less than a minute
-                // keeps the spatial widgets fetched each minute.
-                self.fetch_spatial_widgets_if_due(SPATIAL_REFRESH)
-            }
-            Message::Frame(now) => {
-                self.moment = now;
-                let elapsed = self
-                    .last_frame
-                    .replace(now)
-                    .map_or(Duration::ZERO, |last| now - last);
-                let unfold = self.pace().of(UNFOLD);
-                let step = if unfold.is_zero() {
-                    1.0
-                } else {
-                    elapsed.as_secs_f32() / unfold.as_secs_f32()
-                };
-                let pace = self.pace();
-                for bar in &mut self.bars {
-                    bar.arrivals
-                        .retain(|_, since| motion::arriving(*since, now, pace));
-                }
-                self.watch_launches(now);
-                let mut tasks = Vec::new();
-                if self
-                    .leaving
-                    .as_ref()
-                    .is_some_and(|drawer| !drawer.reveal.moving(now))
-                {
-                    if let Some(drawer) = self.leaving.take() {
-                        tasks.push(window::close(drawer.id));
-                    }
-                }
-                let mut settled = Vec::new();
-                if !self.is_spatial() {
-                    for bar in &mut self.bars {
-                        let target = unfold_target(bar);
-                        if bar.unfold == target {
-                            continue;
-                        }
-                        bar.unfold = if target > bar.unfold {
-                            (bar.unfold + step).min(1.0)
-                        } else {
-                            (bar.unfold - step).max(0.0)
-                        };
-                        if bar.unfold == target {
-                            settled.push(bar.id);
-                        }
-                    }
-                    if self.bars.iter().all(|bar| bar.unfold == unfold_target(bar)) {
-                        self.last_frame = None;
-                    }
-                } else {
-                    self.last_frame = None;
-                }
-                // Folded again: the windows beside the bar get the pointer
-                // back.
-                tasks.extend(settled.into_iter().map(|id| self.input_region(id)));
-                Task::batch(tasks)
+                // keeps the cards of the launcher fetched each minute.
+                self.fetch_widgets_if_due(WIDGETS_REFRESH)
             }
             Message::Compositor(update) => self.compositor(update),
             Message::Backend(update) => self.backend(update),
@@ -2627,103 +2052,36 @@ impl Dock {
                 Task::none()
             }
             Message::Window(id, window::Event::Opened { size, .. }) => {
-                let spatial = self.is_spatial();
                 if let Some(bar) = self.bar_mut(id) {
-                    if spatial {
-                        bar.size = (size.width.round() as u32, size.height.round() as u32);
-                    }
+                    bar.size = (size.width.round() as u32, size.height.round() as u32);
                     return self.input_region(id);
                 }
-                if let Some(home) = self.spatial_homes.iter_mut().find(|home| home.id == id) {
+                if let Some(home) = self.homes.iter_mut().find(|home| home.id == id) {
                     home.surface = Some(size);
                     return Task::none();
                 }
-                if self.drawer.as_ref().is_some_and(|drawer| drawer.id == id) {
-                    self.fit_drawer(size);
-                    return operation::focus(SEARCH);
+                if let Some(open) = self.launcher.as_mut().filter(|open| open.id == id) {
+                    open.surface = Some(size);
+                    return operation::focus(ui::launcher::search_id(None));
                 }
                 Task::none()
             }
             Message::Window(id, window::Event::Resized(size)) => {
-                let spatial = self.is_spatial();
                 if let Some(bar) = self.bar_mut(id) {
-                    if spatial {
-                        bar.size = (size.width.round() as u32, size.height.round() as u32);
-                        return self.input_region(id);
-                    }
+                    bar.size = (size.width.round() as u32, size.height.round() as u32);
+                    return self.input_region(id);
                 }
-                if let Some(home) = self.spatial_homes.iter_mut().find(|home| home.id == id) {
+                if let Some(home) = self.homes.iter_mut().find(|home| home.id == id) {
                     home.surface = Some(size);
                     return Task::none();
                 }
-                if self.drawer.as_ref().is_some_and(|drawer| drawer.id == id) {
-                    self.fit_drawer(size);
+                if let Some(open) = self.launcher.as_mut().filter(|open| open.id == id) {
+                    open.surface = Some(size);
                 }
                 Task::none()
             }
             Message::Window(_, _) => Task::none(),
-            Message::ResizeStart => {
-                if let Some(drawer) = &mut self.drawer {
-                    drawer.resizing = true;
-                }
-                Task::none()
-            }
-            Message::ResizeTo(pointer) => {
-                let Some(drawer) = self.drawer.as_ref().filter(|drawer| drawer.resizing) else {
-                    return Task::none();
-                };
-                match drawer.orientation {
-                    // The edge of the drawer away from its bar follows the
-                    // pointer.
-                    Orientation::Vertical(side) => {
-                        let wanted = match (side, self.drawer_screen()) {
-                            (Side::Left, _) => pointer.x,
-                            (Side::Right, Some(screen)) => screen.width - pointer.x,
-                            (Side::Right, None) => drawer.width,
-                        };
-                        let width = self.drawer_width(Some(wanted)) as f32;
-                        if let Some(drawer) = &mut self.drawer {
-                            drawer.width = width;
-                        }
-                    }
-                    // The top edge of the panel does; its foot stays on
-                    // the dock.
-                    Orientation::Horizontal => {
-                        let screen = self
-                            .drawer_screen()
-                            .map_or(pointer.y, |screen| screen.height);
-                        let foot = screen
-                            - self.metrics().exclusive_zone_for(Orientation::Horizontal) as f32;
-                        let height = self.drawer_height(Some(foot - pointer.y)) as f32;
-                        if let Some(drawer) = &mut self.drawer {
-                            drawer.height = height;
-                        }
-                    }
-                }
-                Task::none()
-            }
-            Message::ResizeEnd => {
-                let Some(drawer) = self.drawer.as_mut().filter(|drawer| drawer.resizing) else {
-                    return Task::none();
-                };
-                drawer.resizing = false;
-                // Kept for the next time, here and in the configuration.
-                let (width, height) = (drawer.width.round() as u32, drawer.height.round() as u32);
-                match drawer.orientation {
-                    Orientation::Vertical(_) if self.config.drawer_width != Some(width) => {
-                        self.config.drawer_width = Some(width);
-                        self.save_config(move |text| config::with_drawer_width(text, width));
-                    }
-                    Orientation::Horizontal if self.config.drawer_height != Some(height) => {
-                        self.config.drawer_height = Some(height);
-                        self.save_config(move |text| config::with_drawer_height(text, height));
-                    }
-                    _ => {}
-                }
-                Task::none()
-            }
             Message::Closed(id) => {
-                self.leaving.take_if(|drawer| drawer.id == id);
                 self.closing_popups.retain(|closing| *closing != id);
                 let pending_open = if self.closing_popups.is_empty() {
                     self.pending_popup
@@ -2733,11 +2091,9 @@ impl Dock {
                 } else {
                     Task::none()
                 };
-                // A click outside the menu closes it without telling more;
-                // the bar, kept as it was for it, folds again.
+                // A click outside the menu closes it without telling more.
                 if let Some((_, bar, ..)) = self.menu.take_if(|(menu, ..)| *menu == id) {
                     if let Some(bar) = self.bar_mut(bar) {
-                        bar.hovered = false;
                         bar.hover_entry = None;
                     }
                     return self.input_region(bar).chain(pending_open);
@@ -2748,21 +2104,21 @@ impl Dock {
                     }
                     return self.input_region(bar).chain(pending_open);
                 }
-                let drawer = self.drawer.as_ref().is_some_and(|drawer| drawer.id == id);
-                if drawer {
-                    if let Some(drawer) = self.drawer.take() {
-                        self.forget_drawer_pointer(drawer.screen);
+                let launcher = self.launcher.as_ref().is_some_and(|open| open.id == id);
+                if launcher {
+                    if let Some(open) = self.launcher.take() {
+                        self.forget_launcher_pointer(open.screen);
                     }
                 }
                 let popover = self
-                    .spatial_popover
+                    .popover
                     .as_ref()
                     .is_some_and(|popover| popover.id == id);
                 if popover {
-                    self.spatial_popover = None;
+                    self.popover = None;
                     self.request(Request::Levels(false));
                 }
-                self.spatial_homes.retain(|home| home.id != id);
+                self.homes.retain(|home| home.id != id);
                 if self.toasts.as_ref().is_some_and(|surface| surface.id == id) {
                     self.toasts = None;
                 }
@@ -2770,35 +2126,10 @@ impl Dock {
                     self.osd_surface = None;
                 }
                 self.bars.retain(|bar| bar.id != id);
-                if drawer || popover {
+                if launcher || popover {
                     return self.sync_toasts().chain(pending_open);
                 }
                 pending_open
-            }
-            Message::BarHover(id, hovered) => {
-                // The menu keeps its bar as it is while it is open.
-                let has_menu = self.menu.as_ref().is_some_and(|(_, bar, ..)| *bar == id)
-                    || self
-                        .tray_menu
-                        .as_ref()
-                        .is_some_and(|(_, bar, _)| *bar == id);
-                if has_menu && !hovered {
-                    return Task::none();
-                }
-                let Some(bar) = self.bar_mut(id) else {
-                    return Task::none();
-                };
-                bar.hovered = hovered;
-                if !hovered {
-                    bar.hover_entry = None;
-                    bar.hover_tray = None;
-                    if let Some(drag) = self.drag.take() {
-                        if drag.moved {
-                            self.save_favorites();
-                        }
-                    }
-                }
-                self.input_region(id)
             }
             Message::EntryHover(id, index) => {
                 let Some(bar) = self.bar_mut(id) else {
@@ -2837,62 +2168,34 @@ impl Dock {
                 }) else {
                     return Task::none();
                 };
-                if self.is_spatial() {
-                    let launcher_visible = self.spatial_launcher_visible_on(screen);
-                    self.notify.mark_app_read(&entry.identity.names);
-                    let close_pop = self.close_spatial_popover();
-                    match bar::spatial_left_click(&entry, screen, launcher_visible) {
-                        bar::SpatialClick::Launch => {
-                            self.send(Command::OpenOn {
-                                apps: entry.identity.names.clone(),
-                                screen,
-                            });
-                            if let Some(command) = &entry.identity.command {
-                                spawn(command);
-                                self.launched(&entry.identity.key);
-                            } else {
-                                warn!(name = entry.identity.name, "no command to start this");
-                            }
-                            return close_pop.chain(self.leave_drawer_of(id));
-                        }
-                        bar::SpatialClick::Activate(window) => {
-                            self.send(Command::Activate { window });
-                            return close_pop.chain(self.leave_drawer_of(id));
-                        }
-                        bar::SpatialClick::Teleport(window) => {
-                            self.send(Command::MoveToScreen { window, screen });
-                            return close_pop.chain(self.leave_drawer_of(id));
-                        }
-                        bar::SpatialClick::ToggleLauncher => {
-                            return close_pop.chain(self.toggle_drawer(Some(screen)));
+                let launcher_visible = self.launcher_visible_on(screen);
+                self.notify.mark_app_read(&entry.identity.names);
+                let close_pop = self.close_popover();
+                match bar::left_click(&entry, screen, launcher_visible) {
+                    Click::Launch => {
+                        self.send(Command::OpenOn {
+                            apps: entry.identity.names.clone(),
+                            screen,
+                        });
+                        match &entry.identity.command {
+                            Some(command) => spawn(command),
+                            None => warn!(name = entry.identity.name, "no command to start this"),
                         }
                     }
-                }
-                match bar::left_click(&entry) {
                     Click::Activate(window) => self.send(Command::Activate { window }),
-                    Click::Launch => match &entry.identity.command {
-                        Some(command) => {
-                            spawn(command);
-                            self.launched(&entry.identity.key);
-                        }
-                        None => warn!(name = entry.identity.name, "no command to start this"),
-                    },
+                    Click::Teleport(window) => self.send(Command::MoveToScreen { window, screen }),
+                    Click::ToggleLauncher => {
+                        return close_pop.chain(self.toggle_launcher(Some(screen)));
+                    }
                 }
-                self.leave_drawer_of(id)
+                close_pop.chain(self.leave_launcher_of(id))
             }
             Message::EntryMiddle(id, index) => {
                 let entry = self.bar(id).and_then(|bar| bar.entries.get(index)).cloned();
-                if let Some(entry) = entry {
-                    if self.is_spatial() {
-                        if let Some(window) = entry.windows.first() {
-                            self.send(Command::Close { window: window.id });
-                        }
-                    } else if let Some(command) = &entry.identity.command {
-                        spawn(command);
-                        self.launched(&entry.identity.key);
-                    }
+                if let Some(window) = entry.and_then(|entry| entry.windows.first().cloned()) {
+                    self.send(Command::Close { window: window.id });
                 }
-                self.leave_drawer_of(id)
+                self.leave_launcher_of(id)
             }
             Message::EntryMenu(id, index) => {
                 let Some(bar) = self.bar(id) else {
@@ -2901,35 +2204,13 @@ impl Dock {
                 let Some(entry) = bar.entries.get(index) else {
                     return Task::none();
                 };
-                let mut menu = bar::menu(entry, &self.present_screens());
-                if self.is_spatial() {
-                    menu.actions
-                        .retain(|action| !matches!(action, MenuAction::Forget));
-                }
+                let menu = bar::menu(entry, &self.present_screens());
                 let size = (ui::menu::WIDTH, ui::menu::height(&menu));
-                let rect = if self.is_spatial() {
-                    let side = match bar.orientation {
-                        Orientation::Vertical(side) => side,
-                        Orientation::Horizontal => Side::Left,
-                    };
-                    self.spatial_metrics()
-                        .entry_menu_rect(side, bar.size.0, index, bar.pinned())
-                } else {
-                    let unfolded = bar.unfold > 0.5 && !self.covered(id);
+                let rect =
                     self.metrics()
-                        .entry_rect(bar.orientation, index, bar.pinned(), unfolded)
-                };
+                        .entry_menu_rect(bar.side, bar.size.0, index, bar.pinned());
                 let (parent, anchor) = self.menu_parent(id, rect);
-                // Beside an upright bar, above a lying one.
-                let (corner, grows) = match bar.orientation {
-                    Orientation::Vertical(Side::Left) => {
-                        (PopupAnchor::TopRight, PopupGravity::BottomRight)
-                    }
-                    Orientation::Vertical(Side::Right) => {
-                        (PopupAnchor::TopLeft, PopupGravity::BottomLeft)
-                    }
-                    Orientation::Horizontal => (PopupAnchor::Top, PopupGravity::Top),
-                };
+                let (corner, grows) = popup_placement(bar.side);
                 let settings = IcedNewPopupSettings::new(parent, size, anchor)
                     .anchor(corner)
                     .gravity(grows);
@@ -2952,13 +2233,13 @@ impl Dock {
             }
             Message::TrayClick(address) => {
                 let (x, y) = self.tray_pointed(&address);
-                let leave = self.leave_drawer_for_tray(&address);
+                let leave = self.leave_launcher_for_tray(&address);
                 self.request(backend::Request::TrayActivate { address, x, y });
                 leave
             }
             Message::TrayMiddle(address) => {
                 let (x, y) = self.tray_pointed(&address);
-                let leave = self.leave_drawer_for_tray(&address);
+                let leave = self.leave_launcher_for_tray(&address);
                 self.request(backend::Request::TraySecondary { address, x, y });
                 leave
             }
@@ -2976,46 +2257,20 @@ impl Dock {
                     let (x, y) = self.tray_point(id, index);
                     self.request(backend::Request::TrayContextMenu { address, x, y });
                     // The item's own menu opens under the launcher.
-                    let leave = self.leave_drawer_of(id);
+                    let leave = self.leave_launcher_of(id);
                     return self.close_tray_menu().chain(self.close_menu()).chain(leave);
                 }
                 let height = ui::tray_menu::height(item);
                 let size = (ui::tray_menu::WIDTH, height);
-                let rect = if self.is_spatial() {
-                    let side = match bar.orientation {
-                        Orientation::Vertical(side) => side,
-                        Orientation::Horizontal => Side::Left,
-                    };
-                    self.spatial_metrics().tray_menu_rect(
-                        side,
-                        bar.size.0,
-                        bar.size.1.max(1080),
-                        self.tray.len(),
-                        index,
-                    )
-                } else {
-                    let unfolded = bar.unfold > 0.5 && !self.covered(id);
-                    let pinned = bar.pinned();
-                    let others = bar.entries.len() - pinned;
-                    self.metrics().tray_rect(
-                        bar.orientation,
-                        index,
-                        pinned,
-                        others,
-                        self.tray.len(),
-                        unfolded,
-                    )
-                };
+                let rect = self.metrics().tray_menu_rect(
+                    bar.side,
+                    bar.size.0,
+                    bar.size.1.max(1080),
+                    self.tray.len(),
+                    index,
+                );
                 let (parent, anchor) = self.menu_parent(id, rect);
-                let (corner, grows) = match bar.orientation {
-                    Orientation::Vertical(Side::Left) => {
-                        (PopupAnchor::TopRight, PopupGravity::BottomRight)
-                    }
-                    Orientation::Vertical(Side::Right) => {
-                        (PopupAnchor::TopLeft, PopupGravity::BottomLeft)
-                    }
-                    Orientation::Horizontal => (PopupAnchor::Top, PopupGravity::Top),
-                };
+                let (corner, grows) = popup_placement(bar.side);
                 let settings = IcedNewPopupSettings::new(parent, size, anchor)
                     .anchor(corner)
                     .gravity(grows);
@@ -3040,7 +2295,7 @@ impl Dock {
                 });
                 self.close_tray_menu()
             }
-            Message::Launcher(asked) => self.toggle_drawer(asked),
+            Message::Launcher(asked) => self.toggle_launcher(asked),
             Message::Menu(action) => {
                 let Some((_, parent, key, cached)) = self.menu.clone() else {
                     return Task::none();
@@ -3054,23 +2309,14 @@ impl Dock {
                     MenuAction::OpenOn(_) | MenuAction::Run { .. } | MenuAction::NewWindow
                 );
                 match action {
-                    MenuAction::OpenOn(screen) => {
-                        if self.is_spatial() {
-                            if let Some(window) = entry.windows.first() {
-                                self.send(Command::MoveToScreen {
-                                    window: window.id,
-                                    screen,
-                                });
-                            } else {
-                                self.send(Command::OpenOn {
-                                    apps: entry.identity.names.clone(),
-                                    screen,
-                                });
-                                if let Some(command) = &entry.identity.command {
-                                    spawn(command);
-                                }
-                            }
-                        } else {
+                    // An open application comes to that screen; a closed
+                    // one starts there.
+                    MenuAction::OpenOn(screen) => match entry.windows.first() {
+                        Some(window) => self.send(Command::MoveToScreen {
+                            window: window.id,
+                            screen,
+                        }),
+                        None => {
                             self.send(Command::OpenOn {
                                 apps: entry.identity.names.clone(),
                                 screen,
@@ -3079,7 +2325,7 @@ impl Dock {
                                 spawn(command);
                             }
                         }
-                    }
+                    },
                     MenuAction::Run { command, .. } => spawn(&command),
                     MenuAction::NewWindow => {
                         if let Some(command) = &entry.identity.command {
@@ -3096,113 +2342,36 @@ impl Dock {
                         bar::unpin(&mut self.config.favorites, &entry, &identify);
                         self.save_favorites();
                     }
-                    MenuAction::Forget => {
-                        if let Some(habit) = &entry.habit {
-                            self.send(Command::Forget {
-                                app: habit.app.clone(),
-                            });
-                        }
-                    }
                     MenuAction::Close(window) => self.send(Command::Close { window }),
                 }
                 self.rebuild_entries();
-                let leave = if leaves {
-                    if self.drawer.is_some() {
-                        self.update(Message::CloseDrawer)
-                    } else {
-                        self.leave_drawer_of(parent)
-                    }
-                } else {
+                let leave = if !leaves {
                     Task::none()
+                } else if self.launcher.is_some() {
+                    self.update(Message::CloseLauncher)
+                } else {
+                    self.leave_launcher_of(parent)
                 };
-                if let Some(bar) = self.bar_mut(parent) {
-                    bar.hovered = false;
-                }
-                Task::batch([self.close_menu(), self.fit_bars(), leave])
+                Task::batch([self.close_menu(), leave])
             }
             Message::Key(event) => self.key(event),
-            Message::Query(query) => {
-                if let Some(drawer) = &mut self.drawer {
-                    drawer.query = query;
-                    drawer.selected = None;
-                    drawer.page = 0;
-                }
-                Task::none()
-            }
-            Message::Submit => {
-                let Some(drawer) = &self.drawer else {
-                    return Task::none();
-                };
-                let target = if drawer.query.trim().is_empty() {
-                    let size = drawer.page_size(self.pinned_in_drawer());
-                    let apps = drawer::page(&self.apps, drawer.page, size);
-                    drawer
-                        .selected
-                        .and_then(|index| apps.get(index))
-                        .map(|app| Target::App(app.id.clone()))
-                } else {
-                    let hits = self.hits(&drawer.query);
-                    hits.get(drawer.selected.unwrap_or(0))
-                        .map(|(target, _)| target.clone())
-                };
-                match target {
-                    Some(target) => self.update(Message::Open(target)),
-                    None => Task::none(),
-                }
-            }
-            Message::Page(page) => {
-                let pinned = self.pinned_in_drawer();
-                if let Some(drawer) = &mut self.drawer {
-                    let pages = drawer::page_count(self.apps.len(), drawer.page_size(pinned));
-                    drawer.page = page.min(pages - 1);
-                    drawer.selected = None;
-                }
-                Task::none()
-            }
-            Message::TurnPage(forward) => {
-                let pinned = self.pinned_in_drawer();
-                if let Some(drawer) = &mut self.drawer {
-                    let size = drawer.page_size(pinned);
-                    drawer.page = drawer::turn_page(drawer.page, self.apps.len(), size, forward);
-                    drawer.selected = None;
-                }
-                Task::none()
-            }
-            Message::Open(target) => {
-                self.open(&target);
-                self.update(Message::CloseDrawer)
-            }
-            Message::CloseDrawer => match self.drawer.take() {
-                Some(drawer) => {
-                    self.request(Request::Levels(false));
-                    self.forget_drawer_pointer(drawer.screen);
+            Message::CloseLauncher => match self.launcher.take() {
+                Some(open) => {
+                    self.forget_launcher_pointer(open.screen);
                     // Its menus go with it.
                     let menus = self.close_menu().chain(self.close_tray_menu());
-                    menus.chain(self.leave(drawer)).chain(self.sync_toasts())
+                    menus
+                        .chain(window::close(open.id))
+                        .chain(self.sync_toasts())
                 }
                 None => Task::none(),
             },
             Message::ToggleMixer => {
-                if let Some(popover) = &mut self.spatial_popover {
+                if let Some(popover) = &mut self.popover {
                     popover.mixer = !popover.mixer;
                     let shown = popover.mixer;
                     self.request(Request::Levels(shown));
-                    return Task::none();
                 }
-                let pace = self.pace();
-                let Some(drawer) = &mut self.drawer else {
-                    return Task::none();
-                };
-                drawer.mixer = !drawer.mixer;
-                let now = Instant::now();
-                drawer.mixer_reveal = if drawer.mixer {
-                    Reveal::coming(now, pace.of(durations::MIXER))
-                } else {
-                    Reveal::at_rest(0.0, now)
-                };
-                self.moment = now;
-                let shown = drawer.mixer_shown();
-                self.request(Request::Levels(shown));
                 Task::none()
             }
             Message::Toggle(toggle) => {
@@ -3271,22 +2440,15 @@ impl Dock {
                 Task::none()
             }
             Message::LockSession => {
-                if let Some(drawer) = &mut self.drawer {
-                    drawer.confirm = None;
-                    drawer.screenshot_prompt = false;
-                }
-                if let Some(popover) = &mut self.spatial_popover {
+                if let Some(popover) = &mut self.popover {
                     popover.confirm = None;
                     popover.screenshot_prompt = false;
                 }
                 if !self.options.is_real(Backend::Session) {
                     info!("session lock simulated: nothing was done");
-                    let msg = "« Verrouiller » : simulé, rien n'a été fait.".to_owned();
-                    if let Some(drawer) = &mut self.drawer {
-                        drawer.note = Some(msg.clone());
-                    }
-                    if let Some(popover) = &mut self.spatial_popover {
-                        popover.note = Some(msg);
+                    if let Some(popover) = &mut self.popover {
+                        popover.note =
+                            Some("« Verrouiller » : simulé, rien n'a été fait.".to_owned());
                     }
                     return Task::none();
                 }
@@ -3297,15 +2459,11 @@ impl Dock {
                 }
                 info!("locking session");
                 self.send(Command::Lock);
-                let close_pop = self.close_spatial_popover();
-                close_pop.chain(self.update(Message::CloseDrawer))
+                let close_pop = self.close_popover();
+                close_pop.chain(self.update(Message::CloseLauncher))
             }
             Message::Session(action) => {
-                if let Some(drawer) = &mut self.drawer {
-                    drawer.confirm = Some(action);
-                    drawer.note = None;
-                }
-                if let Some(popover) = &mut self.spatial_popover {
+                if let Some(popover) = &mut self.popover {
                     popover.confirm = Some(action);
                     popover.note = None;
                 }
@@ -3313,25 +2471,19 @@ impl Dock {
             }
             Message::Confirm(confirmed) => {
                 let action = self
-                    .drawer
+                    .popover
                     .as_mut()
-                    .and_then(|drawer| drawer.confirm.take())
-                    .or_else(|| {
-                        self.spatial_popover
-                            .as_mut()
-                            .and_then(|popover| popover.confirm.take())
-                    });
+                    .and_then(|popover| popover.confirm.take());
                 let Some(action) = action.filter(|_| confirmed) else {
                     return Task::none();
                 };
                 if !self.options.is_real(Backend::Session) {
                     info!(?action, "session action simulated: nothing was done");
-                    let msg = format!("« {} » : simulé, rien n'a été fait.", action.verb());
-                    if let Some(drawer) = &mut self.drawer {
-                        drawer.note = Some(msg.clone());
-                    }
-                    if let Some(popover) = &mut self.spatial_popover {
-                        popover.note = Some(msg);
+                    if let Some(popover) = &mut self.popover {
+                        popover.note = Some(format!(
+                            "« {} » : simulé, rien n'a été fait.",
+                            action.verb()
+                        ));
                     }
                     return Task::none();
                 }
@@ -3379,53 +2531,36 @@ impl Dock {
             }
             Message::SessionRefused(why) => {
                 warn!(why, "session action refused");
-                if let Some(drawer) = &mut self.drawer {
-                    drawer.note = Some(why.clone());
-                }
-                if let Some(popover) = &mut self.spatial_popover {
+                if let Some(popover) = &mut self.popover {
                     popover.note = Some(why);
                 }
                 Task::none()
             }
-            Message::Library => {
-                spawn("steam steam://open/games");
-                self.update(Message::CloseDrawer)
-            }
             Message::ScreenshotMenu => {
-                if let Some(drawer) = &mut self.drawer {
-                    drawer.screenshot_prompt = !drawer.screenshot_prompt;
-                    drawer.confirm = None;
-                }
-                if let Some(popover) = &mut self.spatial_popover {
+                if let Some(popover) = &mut self.popover {
                     popover.screenshot_prompt = !popover.screenshot_prompt;
                     popover.confirm = None;
                 }
                 Task::none()
             }
             Message::CancelScreenshot => {
-                if let Some(drawer) = &mut self.drawer {
-                    drawer.screenshot_prompt = false;
-                }
-                if let Some(popover) = &mut self.spatial_popover {
+                if let Some(popover) = &mut self.popover {
                     popover.screenshot_prompt = false;
                 }
                 Task::none()
             }
             Message::Screenshot(target) => {
-                if let Some(drawer) = &mut self.drawer {
-                    drawer.screenshot_prompt = false;
-                }
-                if let Some(popover) = &mut self.spatial_popover {
+                if let Some(popover) = &mut self.popover {
                     popover.screenshot_prompt = false;
                 }
                 self.send(Command::Screenshot { target });
-                let close_pop = self.close_spatial_popover();
-                close_pop.chain(self.update(Message::CloseDrawer))
+                let close_pop = self.close_popover();
+                close_pop.chain(self.update(Message::CloseLauncher))
             }
             Message::Settings => {
                 spawn(&settings_command(&self.options.config));
-                let close_pop = self.close_spatial_popover();
-                close_pop.chain(self.update(Message::CloseDrawer))
+                let close_pop = self.close_popover();
+                close_pop.chain(self.update(Message::CloseLauncher))
             }
             Message::NoticeDismiss(id) => self.dismiss_notice(id),
             Message::NoticeOpen(id) => self.open_notice(id),
@@ -3455,153 +2590,61 @@ impl Dock {
                 }
                 self.sync_toasts()
             }
-            Message::SpatialPopoverToggle(screen, kind) => {
-                self.toggle_spatial_popover(screen, kind)
-            }
-            Message::CloseSpatialPopover => self.close_spatial_popover(),
-            Message::SpatialQuery(target, query) => {
-                match target {
-                    None => {
-                        if let Some(drawer) = &mut self.drawer {
-                            drawer.query = query;
-                            drawer.page = 0;
-                        }
-                    }
-                    Some(screen) => {
-                        if let Some(home) = self
-                            .spatial_homes
-                            .iter_mut()
-                            .find(|home| home.screen == screen)
-                        {
-                            home.query = query;
-                            home.page = 0;
-                        }
-                    }
+            Message::PopoverToggle(screen, kind) => self.toggle_popover(screen, kind),
+            Message::ClosePopover => self.close_popover(),
+            Message::Query(target, query) => {
+                if let Some((text, page)) = self.search_of(target) {
+                    *text = query;
+                    *page = 0;
                 }
                 Task::none()
             }
-            Message::SpatialPage(target, page) => {
-                let (screen, query, surface) = match target {
-                    None => match &self.drawer {
-                        Some(drawer) => (drawer.screen, drawer.query.as_str(), drawer.surface),
-                        None => return Task::none(),
-                    },
-                    Some(screen) => {
-                        match self.spatial_homes.iter().find(|home| home.screen == screen) {
-                            Some(home) => (screen, home.query.as_str(), home.surface),
-                            None => return Task::none(),
-                        }
-                    }
+            Message::Page(target, page) => {
+                let Some((screen, query, _, surface)) = self.grid_of(target) else {
+                    return Task::none();
                 };
-                let count = crate::model::spatial::filter_apps(&self.apps, query).len();
-                let size = self.spatial_page_size(screen, surface);
-                let pages = drawer::page_count(count, size);
-                let clamped = page.min(pages - 1);
-                match target {
-                    None => {
-                        if let Some(drawer) = &mut self.drawer {
-                            drawer.page = clamped;
-                        }
-                    }
-                    Some(screen) => {
-                        if let Some(home) = self
-                            .spatial_homes
-                            .iter_mut()
-                            .find(|home| home.screen == screen)
-                        {
-                            home.page = clamped;
-                        }
-                    }
+                let page = self.clamped_page(screen, &query, page, surface);
+                if let Some((_, shown)) = self.search_of(target) {
+                    *shown = page;
                 }
                 Task::none()
             }
-            Message::SpatialCardPage(card, page) => {
+            Message::CardPage(card, page) => {
                 match card {
-                    crate::ui::spatial::cards::CardKind::Games => self.games_page = page,
-                    crate::ui::spatial::cards::CardKind::Calendar => self.calendar_page = page,
+                    crate::ui::cards::CardKind::Games => self.games_page = page,
+                    crate::ui::cards::CardKind::Calendar => self.calendar_page = page,
                 }
                 self.editing_game = None;
                 Task::none()
             }
-            Message::SpatialTurnPage(target, forward) => {
-                let (screen, query, current, surface) = match target {
-                    None => match &self.drawer {
-                        Some(drawer) => (
-                            drawer.screen,
-                            drawer.query.as_str(),
-                            drawer.page,
-                            drawer.surface,
-                        ),
-                        None => return Task::none(),
-                    },
-                    Some(screen) => {
-                        match self.spatial_homes.iter().find(|home| home.screen == screen) {
-                            Some(home) => (screen, home.query.as_str(), home.page, home.surface),
-                            None => return Task::none(),
-                        }
-                    }
+            Message::TurnPage(target, forward) => {
+                let Some((screen, query, current, surface)) = self.grid_of(target) else {
+                    return Task::none();
                 };
-                let count = crate::model::spatial::filter_apps(&self.apps, query).len();
-                let size = self.spatial_page_size(screen, surface);
-                let next = drawer::turn_page(current, count, size, forward);
-                match target {
-                    None => {
-                        if let Some(drawer) = &mut self.drawer {
-                            drawer.page = next;
-                        }
-                    }
-                    Some(screen) => {
-                        if let Some(home) = self
-                            .spatial_homes
-                            .iter_mut()
-                            .find(|home| home.screen == screen)
-                        {
-                            home.page = next;
-                        }
-                    }
+                let count = launcher::filter_apps(&self.apps, &query).len();
+                let size = self.page_size_on(screen, surface);
+                let next = launcher::turn_page(current, count, size, forward);
+                if let Some((_, shown)) = self.search_of(target) {
+                    *shown = next;
                 }
                 Task::none()
             }
-            Message::SpatialSubmit(target) => {
-                let (screen, query) = match target {
-                    None => match &self.drawer {
-                        Some(drawer) => (drawer.screen, drawer.query.clone()),
-                        None => return Task::none(),
-                    },
-                    Some(screen) => {
-                        match self.spatial_homes.iter().find(|home| home.screen == screen) {
-                            Some(home) => (screen, home.query.clone()),
-                            None => return Task::none(),
-                        }
-                    }
-                };
-                let filtered = crate::model::spatial::filter_apps(&self.apps, &query);
-                let Some(first) = filtered.first() else {
+            Message::Submit(target) => {
+                let Some((screen, query, ..)) = self.grid_of(target) else {
                     return Task::none();
                 };
-                let app_id = first.id.clone();
-                // Clear search field after launching.
-                match target {
-                    None => {
-                        if let Some(drawer) = &mut self.drawer {
-                            drawer.query.clear();
-                            drawer.page = 0;
-                        }
-                    }
-                    Some(screen) => {
-                        if let Some(home) = self
-                            .spatial_homes
-                            .iter_mut()
-                            .find(|home| home.screen == screen)
-                        {
-                            home.query.clear();
-                            home.page = 0;
-                        }
-                    }
+                let found = launcher::filter_apps(&self.apps, &query);
+                let Some(app_id) = found.first().map(|app| app.id.clone()) else {
+                    return Task::none();
+                };
+                // The search is emptied once the application is started.
+                if let Some((text, page)) = self.search_of(target) {
+                    text.clear();
+                    *page = 0;
                 }
-                self.update(Message::SpatialLaunchApp(screen, app_id))
+                self.update(Message::LaunchApp(screen, app_id))
             }
-            Message::SpatialLaunchApp(screen, key) => {
+            Message::LaunchApp(screen, key) => {
                 let identity = self.identify(&key);
                 self.notify.mark_app_read(&identity.names);
                 let existing = self.snapshot.windows.iter().find(|window| {
@@ -3624,23 +2667,19 @@ impl Dock {
                         apps: identity.names.clone(),
                         screen,
                     });
-                    if let Some(command) = &identity.command {
-                        spawn(command);
-                        self.launched(&identity.key);
-                    } else {
-                        warn!(name = identity.name, "no command known to start this");
+                    match &identity.command {
+                        Some(command) => spawn(command),
+                        None => warn!(name = identity.name, "no command known to start this"),
                     }
                 }
-                let close_pop = self.close_spatial_popover();
-                close_pop.chain(self.update(Message::CloseDrawer))
+                let close_pop = self.close_popover();
+                close_pop.chain(self.update(Message::CloseLauncher))
             }
-            Message::SpatialAppMenu(surface_id, _screen, key) => {
+            Message::AppMenu(surface_id, _screen, key) => {
                 let Some(entry) = self.entry_for_menu(surface_id, &key) else {
                     return Task::none();
                 };
-                let mut menu = bar::menu(&entry, &self.present_screens());
-                menu.actions
-                    .retain(|action| !matches!(action, MenuAction::Forget));
+                let menu = bar::menu(&entry, &self.present_screens());
                 let size = (ui::menu::WIDTH, ui::menu::height(&menu));
                 let anchor = (200, 320, 1, 1);
                 let settings = IcedNewPopupSettings::new(surface_id, size, anchor)
@@ -3648,7 +2687,7 @@ impl Dock {
                     .gravity(PopupGravity::BottomRight);
                 let close = self.close_menu().chain(self.close_tray_menu());
                 let entry_key = entry.identity.key.clone();
-                let open = self.open_popup(PendingPopup::SpatialApp {
+                let open = self.open_popup(PendingPopup::App {
                     settings,
                     surface_id,
                     key: entry_key,
@@ -3662,7 +2701,7 @@ impl Dock {
             }
             Message::GameNoteEdit(key, current) => {
                 self.editing_game = Some((key, current));
-                operation::focus(ui::spatial::cards::GAME_NOTE_INPUT)
+                operation::focus(ui::cards::GAME_NOTE_INPUT)
             }
             Message::GameNoteDraft(text) => {
                 if let Some((_, draft)) = &mut self.editing_game {
@@ -3683,7 +2722,7 @@ impl Dock {
                 self.editing_game = None;
                 Task::none()
             }
-            Message::SpatialLaunchGame(key) => {
+            Message::LaunchGame(key) => {
                 let games = self.widgets.started_games(
                     &self.games,
                     &self.playtimes,
@@ -3701,8 +2740,8 @@ impl Dock {
                         spawn(command);
                     }
                 }
-                let close_pop = self.close_spatial_popover();
-                close_pop.chain(self.update(Message::CloseDrawer))
+                let close_pop = self.close_popover();
+                close_pop.chain(self.update(Message::CloseLauncher))
             }
             Message::RefreshDailyTasks => self.fetch_daily_tasks(),
             Message::DailyTasksLoaded(seq, result) => {
@@ -3752,8 +2791,8 @@ impl Dock {
                 if let Err(error) = std::process::Command::new("xdg-open").arg(&url).spawn() {
                     warn!(%url, %error, "failed to open URL");
                 }
-                let close_pop = self.close_spatial_popover();
-                close_pop.chain(self.update(Message::CloseDrawer))
+                let close_pop = self.close_popover();
+                close_pop.chain(self.update(Message::CloseLauncher))
             }
             Message::OpenSyncthing => {
                 if let Some(url) = self.syncthing.web_url.clone() {
@@ -3763,6 +2802,40 @@ impl Dock {
             }
             // The messages added for the layer shell are handled by it.
             _ => Task::none(),
+        }
+    }
+
+    /// The search and the page of a launcher: the one over a window
+    /// (`None`), or the one always there on a screen.
+    fn search_of(&mut self, target: Option<OutputRole>) -> Option<(&mut String, &mut usize)> {
+        match target {
+            None => self
+                .launcher
+                .as_mut()
+                .map(|open| (&mut open.query, &mut open.page)),
+            Some(screen) => self
+                .homes
+                .iter_mut()
+                .find(|home| home.screen == screen)
+                .map(|home| (&mut home.query, &mut home.page)),
+        }
+    }
+
+    /// The screen, search, page and size of a launcher.
+    fn grid_of(
+        &self,
+        target: Option<OutputRole>,
+    ) -> Option<(OutputRole, String, usize, Option<Size>)> {
+        match target {
+            None => self
+                .launcher
+                .as_ref()
+                .map(|open| (open.screen, open.query.clone(), open.page, open.surface)),
+            Some(screen) => self
+                .homes
+                .iter()
+                .find(|home| home.screen == screen)
+                .map(|home| (screen, home.query.clone(), home.page, home.surface)),
         }
     }
 
@@ -3779,7 +2852,7 @@ impl Dock {
                 Task::none()
             }
             compositor::Update::Event(Event::ToggleLauncher { screen }) => {
-                self.toggle_drawer(screen)
+                self.toggle_launcher(screen)
             }
             compositor::Update::Event(Event::ConfigChanged) => self.reload_config(),
             compositor::Update::Event(Event::Brightness { up }) => {
@@ -3811,32 +2884,32 @@ impl Dock {
                         self.notify.mark_app_read(&names);
                     }
                 }
-                // The screens are known: a lone one gets its dock.
+                // The screens are known: each gets its bar.
                 let stale = self.drop_stale_bars();
-                let show = Task::batch([stale, self.show_bars(), self.sync_spatial_homes()]);
+                let show = Task::batch([stale, self.show_bars(), self.sync_homes()]);
                 self.rebuild_entries();
                 // A game took the screen of the launcher: the launcher goes.
-                let screen = self.drawer.as_ref().map(|drawer| drawer.screen);
+                let screen = self.launcher.as_ref().map(|open| open.screen);
                 let held = screen.and_then(|role| self.screen(role));
                 let elsewhere = !self.every_screen_held();
                 let close = if held.is_some_and(|screen| screen.anchored) && elsewhere {
-                    self.update(Message::CloseDrawer)
+                    self.update(Message::CloseLauncher)
                 } else {
                     Task::none()
                 };
                 let pop_held = self
-                    .spatial_popover
+                    .popover
                     .as_ref()
                     .and_then(|p| self.screen(p.screen))
                     .is_some_and(|s| s.anchored);
                 let close_pop = if pop_held && elsewhere {
-                    self.close_spatial_popover()
+                    self.close_popover()
                 } else {
                     Task::none()
                 };
                 let icons = self.follow_icon_style();
                 let toasts = self.sync_toasts();
-                Task::batch([close, close_pop, show, self.fit_bars(), icons, toasts])
+                Task::batch([close, close_pop, show, icons, toasts])
             }
         }
     }
@@ -3890,19 +2963,13 @@ impl Dock {
             backend::Update::Brightness(level) => self.brightness = level,
             backend::Update::Battery(now) => {
                 let before = std::mem::replace(&mut self.battery, now);
-                // The bar grows or shrinks by the line of the battery.
-                let mut tasks = vec![self.fit_bars()];
                 if let Some(alert) = now.and_then(|now| battery::alert(before, now)) {
-                    tasks.push(self.warn_battery(alert));
+                    return self.warn_battery(alert);
                 }
-                return Task::batch(tasks);
             }
             backend::Update::Syncthing(syncthing) => self.syncthing = syncthing,
             backend::Update::Installed(installed) => return self.read_installed(installed),
-            backend::Update::Tray(items) => {
-                self.tray = items;
-                return self.fit_bars();
-            }
+            backend::Update::Tray(items) => self.tray = items,
             backend::Update::Notify(notice) => {
                 self.notify.user_dnd = self.do_not_disturb;
                 let bars = self.notify_bars();
@@ -3932,48 +2999,22 @@ impl Dock {
             if self.editing_game.is_some() {
                 return self.update(Message::GameNoteCancel);
             }
-            if let Some(popover) = &self.spatial_popover {
+            if let Some(popover) = &self.popover {
                 if popover.confirm.is_some() {
                     return self.update(Message::Confirm(false));
                 }
-                return self.update(Message::CloseSpatialPopover);
+                return self.update(Message::ClosePopover);
             }
         }
-        let Some(open) = &self.drawer else {
+        if self.launcher.is_none() {
             return Task::none();
-        };
-        let step = match named {
-            Named::Escape if open.confirm.is_some() => return self.update(Message::Confirm(false)),
-            Named::Escape => return self.update(Message::CloseDrawer),
-            Named::PageDown if self.is_spatial() => {
-                return self.update(Message::SpatialTurnPage(None, true));
-            }
-            Named::PageUp if self.is_spatial() => {
-                return self.update(Message::SpatialTurnPage(None, false));
-            }
-            Named::PageDown => return self.update(Message::TurnPage(true)),
-            Named::PageUp => return self.update(Message::TurnPage(false)),
-            Named::ArrowLeft => Step::Left,
-            Named::ArrowRight => Step::Right,
-            Named::ArrowUp => Step::Up,
-            Named::ArrowDown => Step::Down,
-            _ => return Task::none(),
-        };
-        let (count, columns) = if open.query.trim().is_empty() {
-            let pinned = self.pinned_in_drawer();
-            let page = drawer::page(&self.apps, open.page, open.page_size(pinned));
-            (page.len(), open.app_columns(pinned))
-        } else {
-            let shown = open.results_shown();
-            (
-                self.hits(&open.query).len().min(shown),
-                open.result_columns(),
-            )
-        };
-        if let Some(open) = &mut self.drawer {
-            open.selected = drawer::step(open.selected, count, columns, step);
         }
-        Task::none()
+        match named {
+            Named::Escape => self.update(Message::CloseLauncher),
+            Named::PageDown => self.update(Message::TurnPage(None, true)),
+            Named::PageUp => self.update(Message::TurnPage(None, false)),
+            _ => Task::none(),
+        }
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
@@ -3982,9 +3023,8 @@ impl Dock {
             window::close_events().map(Message::Closed),
         ];
         // The clock; with the mixer open, the made-up levels move faster.
-        let simulated_levels = !self.options.is_real(Backend::Audio)
-            && (self.drawer.as_ref().is_some_and(Drawer::mixer_shown)
-                || self.spatial_popover.as_ref().is_some_and(|p| p.mixer));
+        let simulated_levels =
+            !self.options.is_real(Backend::Audio) && self.popover.as_ref().is_some_and(|p| p.mixer);
         // Otherwise once a minute, when the minute shown changes: each tick
         // redraws every surface of the dock.
         if simulated_levels {
@@ -4006,13 +3046,9 @@ impl Dock {
             subscriptions
                 .push(iced::time::every(until(now, deadline)).map(|_| Message::ExpireToasts));
         }
-
-        if self.animating(Instant::now()) {
-            subscriptions.push(window::frames().map(Message::Frame));
-        }
-        if self.drawer.is_some() || self.spatial_popover.is_some() || self.editing_game.is_some() {
+        if self.launcher.is_some() || self.popover.is_some() || self.editing_game.is_some() {
             // Every key, the ones the search field used too: Escape closes
-            // the drawer even while typing.
+            // the launcher even while typing.
             subscriptions.push(iced::event::listen_with(|event, _, _| match event {
                 iced::Event::Keyboard(event) => Some(Message::Key(event)),
                 _ => None,
@@ -4055,10 +3091,7 @@ impl Dock {
     pub fn view(&self, id: window::Id) -> Element<'_, Message> {
         let palette = self.palette();
         if let Some(bar) = self.bar(id) {
-            if self.is_spatial() {
-                return ui::spatial::bar::view(self, bar, palette);
-            }
-            return ui::bar::view(self, bar);
+            return ui::sidebar::view(self, bar, palette);
         }
         if let Some((_, parent, key, cached)) = self.menu.as_ref().filter(|(menu, ..)| *menu == id)
         {
@@ -4076,40 +3109,32 @@ impl Dock {
                 return ui::tray_menu::view(self, item);
             }
         }
-        if let Some(popover) = self
-            .spatial_popover
-            .as_ref()
-            .filter(|popover| popover.id == id)
-        {
-            return ui::spatial::controls::view(self, popover, palette);
+        if let Some(popover) = self.popover.as_ref().filter(|popover| popover.id == id) {
+            return ui::popover::view(self, popover, palette);
         }
-        if let Some(home) = self.spatial_homes.iter().find(|home| home.id == id) {
-            return ui::spatial::launcher::view(
+        if let Some(home) = self.homes.iter().find(|home| home.id == id) {
+            return ui::launcher::view(
                 self,
                 home.id,
                 home.screen,
                 &home.query,
                 home.page,
                 home.surface,
-                ui::spatial::launcher::LauncherMode::Home,
+                ui::launcher::LauncherMode::Home,
                 palette,
             );
         }
-        let drawers = self.drawer.iter().chain(&self.leaving);
-        if let Some(drawer) = drawers.into_iter().find(|drawer| drawer.id == id) {
-            if self.is_spatial() {
-                return ui::spatial::launcher::view(
-                    self,
-                    drawer.id,
-                    drawer.screen,
-                    &drawer.query,
-                    drawer.page,
-                    drawer.surface,
-                    ui::spatial::launcher::LauncherMode::Overlay,
-                    palette,
-                );
-            }
-            return ui::drawer::view(self, drawer);
+        if let Some(open) = self.launcher.as_ref().filter(|open| open.id == id) {
+            return ui::launcher::view(
+                self,
+                open.id,
+                open.screen,
+                &open.query,
+                open.page,
+                open.surface,
+                ui::launcher::LauncherMode::Overlay,
+                palette,
+            );
         }
         if let Some(surface) = self.toasts.as_ref().filter(|surface| surface.id == id) {
             return ui::toasts::view(self, surface);
@@ -4131,30 +3156,20 @@ impl Dock {
     }
 }
 
-/// How far a bar should be unfolded: an upright bar unfolds under the
-/// pointer, a lying one shows a label above the icon instead.
-/// What else than its name an application is found by in the drawer: what
-/// kind of application it is, and its keywords.
-fn search_terms(app: &App) -> Vec<&str> {
-    let kind = app.generic_name.as_deref().into_iter();
-    kind.chain(app.keywords.iter().map(String::as_str))
-        .collect()
-}
-
-fn unfold_target(bar: &BarState) -> f32 {
-    if bar.hovered && matches!(bar.orientation, Orientation::Vertical(_)) {
-        1.0
-    } else {
-        0.0
+/// Where a menu of a side bar opens: beside the bar, away from its edge.
+fn popup_placement(side: Side) -> (PopupAnchor, PopupGravity) {
+    match side {
+        Side::Left => (PopupAnchor::TopRight, PopupGravity::BottomRight),
+        Side::Right => (PopupAnchor::TopLeft, PopupGravity::BottomLeft),
     }
 }
 
-/// The applications of the drawer, from A to Z. Steam writes a desktop
+/// The applications of the launcher, from A to Z. Steam writes a desktop
 /// file for each game: those are listed with the games, not here.
-fn drawer_apps(catalog: &Catalog) -> Vec<App> {
+fn launcher_apps(catalog: &Catalog) -> Vec<App> {
     let mut apps = catalog.apps().to_vec();
     apps.retain(|app| steam::game_of_command(&app.command).is_none());
-    drawer::sort_by_name(&mut apps, |app| &app.name);
+    launcher::sort_by_name(&mut apps, |app| &app.name);
     apps
 }
 

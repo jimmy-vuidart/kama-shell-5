@@ -1,7 +1,8 @@
 //! Panels of the shell: surfaces that clients pin to a screen with the
-//! layer-shell protocol (the dock, its drawer). A panel is not a window: no
-//! title bar, no slot, no habit. It may keep an edge of its screen for
-//! itself, and take the keyboard while it needs it.
+//! layer-shell protocol (the side bars of the dock, its launchers). A panel
+//! is not a window: no title bar, never covering its screen as a window.
+//! It may keep an edge of its screen for itself, and take the keyboard
+//! while it needs it.
 
 use coquille_ipc::GlassShape;
 use coquille_model::{Insets, OutputId, OutputRole, Rect, Size};
@@ -17,19 +18,19 @@ use crate::state::State;
 
 /// The namespace of the bar of the dock.
 const BAR: &str = "coquille-dock";
-/// The launcher of the dock, which moves by itself.
-const DRAWER: &str = "coquille-drawer";
-/// The permanent spatial home panel on empty screens.
+/// The launcher of the dock, opened over the window of a screen.
+const LAUNCHER: &str = "coquille-launcher";
+/// The launcher always there on a screen without window.
 const HOME: &str = "coquille-home";
 /// The controls popover panel.
 const CONTROLS: &str = "coquille-controls";
 
-/// How a panel comes in: from the one edge it holds on to; in place when
-/// it holds them all (the drawer, which draws a copy of the bar where the
-/// bar is); else from the side of the bar of the dock, `bar`
-/// (notifications, in a corner). A panel held by no edge grows in place.
+/// How a panel comes in: the launchers show at once; the control center
+/// fades in; any other panel comes from the one edge it holds on to, else
+/// from the side of the bar of the dock, `bar` (notifications, in a
+/// corner). A panel held by no edge grows in place.
 pub fn arrival_of(surface: &LayerSurface, bar: Option<Rect>, screen: Size) -> Arrival {
-    if surface.namespace() == DRAWER || surface.namespace() == HOME {
+    if surface.namespace() == LAUNCHER || surface.namespace() == HOME {
         return Arrival::Own;
     }
     if surface.namespace() == CONTROLS {
@@ -86,7 +87,7 @@ pub enum Ask {
     Never,
     /// It takes it when the user clicks on it.
     OnDemand,
-    /// It has it for as long as it is shown (the drawer and its search).
+    /// It has it for as long as it is shown (the launcher and its search).
     Exclusive,
 }
 
@@ -134,11 +135,11 @@ pub struct ShownPanel<'a> {
 
 /// The panels that come over a game when games hold every screen: the
 /// launcher of the dock, the controls popover, the password asked by polkit.
-const OVER_GAME: [&str; 3] = ["coquille-drawer", "coquille-controls", "coquille-polkit"];
+const OVER_GAME: [&str; 3] = [LAUNCHER, CONTROLS, "coquille-polkit"];
 
 impl State {
     /// The panels shown, topmost first. A screen held by a game shows none,
-    /// unless games hold every screen (a laptop) and the drawer (or a
+    /// unless games hold every screen (a laptop) and the launcher (or a
     /// password asked by polkit) is open on it: with nowhere else to go, it
     /// comes over the game.
     pub fn panels(&self) -> Vec<Panel> {
@@ -219,8 +220,8 @@ impl State {
         screen.is_some_and(|screen| screen.anchored().is_some())
     }
 
-    /// Finds the spatial home panel (`coquille-home`) mapped on `Layer::Bottom`
-    /// for `role`, if any.
+    /// Finds the launcher always there (`coquille-home`) mapped on
+    /// `Layer::Bottom` for `role`, if any.
     pub fn home_panel_on(&self, role: OutputRole) -> Option<LayerSurface> {
         self.outputs.iter().find_map(|screen| {
             let info = self.shell.screen(screen.id)?;

@@ -1,6 +1,6 @@
 [package]
 name = "coquille-dock"
-description = "The dock of the coquille shell: bar, application drawer, control center, mixer."
+description = "The dock of the coquille shell: side bars, launcher, control center, mixer."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

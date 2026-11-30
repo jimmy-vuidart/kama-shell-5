@@ -40,7 +40,7 @@ pub struct Theme {
     pub kind: ThemeKind,
     /// Behind every window.
     pub backdrop: Rgba,
-    /// Window background, visible where a client does not fill its slot.
+    /// Window background, visible where a client does not fill its frame.
     pub surface: Rgba,
     pub titlebar: Rgba,
     /// Hairline under the title bar.
