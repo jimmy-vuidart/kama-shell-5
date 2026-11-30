@@ -8,12 +8,11 @@
 
 ## Constat
 
-Les raccourcis (`shortcuts.rs`) ne savent pas fermer une fenêtre. Depuis les
-capsules, toute fenêtre rangée ou maximisée a un bouton « fermer » ; une
-fenêtre flottante a celui de sa barre, ou de la barre qu'elle dessine. Reste
-une fenêtre flottante **sans aucune barre** (une appli X11 qui refuse la
-décoration sans en dessiner) : seul le menu du dock (« Fermer la fenêtre »)
-la ferme.
+Les raccourcis (`shortcuts.rs`) ne savent pas fermer une fenêtre. Toute
+fenêtre a le bouton « fermer » de sa barre de titre, ou de la barre qu'elle
+dessine. Reste une fenêtre **sans aucune barre** (une appli X11 qui refuse
+la décoration sans en dessiner) : seuls le menu de la barre latérale
+(« Fermer la fenêtre ») et le clic milieu sur son icône la ferment.
 
 Reporté de la phase 4.
 

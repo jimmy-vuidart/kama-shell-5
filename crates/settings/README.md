@@ -1,7 +1,7 @@
 # coquille-settings
 
 L'écran « Paramètres » de coquille : une fenêtre ordinaire (pas un panneau),
-que le compositeur ouvre, range et mémorise comme n'importe quelle appli.
+que le compositeur ouvre sur tout son écran comme n'importe quelle appli.
 
 Elle règle `~/.config/coquille/config.toml`. Chaque changement est **écrit
 aussitôt**, puis le compositeur relit le fichier, applique ce qui peut
@@ -11,7 +11,7 @@ changer en cours de session et prévient le dock : il n'y a pas de bouton
 ## Lancer
 
 Dans coquille, par le bouton aux curseurs du centre de contrôle du dock (à
-côté de la déconnexion), ou depuis le tiroir une fois installé.
+côté de la déconnexion), ou depuis le lanceur une fois installé.
 
 À la main, en imbriqué, sur un fichier d'essai :
 
@@ -39,15 +39,15 @@ Sans `--config`, les trois programmes lisent et écrivent le vrai fichier.
 | Page | Réglages | Prend effet |
 |---|---|---|
 | Apparence | thème clair, sombre ou or métallique, couleur d'accent (celle du thème, huit pastilles, ou `#rrggbb` saisi ; grisée en or, qui impose la sienne) | aussitôt |
+| | côté de la barre latérale de chaque écran : à gauche ou à droite | aussitôt |
 | Fond d'écran | définition du fond « verre » des écrans 16:9 (automatique, 1080p, 4K), mode d'affichage, image personnalisée (rétablir le fond par défaut) | aussitôt |
 | Écrans | connecteur de chaque écran | aussitôt |
-| | disposition de chaque écran : plein écran, 2 colonnes, 3 colonnes, maître / esclave | aussitôt |
-| | dock de chaque écran : à gauche, à droite, en bas, aucun (un écran seul a le sien tant que le fichier ne dit rien) | aussitôt |
 | | mise à l'échelle de chaque écran, de 100 % à 300 % par pas de 25 % | aussitôt (applis X11 : **au prochain démarrage**) |
 | Mode jeu | affichage direct, fréquence variable | aussitôt |
 | Souris et pavé | vitesse du pointeur, profil d'accélération, défilement naturel, inversion des boutons | aussitôt |
 | | pavé tactile (s'il y en a un, ou hors de coquille) : toucher pour cliquer, toucher puis glisser, clic droit à deux doigts ou dans le coin, défilement naturel, coupure pendant la frappe, vitesse | aussitôt |
 | Raccourcis clavier | raccourcis clavier et gestes du shell | lecture seule |
+| Services externes | clés d'accès des cartes « Vie quotidienne » (Kama-Home) et « Tâches des projets » (Kama-Foundry) du lanceur | aussitôt |
 | Système | disposition et variante du clavier, terminal | aussitôt |
 | | applications X11 (XWayland) | **au prochain démarrage** |
 
@@ -59,8 +59,8 @@ Sans `--config`, les trois programmes lisent et écrivent le vrai fichier.
   connecteurs : la liste est remplacée par « Écrans simulés ».
 - Lancée hors de coquille (pas de `COQUILLE_SOCKET`), la fenêtre règle le
   fichier ; tout s'applique au prochain démarrage.
-- Les favoris du dock, les épinglées et la taille du lanceur ne sont pas
-  ici : ils se règlent à la souris, dans le dock.
+- Les favoris ne sont pas ici : ils se règlent à la souris, dans la barre
+  latérale.
 
 ## Le fichier
 

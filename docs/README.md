@@ -8,10 +8,9 @@ Tout le reste est ici. **Le code fait foi** : un document qui le contredit est
 
 | Fichier | Contenu |
 |---|---|
-| [`conception/specification.md`](conception/specification.md) | Usages, modèle « Centre + compagnons », dispositions, règles de placement, mode jeu, souris, apparence |
-| [`conception/capsules.md`](conception/capsules.md) | Les capsules au-dessus des emplacements |
-| [`conception/dock.md`](conception/dock.md) | Le dock, le tiroir, le centre de contrôle |
-| [`maquettes/`](maquettes/README.md) | Maquettes et captures de référence, et ce qui n'y est plus vrai |
+| [`conception/specification.md`](conception/specification.md) | Usages, fenêtres et dialogues, changer d'écran, mode jeu, souris, apparence |
+| [`conception/dock.md`](conception/dock.md) | La barre latérale, le lanceur, les popovers, le mixeur, les notifications |
+| [`maquettes/`](maquettes/README.md) | Images de référence des matières |
 | [`nouveau_design/`](nouveau_design/) | **Futur thème, en préparation** : prototypes HTML et spécification (thèmes Hyperdrive et Or Métallique). Ne s'applique pas tant qu'on n'a pas commencé ce chantier |
 
 ## Pourquoi le code est comme il est

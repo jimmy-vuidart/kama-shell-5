@@ -9,7 +9,7 @@
 ## Constat
 
 Le compositeur ne laisse aucun programme lire ce qu'il affiche. La capture
-d'écran du tiroir (`screenshot.rs`) se fait à l'intérieur du compositeur et
+d'écran du centre de contrôle (`screenshot.rs`) se fait à l'intérieur du compositeur et
 écrit un fichier ; aucun protocole de capture n'est offert (ni
 `ext-image-copy-capture-v1`, ni `wlr-screencopy`).
 
@@ -70,7 +70,7 @@ pleine cadence).
    ni le VRR. Copier le tampon du jeu tel quel quand il est seul à l'écran
    plutôt que forcer la composition, et ne pas faire remonter la fréquence
    (une capture n'est pas une image affichée).
-4. Une fenêtre capturée mais cachée (onglet non affiché, réduite, derrière
+4. Une fenêtre capturée mais cachée (derrière la fenêtre affichée, réduite, derrière
    un jeu) : la rendre hors écran, et lui envoyer ses « frame callbacks »
    (ticket 02), sinon son flux se fige.
 

@@ -17,8 +17,7 @@ Source : `specification_design_coquille.md` (§2.2 jetons, §3 brillance,
 - Les **matières** du design : couleurs, verre fumé, liserés or, brillance
   spéculaire qui suit la souris, surfaces actives en or brossé avec texte
   sombre, fond d'écran obsidienne.
-- **Hors périmètre** : la §5 de la spec (barre latérale avec horloge,
-  tableau de bord, capsule scindée, popovers, suppression du bloc IA), car
+- **Hors périmètre** : la §5 de la spec (ses dispositions), car
   la règle cardinale l'interdit : une refonte change les matières, jamais
   les dispositions. Le thème `hyperdrive` est hors périmètre aussi, mais la
   structure prévue ci-dessous l'accueillera sans refonte.
@@ -41,7 +40,7 @@ Source : `specification_design_coquille.md` (§2.2 jetons, §3 brillance,
 | halo `--bloom-color` en dégradé radial | omis (ou dégradé linéaire vertical s'il manque à l'œil) | iced n'a pas de dégradé radial ; à 0,032 d'alpha, on le voit à peine |
 | stries du métal brossé (`repeating-linear-gradient` à 0,028) | omises : seul le dégradé 135° `#b5852a → #cf9f3e → #b5852a` reste | iced n'a pas de dégradé répété ; invisible à cet alpha |
 | liseré de 2 px arrondi par `overflow: hidden` | liseré en retrait du rayon à chaque bout | iced ne rogne pas un enfant à un rectangle arrondi ; les bouts sont en `border-dim`, la différence ne se voit pas |
-| brillance qui suit la souris sur les barres de titre et les capsules | brillance fixe à 24 % | elles sont peintes par tiny-skia en pixmap : repeindre à chaque mouvement coûterait trop cher |
+| brillance qui suit la souris sur les barres de titre | brillance fixe à 24 % | elles sont peintes par tiny-skia en pixmap : repeindre à chaque mouvement coûterait trop cher |
 | orbes animés (24 s, 30 s, 27 s) | fond d'écran fixe | une animation continue redessine l'écran sans fin, à l'opposé du travail de performance (et du jeu) |
 | JS `requestAnimationFrame` avec `LERP = 0.16` par image | même lissage, rapporté au temps (`1 - 0.84^(dt·60)`) | sinon il irait 2,4 fois plus vite à 144 Hz qu'à 60 Hz |
 
@@ -210,14 +209,14 @@ dessine les couches de la §3.2 par-dessus. Il ne fait rien si
 ### 4. Application dans les programmes iced
 
 - **dock** :
-  - `panel` : tiroir, centre de contrôle, mixeur, menus (`glass_strong`),
+  - `panel` : centre de contrôle, mixeur, menus (`glass_strong`),
     menu de la zone de notification, OSD ;
   - `section` : cartes de notifications (toasts et historique), blocs du
     centre de contrôle ;
   - `button` ou `active` : tuiles et boutons ;
-  - mode spatial (`ui/spatial/`) : mêmes règles.
+  - lanceur et ses cartes : mêmes règles.
 
-  La barre et les toasts sont en verre liquide : voir l'étape 5.
+  La barre latérale et les toasts sont en verre liquide : voir l'étape 5.
 - **settings** : panneaux de la fenêtre, cartes en `section`, boutons,
   entrée de navigation choisie en `active`.
 - **files**, **keyring**, **polkit** : boutons et sélection ; panneaux en
@@ -232,9 +231,7 @@ dessine les couches de la §3.2 par-dessus. Il ne fait rien si
    - barre de titre : liseré or de 2 px en haut, dégradé
      `border_dim → border_mid → shine_peak (24 %) → border_mid → border_dim`
      (tiny-skia sait faire les dégradés linéaires) ;
-   - capsule affichée : même liseré ;
-   - sélection du sélecteur Alt+Tab : `active_base` et texte `on_accent` ;
-   - l'anneau d'accent reste uni, 2 px, or.
+   - sélection du sélecteur Alt+Tab : `active_base` et texte `on_accent`.
 3. **Verre liquide** (`glass.frag`, `liquid_uniform`) : nouveaux uniformes
    pour la couleur du spéculaire (`shine_peak`, et `border_mid` sur le
    bord) et sa position horizontale (0–1, 0,24 au repos). En gold, la
@@ -332,7 +329,7 @@ physiques. Le fond est fixe.
 - Imbriqué :
   - `scripts/debug.sh --mock -- --theme gold --screenshot or.png
     --screenshot-delay 3000`, puis relire la capture ;
-  - avec `--debug-input` pour survoler le tiroir, une tuile et une barre de
+  - avec `--debug-input` pour survoler le lanceur, une tuile et une barre de
     titre (la brillance doit avoir glissé) ;
   - `--animation-slowdown` pour voir le retour à 24 % ;
   - mêmes captures en light et dark pour vérifier qu'ils n'ont pas changé.
