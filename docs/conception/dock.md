@@ -29,16 +29,16 @@ mesures (`ui/sidebar.rs`, `model/launcher.rs`).
   - un séparateur, puis la **barre des tâches** : les favoris dans l'ordre
     de la configuration, un séparateur, les autres applications ouvertes sur
     un des écrans, par nom. Marques : barre d'accent contre le bord pour la
-    fenêtre affichée sur cet écran, point plein pour une application ouverte
-    ici, anneau creux pour une application ouverte seulement ailleurs,
+    fenêtre qui a le focus (sur la barre de son écran), point plein pour
+    une application ouverte ici, anneau creux pour une application ouverte seulement ailleurs,
     pastille rouge des non-lus ;
   - la **zone de notification** : icônes SNI et XEmbed, deux par ligne ;
   - une **pilule** en deux : la cloche (avec le nombre de non-lus) ouvre
     les Notifications ; le reste (réseau, son, Syncthing, batterie) ouvre
     le centre de contrôle.
 - **Clic** sur une application : fermée, elle se lance sur cet écran ;
-  ouverte ici, sa fenêtre s'affiche (la suivante quand elle s'affiche
-  déjà, ou le lanceur par-dessus s'il n'y en a qu'une) ; ouverte ailleurs,
+  ouverte ici, sa fenêtre s'affiche et prend le focus (la suivante quand
+  elle l'a déjà, ou le lanceur par-dessus s'il n'y en a qu'une) ; ouverte ailleurs,
   sa fenêtre vient ici. **Clic milieu** : ferme sa dernière fenêtre.
   **Glisser** un favori le déplace dans la liste.
 - **Menu** (clic droit, ~240 px, à côté de la barre) : « OUVRIR SUR »

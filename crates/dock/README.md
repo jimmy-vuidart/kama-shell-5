@@ -9,7 +9,7 @@ fait.
 - **Barre latérale** : une sur chaque écran, sur toute la hauteur, contre le
   bord gauche ou le bord droit (en miroir). En haut, le bouton du lanceur,
   l'heure et la date courte (`VEN 27`) ; puis la barre des tâches (barre
-  d'accent pour la fenêtre affichée sur cet écran, point plein pour une
+  d'accent pour la fenêtre qui a le focus, sur son écran ; point plein pour une
   appli ouverte ici, anneau creux pour une appli ouverte ailleurs, pastille
   des non-lus) ; en bas, la zone de notification (icônes SNI et XEmbed, deux
   par ligne) au-dessus d'une pilule en deux : la **cloche** ouvre les
