@@ -485,11 +485,23 @@ pub fn drag_badge<'a>(app: &'a App, drag: &'a DragState, palette: Palette) -> El
 
 /// Visual indicator shown when dragging files from another application over the window.
 pub fn external_drop_banner<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
-    let dest = app.tabs.active().location.title(app.home.as_deref());
+    let into = |dest: String| {
+        if app.external_move {
+            format!("Déposer ici pour déplacer dans « {dest} »")
+        } else {
+            format!("Déposer ici pour copier dans « {dest} »")
+        }
+    };
+    let message = match &app.external_target {
+        Some(DropTarget::Trash) => "Déposer ici pour mettre à la corbeille".to_owned(),
+        Some(DropTarget::Bookmark) => "Déposer ici pour ajouter aux signets".to_owned(),
+        Some(target @ DropTarget::Directory(_)) => into(target.label()),
+        None => into(app.tabs.active().location.title(app.home.as_deref())),
+    };
     let pill = container(
         row![
             glyph(Glyph::Download, 16.0, palette.accent),
-            text(format!("Déposer ici pour copier dans « {dest} »"))
+            text(message)
                 .size(13)
                 .font(style::SEMIBOLD)
                 .color(palette.text),

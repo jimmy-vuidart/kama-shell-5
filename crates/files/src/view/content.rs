@@ -10,6 +10,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Color, ContentFit, Element, Length, Padding};
 
+use super::drop_zone::drop_zone;
 use crate::app::{App, DropTarget, Message};
 use crate::model::entry::{
     FileCategory, FileEntry, SortBy, ViewMode, format_date, format_entry_size, tilde_path,
@@ -309,17 +310,15 @@ fn list_row<'a>(
         .padding(Padding::from([5.0, 8.0]))
         .style(move |_| style::outlined(bg, border, 8.0));
 
-    let mut area = mouse_area(row_box)
+    let area = mouse_area(row_box)
         .on_press(Message::ClickEntry(entry.path.clone()))
         .on_double_click(Message::DoubleClickEntry(entry.clone()))
         .on_middle_press(Message::MiddleClickEntry(entry.clone()))
         .on_right_press(Message::RightClickEntry(entry));
-    if let Some(dt) = drop_target {
-        area = area
-            .on_enter(Message::DragEnter(dt.clone()))
-            .on_exit(Message::DragExit(dt));
+    match drop_target {
+        Some(dt) => drop_zone(app, dt, area),
+        None => area.into(),
     }
-    area.into()
 }
 
 fn grid_tile<'a>(app: &'a App, entry: FileEntry, palette: Palette) -> Element<'a, Message> {
@@ -379,17 +378,15 @@ fn grid_tile<'a>(app: &'a App, entry: FileEntry, palette: Palette) -> Element<'a
         .align_x(Alignment::Center)
         .style(move |_| style::outlined(bg, border, 10.0));
 
-    let mut area = mouse_area(tile)
+    let area = mouse_area(tile)
         .on_press(Message::ClickEntry(entry.path.clone()))
         .on_double_click(Message::DoubleClickEntry(entry.clone()))
         .on_middle_press(Message::MiddleClickEntry(entry.clone()))
         .on_right_press(Message::RightClickEntry(entry));
-    if let Some(dt) = drop_target {
-        area = area
-            .on_enter(Message::DragEnter(dt.clone()))
-            .on_exit(Message::DragExit(dt));
+    match drop_target {
+        Some(dt) => drop_zone(app, dt, area),
+        None => area.into(),
     }
-    area.into()
 }
 
 fn truncate_chars(s: &str, max: usize) -> String {

@@ -3,6 +3,7 @@
 //! and Grid views, context menus, dialogs, and the XDG FileChooser bar.
 
 mod content;
+pub mod drop_zone;
 mod overlays;
 mod picker_bar;
 mod sidebar;
@@ -42,6 +43,8 @@ pub fn backdrop(palette: Palette, connected: bool) -> Color {
 }
 
 pub fn window(app: &App) -> Element<'_, Message> {
+    // The drop targets of this view register again as they are drawn.
+    app.drop_zones.borrow_mut().clear();
     let palette = app.palette();
     let vrule = container(space().width(1).height(Length::Fill))
         .style(move |_| style::fill(palette.separator, 0.0));

@@ -1,6 +1,7 @@
 //! Elm application state, messages, keyboard/mouse shortcuts, and async task
 //! orchestration for `coquille-files`.
 
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -128,6 +129,8 @@ pub enum Message {
     /// The window's Wayland display, to receive drops from other applications.
     DisplayFound(Option<usize>),
     ExternalDrop(dnd::DropEvent),
+    /// The target under a drag from another application.
+    ExternalTarget(Option<DropTarget>),
 
     // Navigation & tabs
     Navigate(Location),
@@ -265,6 +268,14 @@ pub struct App {
     pub cut_paths: HashSet<PathBuf>,
     pub drag: Option<DragState>,
     pub external_drop_hover: bool,
+    /// Where a drag from another application would drop (the open folder
+    /// when `None`).
+    pub external_target: Option<DropTarget>,
+    /// The compositor chose to move what is dragged from another application.
+    pub external_move: bool,
+    /// Drop targets of the last view, in the order they were drawn (see
+    /// `view::drop_zone`).
+    pub drop_zones: RefCell<Vec<DropTarget>>,
 
     // Portal FileChooser mode
     pub picker: Option<PickerState>,
@@ -353,6 +364,9 @@ impl App {
             cut_paths: HashSet::new(),
             drag: None,
             external_drop_hover: false,
+            external_target: None,
+            external_move: false,
+            drop_zones: RefCell::new(Vec::new()),
             picker,
         };
 
@@ -625,53 +639,8 @@ impl App {
                 let Some(target) = drag.hovered_target else {
                     return Task::none();
                 };
-                match target {
-                    DropTarget::Directory(dest) => {
-                        let is_copy = self.modifiers.control();
-                        let count = drag.paths.len();
-                        let label = DropTarget::Directory(dest.clone()).label();
-                        self.busy_task = Some(if is_copy {
-                            format!("Copie de {count} élément(s) vers {label}…")
-                        } else {
-                            format!("Déplacement de {count} élément(s) vers {label}…")
-                        });
-                        let done = if is_copy {
-                            format!("{count} élément(s) copié(s) dans {label}")
-                        } else {
-                            format!("{count} élément(s) déplacé(s) dans {label}")
-                        };
-                        Task::perform(
-                            ops::transfer_entries(drag.paths, dest, !is_copy),
-                            move |r| Message::OpFinished(done, r.map(|_| ())),
-                        )
-                    }
-                    DropTarget::Trash => {
-                        let count = drag.paths.len();
-                        self.busy_task = Some("Déplacement vers la corbeille…".to_owned());
-                        Task::perform(ops::trash_entries(drag.paths), move |r| {
-                            Message::OpFinished(
-                                format!("{count} élément(s) mis à la corbeille"),
-                                r.map(|_| ()),
-                            )
-                        })
-                    }
-                    DropTarget::Bookmark => {
-                        let dirs: Vec<PathBuf> =
-                            drag.paths.into_iter().filter(|p| p.is_dir()).collect();
-                        if dirs.is_empty() {
-                            return Task::none();
-                        }
-                        Task::perform(
-                            async move {
-                                for d in dirs {
-                                    volumes::add_bookmark(d).await?;
-                                }
-                                Ok(())
-                            },
-                            |r| Message::OpFinished("Signet ajouté".to_owned(), r),
-                        )
-                    }
-                }
+                let is_move = !self.modifiers.control();
+                self.drop_on(target, drag.paths, is_move)
             }
             Message::DisplayFound(display) => {
                 let Some(display) = display else {
@@ -679,38 +648,41 @@ impl App {
                 };
                 Task::run(dnd::listen(display), Message::ExternalDrop)
             }
-            Message::ExternalDrop(dnd::DropEvent::Hovered) => {
+            Message::ExternalDrop(dnd::DropEvent::Hovered { x, y }) => {
                 self.external_drop_hover = true;
+                view::drop_zone::find(self, Point::new(x, y)).map(Message::ExternalTarget)
+            }
+            Message::ExternalDrop(dnd::DropEvent::Action { is_move }) => {
+                self.external_move = is_move;
+                Task::none()
+            }
+            Message::ExternalTarget(target) => {
+                if self.external_drop_hover {
+                    self.external_target = target;
+                }
                 Task::none()
             }
             Message::ExternalDrop(dnd::DropEvent::Left) => {
                 self.external_drop_hover = false;
+                self.external_target = None;
                 Task::none()
             }
             Message::ExternalDrop(dnd::DropEvent::Dropped { paths, is_move }) => {
                 self.external_drop_hover = false;
-                let Some(dest) = self.tabs.active().location.as_dir().map(Path::to_path_buf) else {
+                let target = self.external_target.take().or_else(|| {
+                    let dir = self.tabs.active().location.as_dir()?;
+                    Some(DropTarget::Directory(dir.to_path_buf()))
+                });
+                let Some(target) = target else {
                     return Task::none();
                 };
-                let paths: Vec<PathBuf> = paths
-                    .into_iter()
-                    .filter(|p| p.parent() != Some(dest.as_path()))
-                    .collect();
-                if paths.is_empty() {
-                    return Task::none();
-                }
-                let (busy, done) = if is_move {
-                    (
-                        "Déplacement des fichiers déposés…",
-                        "Déposé dans ce dossier",
-                    )
-                } else {
-                    ("Copie des fichiers déposés…", "Copié dans ce dossier")
-                };
-                self.busy_task = Some(busy.to_owned());
-                Task::perform(ops::transfer_entries(paths, dest, is_move), move |res| {
-                    Message::OpFinished(done.to_owned(), res.map(|_| ()))
-                })
+                debug!(
+                    ?target,
+                    count = paths.len(),
+                    is_move,
+                    "files dropped from another application"
+                );
+                self.drop_on(target, paths, is_move)
             }
 
             Message::Navigate(loc) => {
@@ -1674,9 +1646,69 @@ impl App {
 
     /// Returns whether `target` is currently highlighted as the active drop target.
     pub fn is_drop_hovered(&self, target: &DropTarget) -> bool {
-        self.active_drag()
-            .and_then(|d| d.hovered_target.as_ref())
-            .is_some_and(|t| t == target)
+        let internal = self.active_drag().and_then(|d| d.hovered_target.as_ref());
+        let external = self
+            .external_target
+            .as_ref()
+            .filter(|_| self.external_drop_hover);
+        internal.or(external).is_some_and(|t| t == target)
+    }
+
+    /// Drops `paths` on `target`: into a folder (moved or copied), into
+    /// the Trash, or among the bookmarks.
+    fn drop_on(&mut self, target: DropTarget, paths: Vec<PathBuf>, is_move: bool) -> Task<Message> {
+        match target {
+            DropTarget::Directory(dest) => {
+                // Already there, or into itself: nothing to do.
+                let paths: Vec<PathBuf> = paths
+                    .into_iter()
+                    .filter(|p| p.parent() != Some(dest.as_path()) && !dest.starts_with(p))
+                    .collect();
+                if paths.is_empty() {
+                    return Task::none();
+                }
+                let count = paths.len();
+                let label = DropTarget::Directory(dest.clone()).label();
+                self.busy_task = Some(if is_move {
+                    format!("Déplacement de {count} élément(s) vers {label}…")
+                } else {
+                    format!("Copie de {count} élément(s) vers {label}…")
+                });
+                let done = if is_move {
+                    format!("{count} élément(s) déplacé(s) dans {label}")
+                } else {
+                    format!("{count} élément(s) copié(s) dans {label}")
+                };
+                Task::perform(ops::transfer_entries(paths, dest, is_move), move |r| {
+                    Message::OpFinished(done, r.map(|_| ()))
+                })
+            }
+            DropTarget::Trash => {
+                let count = paths.len();
+                self.busy_task = Some("Déplacement vers la corbeille…".to_owned());
+                Task::perform(ops::trash_entries(paths), move |r| {
+                    Message::OpFinished(
+                        format!("{count} élément(s) mis à la corbeille"),
+                        r.map(|_| ()),
+                    )
+                })
+            }
+            DropTarget::Bookmark => {
+                let dirs: Vec<PathBuf> = paths.into_iter().filter(|p| p.is_dir()).collect();
+                if dirs.is_empty() {
+                    return Task::none();
+                }
+                Task::perform(
+                    async move {
+                        for d in dirs {
+                            volumes::add_bookmark(d).await?;
+                        }
+                        Ok(())
+                    },
+                    |r| Message::OpFinished("Signet ajouté".to_owned(), r),
+                )
+            }
+        }
     }
 
     pub fn view(&self) -> Element<'_, Message> {

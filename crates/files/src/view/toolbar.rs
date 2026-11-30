@@ -7,6 +7,7 @@ use coquille_ui::style::{self, Palette};
 use iced::widget::{Row, button, container, mouse_area, row, scrollable, space, text, text_input};
 use iced::{Alignment, Color, Element, Length, Padding};
 
+use super::drop_zone::drop_zone;
 use crate::app::{App, DropTarget, Message};
 use crate::model::entry::ViewMode;
 use crate::model::tab::Location;
@@ -77,13 +78,11 @@ pub fn view<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
                 .padding(Padding::from([3.0, 7.0]))
                 .on_press(Message::Navigate(target))
                 .style(style::tinted(idle_bg, palette.hover, 6.0));
-            let mut area = mouse_area(btn).on_middle_press(Message::OpenTab(mid_target));
-            if let Some(dt) = drop_target {
-                area = area
-                    .on_enter(Message::DragEnter(dt.clone()))
-                    .on_exit(Message::DragExit(dt));
-            }
-            crumb_row = crumb_row.push(area);
+            let area = mouse_area(btn).on_middle_press(Message::OpenTab(mid_target));
+            crumb_row = crumb_row.push(match drop_target {
+                Some(dt) => drop_zone(app, dt, area),
+                None => area.into(),
+            });
         }
         scrollable(crumb_row)
             .direction(scrollable::Direction::Horizontal(
@@ -262,14 +261,11 @@ pub fn tabs_bar<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
             }
         });
 
-        let mut tab_area = mouse_area(pill);
-        if let Some(dt) = drop_target {
-            tab_area = tab_area
-                .on_enter(Message::DragEnter(dt.clone()))
-                .on_exit(Message::DragExit(dt));
-        }
-
-        tabs_row = tabs_row.push(tab_area);
+        let tab_area = mouse_area(pill);
+        tabs_row = tabs_row.push(match drop_target {
+            Some(dt) => drop_zone(app, dt, tab_area),
+            None => tab_area.into(),
+        });
     }
 
     let add = tool_icon(

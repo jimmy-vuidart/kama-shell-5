@@ -36,10 +36,13 @@ use crate::backend::clipboard::parse_uri_list;
 const URI_LIST: &str = "text/uri-list";
 
 /// What a drag from another application does over the window.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum DropEvent {
-    /// Files are dragged over the window.
-    Hovered,
+    /// Files are dragged over the window, at this point of its surface
+    /// (logical pixels).
+    Hovered { x: f32, y: f32 },
+    /// The compositor chose what the drop will do.
+    Action { is_move: bool },
     /// They left without being dropped.
     Left,
     /// They were dropped; `is_move` when the source asked them to be moved.
@@ -82,6 +85,7 @@ fn run(display: usize, sender: UnboundedSender<DropEvent>) -> Result<(), String>
         seats: SeatState::new(&globals, &qh),
         manager,
         devices: Vec::new(),
+        dropped: false,
         sender,
         conn: conn.clone(),
     };
@@ -107,6 +111,9 @@ struct State {
     seats: SeatState,
     manager: DataDeviceManagerState,
     devices: Vec<DataDevice>,
+    /// A drop is being read: the `leave` that follows it ends nothing, the
+    /// files come with `Dropped` (or `Left` if they cannot be read).
+    dropped: bool,
     sender: UnboundedSender<DropEvent>,
     conn: Connection,
 }
@@ -166,10 +173,11 @@ impl DataDeviceHandler for State {
         _: &Connection,
         _: &QueueHandle<Self>,
         device: &WlDataDevice,
-        _: f64,
-        _: f64,
+        x: f64,
+        y: f64,
         _: &WlSurface,
     ) {
+        self.dropped = false;
         let Some(offer) = Self::offer(device) else {
             return;
         };
@@ -177,17 +185,36 @@ impl DataDeviceHandler for State {
             offer.accept_mime_type(offer.serial, Some(URI_LIST.to_owned()));
             // A drop copies unless the source can only move.
             offer.set_actions(DndAction::Copy | DndAction::Move, DndAction::Copy);
-            let _ = self.sender.send(DropEvent::Hovered);
+            let _ = self.sender.send(DropEvent::Hovered {
+                x: x as f32,
+                y: y as f32,
+            });
         } else {
             offer.accept_mime_type(offer.serial, None);
         }
     }
 
     fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {
-        let _ = self.sender.send(DropEvent::Left);
+        if !std::mem::take(&mut self.dropped) {
+            let _ = self.sender.send(DropEvent::Left);
+        }
     }
 
-    fn motion(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice, _: f64, _: f64) {}
+    fn motion(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        device: &WlDataDevice,
+        x: f64,
+        y: f64,
+    ) {
+        if Self::offer(device).is_some_and(|offer| offers_files(&offer)) {
+            let _ = self.sender.send(DropEvent::Hovered {
+                x: x as f32,
+                y: y as f32,
+            });
+        }
+    }
 
     fn selection(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {}
 
@@ -201,6 +228,7 @@ impl DataDeviceHandler for State {
             let _ = self.sender.send(DropEvent::Left);
             return;
         }
+        self.dropped = true;
         let conn = self.conn.clone();
         let sender = self.sender.clone();
         let spawned = thread::Builder::new()
@@ -227,8 +255,11 @@ impl DataOfferHandler for State {
         _: &Connection,
         _: &QueueHandle<Self>,
         _: &mut DragOffer,
-        _: DndAction,
+        action: DndAction,
     ) {
+        let _ = self.sender.send(DropEvent::Action {
+            is_move: action == DndAction::Move,
+        });
     }
 }
 
