@@ -56,8 +56,9 @@ chantier.
    un jeu (règle 7). Plus de `memory.json`, de `Habit`, de
    `Command::Forget`, de « Oublier sa place ».
 2. **Anciens réglages : effacés du code, sans compatibilité.** `mode`,
-   `[layout]`, `[drawer]` (s'il n'est plus lu, voir étape 4) et la valeur
-   `horizontal` de `[dock.screens]` disparaissent de `Config`, de
+   `[layout]`, `[drawer]` (s'il n'est plus lu, voir étape 4) et les
+   valeurs `horizontal`, `off`, `vertical` et `vertical-right` de
+   `[dock.screens]` (décision 11) disparaissent de `Config`, de
    `crates/config`, de « Paramètres » et de `config/config.toml`, sans
    `Ignored` ni avertissement. Jimmy les retire lui-même de son fichier.
    Comme le compositeur lit strictement (`deny_unknown_fields`), **lui
@@ -67,13 +68,12 @@ chantier.
    main.
 3. **Dialogues : comportement actuel conservé.** Flottants, centrés sur
    leur fenêtre, déplaçables par leur barre de titre, redimensionnables par
-   leurs bords, avec réduire et fermer. Seul le bouton « agrandir », qui ne
-   fait rien aujourd'hui (`toggle_maximized` est sans effet), disparaît
-   avec la maximisation. Une demande de maximisation d'un dialogue
-   (`maximize_request`, `_NET_WM_STATE`) est ignorée : aujourd'hui elle le
-   maximise sans retour possible (`unmaximize` est sans effet), c'est un
-   reste du classique. Les fenêtres normales répondent toujours
-   « maximisée » à ces demandes.
+   leurs bords, avec réduire et fermer. Confirmé par Jimmy : le bouton
+   « agrandir », qui ne fait rien aujourd'hui (`toggle_maximized` est sans
+   effet), disparaît ; une demande de maximisation d'un dialogue
+   (`maximize_request`, `_NET_WM_STATE`) est ignorée (aujourd'hui elle le
+   maximise sans retour possible). Les fenêtres normales répondent
+   toujours « maximisée » à ces demandes.
 4. **Anneau d'accent : supprimé** (déjà à 0 px pour toutes les fenêtres,
    `render/scene.rs`), avec `Metrics::ring_width` et son fondu.
 5. **`Super + glisser` : supprimé**, sur une fenêtre comme sur une
@@ -95,6 +95,16 @@ chantier.
    regroupées en moins de commits.
 10. **Vérification finale par Jimmy** sur une machine de test, avant la
     livraison (installation sur son poste et sur le portable).
+11. **Une barre latérale sur chaque écran, toujours.** Elle ne se
+    désactive plus : la valeur `off` de `[dock.screens]` disparaît, comme
+    `horizontal`. Il ne reste qu'un choix par écran, le côté : gauche ou
+    droite. Les valeurs deviennent `left` et `right` (`vertical` et
+    `vertical-right` n'ont plus de sens sans barre horizontale) ; par
+    défaut, à gauche. `docks_for` (et sa règle « un écran seul a toujours
+    la sienne ») se réduit à « chaque écran branché a la sienne ».
+    Exception inchangée : sur un écran ancré par un jeu, la barre se
+    cache, et revient quand l'écran est libéré (« Le jeu passe avant
+    tout »).
 
 ## Ce qui reste (ne pas supprimer)
 
@@ -125,9 +135,9 @@ Lu dans le code, ce que le fonctionnement actuel utilise réellement :
   `pin`, `unpin`, `spatial_indicator`, `spatial_left_click` ; de
   `ui/bar.rs` : `MAX_ICON_SIZE`, `MIN_ICON_SIZE`, `tray_icon_element` (à
   déplacer). `Page préc. / suiv.` du lanceur (pages d'applications) reste.
-- **Réglages** : favoris, `icon_size`, `[dock.screens]` (`vertical`,
-  `vertical-right`, `off`), `[spatial] tasks_token` / `foundry_token`,
-  échelle et connecteur par écran.
+- **Réglages** : favoris, `icon_size`, `[dock.screens]` (réduit au côté,
+  `left` ou `right`, décision 11), `[spatial] tasks_token` /
+  `foundry_token`, échelle et connecteur par écran.
 
 ## Ce qui part
 
@@ -188,7 +198,8 @@ n'est pas un préalable.
 | Tiroir | `ui/drawer.rs`, `ui/grip.rs`, `model/drawer.rs::{width, height, LyingLayout, lying_layout, Place, place}`, `Step` / `step` si le lanceur ne s'en sert pas (flèches), `Drawer::{width, height, resizing}`, `Request::Levels` du mixeur toujours affiché |
 | Animations du tiroir | `model/motion.rs`, `ui/shift.rs`, `Drawer::{reveal, mixer_reveal}`, le saut d'icône, `Arrival::Own` côté compositeur : **à vérifier une par une**, la vue du lanceur ne lit aucun `reveal` |
 | Habitudes | `Entry::habit`, `World::habits`, `MenuAction::Forget` et son filtre dans `ui/menu.rs` |
-| Configuration | `Config::{mode, drawer_width, drawer_height}`, `pinned` / `[drawer]` si le lanceur ne le lit pas, `DockPlace::Horizontal`, `--spatial` |
+| Configuration | `Config::{mode, drawer_width, drawer_height}`, `pinned` / `[drawer]` si le lanceur ne le lit pas, `DockPlace::{Horizontal, Off}` (`DockPlace` devient le côté, `Side`), `Orientation` réduit à `Side`, `--spatial` |
+| Écran sans barre | tout ce qui gère un écran sans barre : `launcher_screen` (repli vers un autre écran), lanceur ouvert faute de barre, toasts et OSD placés sans barre, animation de réduction « vers le bas de l'écran sans dock » côté compositeur ; garder le cas de l'écran ancré par un jeu |
 | Branches `is_spatial()` | `app.rs` (≈ 60) |
 | Simulation | `backend/mock.rs` : un monde sans emplacements ni habitudes |
 
@@ -199,12 +210,14 @@ sur cet écran » (activer la suivante) reste juste sans onglets côté modèle.
 
 - page *Écrans et dock* : sélecteur de mode, mention « Au prochain
   démarrage », disposition par écran, colonnes du schéma des écrans
-  (`model::drawing`), choix « horizontal » ;
+  (`model::drawing`) ; le choix de la barre ne propose plus que gauche ou
+  droite (ni « horizontal », ni « aucune ») ;
 - page *Raccourcis* : les deux `Super + Glisser`, `Super + Page préc. /
   suiv.` ; relire les autres libellés (« tiroir », « ranger ») ;
 - `crates/config` : `ShellMode`, `Change::{ShellMode, Layout}`,
-  `docks_for_mode` / `effective_dock_place` fondus en une règle `docks_for`
-  (une barre sur chaque écran par défaut), `DockPlace::Horizontal`,
+  `docks_for_mode` / `effective_dock_place` / `docks_for` fondus en
+  « chaque écran a sa barre, du côté choisi » (décision 11),
+  `DockPlace::{Horizontal, Off}` et les noms `vertical` / `vertical-right`,
   dépendance à `LayoutKind`, lecture de `[drawer]` si plus lu ;
 - le test « tout réglage écrit par `settings` est accepté par le
   compositeur » continue de passer.
@@ -224,7 +237,7 @@ sur cet écran » (activer la suivante) reste juste sans onglets côté modèle.
 | `docs/performance/audit.md` | lignes qui citent du code supprimé : retirées ou réécrites |
 | `docs/nouveau_design/plan-theme-or.md` | retirer ce qui vise les capsules, la barre repliable, le tiroir |
 | `crates/*/README.md` | relus |
-| `config/config.toml` | sans `mode`, `[layout]`, `[drawer]`, `horizontal` |
+| `config/config.toml` | sans `mode`, `[layout]`, `[drawer]` ; `[dock.screens]` en `left` / `right` |
 | tickets | 15 supprimé ; 05, 06, 13, 14, 26, 28 réécrits ou supprimés s'ils n'ont plus d'objet ; 02, 08, 18, 29, 30, 31, 33 relus ; `README.md` des tickets |
 
 ### `CLAUDE.md` (proposition)
@@ -245,6 +258,8 @@ sur cet écran » (activer la suivante) reste juste sans onglets côté modèle.
     ancré, tous les boutons appartiennent au jeu. »
   - « **Rien n'est mémorisé à mon insu** : une appli s'ouvre sur l'écran
     du pointeur, ou à côté du jeu en cours. »
+  - « **Chaque écran a sa barre latérale**, à gauche ou à droite, sauf
+    pendant qu'un jeu le tient. »
 - **Apparence** : « rayon 12 px, espacement 8 px » à vérifier (l'espacement
   ne vaut plus que pour les flottantes et les zones de dépôt) ; la phrase
   sur les maquettes renvoie au nouveau `docs/maquettes/README.md` ;
@@ -302,12 +317,12 @@ branches `is_spatial()` résolues.
 
 - dock : barre repliable et horizontale, tiroir, poignée, animations du
   tiroir non utilisées, `Indicator` / `Click`, habitudes,
-  `DockPlace::Horizontal`, `[drawer]`, `--spatial`, monde simulé,
-  branches `is_spatial()` ;
+  `DockPlace::{Horizontal, Off}`, cas « écran sans barre » (décision 11),
+  `[drawer]`, `--spatial`, monde simulé, branches `is_spatial()` ;
 - paramètres : sélecteur de mode, dispositions, schéma des écrans sans
-  colonnes, choix de barre sans « horizontal », raccourcis ;
+  colonnes, choix de barre réduit à gauche / droite, raccourcis ;
 - `crates/config` : `ShellMode`, `Change::{ShellMode, Layout}`, `docks_for`,
-  `horizontal`, `[drawer]` ;
+  `[dock.screens]` en `left` / `right`, `[drawer]` ;
 - `config/config.toml`.
 
 ### Étape 5 — Renommer
@@ -352,8 +367,9 @@ ticket et sa ligne du `README.md` des tickets.
   par la barre latérale et par la barre de titre, `Échap` pendant un
   glisser ; un dialogue (centré, déplaçable, redimensionnable, réduire et
   fermer) et sa demande de maximisation ignorée ; Alt+Tab ;
-  `Super + glisser` et `Super + Page` sans effet ; un jeu simulé en plein
-  écran (règle 7, fenêtre ouverte par le jeu) ; `--mock` ;
+  `Super + glisser` et `Super + Page` sans effet ; une barre sur chaque
+  écran, même sans `[dock.screens]` ; un jeu simulé en plein écran (règle
+  7, fenêtre ouverte par le jeu, barre cachée puis revenue) ; `--mock` ;
 - `--probe` ;
 - commit, puis `scripts/install.sh`, **après** avoir donné à Jimmy la
   liste des clés à retirer de son `config.toml` (décision 2).
@@ -369,14 +385,19 @@ où ce fonctionnement n'a jamais tourné (`docs/etat.md`).
   l'essai de Jimmy sur une machine de test avant livraison, et
   l'historique git.
 - **`config.toml` refusé** si Jimmy n'a pas retiré `mode`, `[layout]`,
-  `[drawer]` ou `horizontal` avant d'installer : la session démarrerait
-  avec la configuration par défaut (décision 2).
+  `[drawer]` ni remplacé les valeurs de `[dock.screens]` avant
+  d'installer : la session démarrerait avec la configuration par défaut
+  (décision 2). Le dock lit plus souplement ; à vérifier ce qu'il fait
+  d'une valeur inconnue.
 - **CI seulement à la fin** : les erreurs de compilation et de clippy
   s'accumulent sur tout le chantier ; prévoir du temps pour les régler, et
   relire les tests réécrits avant de les croire.
 - **Plus d'onglets** : avec plusieurs fenêtres sur un écran, seule la barre
-  des tâches (et Alt+Tab) permet d'atteindre celles qui sont cachées ; un
-  écran sans barre (`off`) n'a plus qu'Alt+Tab.
+  des tâches (et Alt+Tab) permet d'atteindre celles qui sont cachées ;
+  c'est pourquoi chaque écran a toujours sa barre (décision 11). Sur
+  l'écran d'un jeu ancré, la barre est cachée : la fenêtre amenée
+  par-dessus le jeu se choisit depuis la barre d'un autre écran, comme
+  aujourd'hui.
 - **Taille du chantier** : de l'ordre de 8 000 à 10 000 lignes supprimées
   (dont `ui/bar.rs` 1 810, `ui/drawer.rs` 747, `decoration/capsules.rs`
   401, `layout.rs` 448, `stack.rs` 244, la plus grande part de
