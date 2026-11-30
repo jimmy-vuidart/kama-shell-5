@@ -12,7 +12,7 @@ reste **à confirmer** par un essai.
 
 Un ticket terminé est supprimé dans le commit qui le règle (l'historique git
 en garde la trace), et sa ligne retirée de ce tableau. Les numéros ne sont
-jamais réutilisés : le suivant est le 36.
+jamais réutilisés : le suivant est le 37.
 
 ## Faits, à vérifier sur le matériel
 
@@ -71,6 +71,7 @@ quotidien (bilan du 26 octobre 2026 ; 03, 22, 23 et 35 sont faits le
 
 | N° | Ticket | Nature | Se vérifie |
 |---|---|---|---|
+| 36 | [Supprimer le mode classique : le spatial devient le seul](36-suppression-du-mode-classique.md) | dette, simplification | tests, imbriqué, matériel |
 | 20 | [Sortir la cadence des images en logique pure](20-cadence-en-logique-pure.md) | dette | tests |
 | 24 | [Protocole `wp_presentation`](24-presentation-time.md) | évolution | matériel |
 | 25 | [Installer coquille comme paquet AUR](25-paquet-aur.md) | évolution | chroot, session |
