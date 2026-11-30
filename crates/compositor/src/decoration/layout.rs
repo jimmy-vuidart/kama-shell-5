@@ -11,23 +11,11 @@ const ICON_LEFT: i32 = 12;
 const TEXT_LEFT: i32 = 40;
 const TEXT_RIGHT_GAP: i32 = 8;
 
+/// The buttons of every title bar, left to right.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TitlebarButton {
     Minimize,
-    /// Maximizes the window over the slots of its screen.
-    Maximize,
     Close,
-}
-
-/// Which buttons a title bar shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum TitlebarButtons {
-    /// No buttons (a window in a slot, whose buttons live on its capsule).
-    None,
-    /// Floating window: minimize, maximize, close.
-    Floating,
-    /// Spatial maximized window: minimize and close (no maximize/restore).
-    Spatial,
 }
 
 /// Rectangles relative to the title bar's top-left corner.
@@ -41,23 +29,13 @@ pub struct TitlebarLayout {
 }
 
 impl TitlebarLayout {
-    /// Buttons are right-aligned. When the bar is too narrow, the leftmost
-    /// ones are dropped; the close button always stays.
-    pub fn new(size: Size, buttons_kind: TitlebarButtons) -> Self {
-        let wanted: &[TitlebarButton] = match buttons_kind {
-            TitlebarButtons::None => &[],
-            TitlebarButtons::Floating => &[
-                TitlebarButton::Close,
-                TitlebarButton::Maximize,
-                TitlebarButton::Minimize,
-            ],
-            TitlebarButtons::Spatial => &[TitlebarButton::Close, TitlebarButton::Minimize],
-        };
-
+    /// Buttons are right-aligned. When the bar is too narrow, minimize is
+    /// dropped; the close button always stays.
+    pub fn new(size: Size) -> Self {
         // Laid out from the right edge; the first one (close) is never dropped.
         let mut buttons = Vec::new();
         let mut x = size.w - RIGHT_PADDING - BUTTON_WIDTH;
-        for &button in wanted {
+        for button in [TitlebarButton::Close, TitlebarButton::Minimize] {
             if !buttons.is_empty() && x < TEXT_LEFT {
                 break;
             }
@@ -93,22 +71,8 @@ mod tests {
     }
 
     #[test]
-    fn buttons_are_right_aligned_in_order() {
-        let layout = TitlebarLayout::new(BAR, TitlebarButtons::Floating);
-
-        assert_eq!(
-            layout.buttons,
-            vec![
-                (TitlebarButton::Minimize, Rect::new(282, 0, 38, 38)),
-                (TitlebarButton::Maximize, Rect::new(320, 0, 38, 38)),
-                (TitlebarButton::Close, Rect::new(358, 0, 38, 38)),
-            ]
-        );
-    }
-
-    #[test]
-    fn spatial_titlebar_shows_minimize_and_close_only() {
-        let layout = TitlebarLayout::new(BAR, TitlebarButtons::Spatial);
+    fn minimize_and_close_are_right_aligned_in_order() {
+        let layout = TitlebarLayout::new(BAR);
 
         assert_eq!(
             layout.buttons,
@@ -120,38 +84,30 @@ mod tests {
     }
 
     #[test]
-    fn a_bar_without_buttons_leaves_its_whole_width_to_the_text() {
-        let layout = TitlebarLayout::new(BAR, TitlebarButtons::None);
-
-        assert!(layout.buttons.is_empty());
-        assert_eq!(layout.text, Rect::new(40, 0, 352, 38));
-    }
-
-    #[test]
     fn the_icon_is_vertically_centered_on_the_left() {
-        let layout = TitlebarLayout::new(BAR, TitlebarButtons::Floating);
+        let layout = TitlebarLayout::new(BAR);
 
         assert_eq!(layout.icon, Rect::new(12, 10, 18, 18));
     }
 
     #[test]
     fn the_text_fills_the_room_between_the_icon_and_the_buttons() {
-        let layout = TitlebarLayout::new(BAR, TitlebarButtons::Floating);
+        let layout = TitlebarLayout::new(BAR);
 
-        assert_eq!(layout.text, Rect::new(40, 0, 234, 38));
+        assert_eq!(layout.text, Rect::new(40, 0, 272, 38));
     }
 
     #[test]
-    fn a_narrow_bar_drops_the_leftmost_button_but_keeps_close() {
-        let layout = TitlebarLayout::new(Size::new(100, 38), TitlebarButtons::Floating);
+    fn a_narrow_bar_drops_minimize_but_keeps_close() {
+        let layout = TitlebarLayout::new(Size::new(80, 38));
 
         assert_eq!(kinds(&layout), [TitlebarButton::Close]);
-        assert_eq!(layout.text.w, 10);
+        assert_eq!(layout.text.w, 0);
     }
 
     #[test]
     fn a_bar_narrower_than_a_button_still_has_close() {
-        let layout = TitlebarLayout::new(Size::new(30, 38), TitlebarButtons::Floating);
+        let layout = TitlebarLayout::new(Size::new(30, 38));
 
         assert_eq!(kinds(&layout), [TitlebarButton::Close]);
         assert_eq!(layout.text.w, 0);
@@ -159,7 +115,7 @@ mod tests {
 
     #[test]
     fn a_point_on_a_button_finds_it() {
-        let layout = TitlebarLayout::new(BAR, TitlebarButtons::Floating);
+        let layout = TitlebarLayout::new(BAR);
 
         assert_eq!(
             layout.button_at(Point::new(377, 19)),
@@ -167,17 +123,13 @@ mod tests {
         );
         assert_eq!(
             layout.button_at(Point::new(320, 0)),
-            Some(TitlebarButton::Maximize)
-        );
-        assert_eq!(
-            layout.button_at(Point::new(282, 0)),
             Some(TitlebarButton::Minimize)
         );
     }
 
     #[test]
     fn a_point_on_the_title_finds_no_button() {
-        let layout = TitlebarLayout::new(BAR, TitlebarButtons::Floating);
+        let layout = TitlebarLayout::new(BAR);
 
         assert_eq!(layout.button_at(Point::new(100, 19)), None);
         assert_eq!(layout.button_at(Point::new(398, 19)), None);

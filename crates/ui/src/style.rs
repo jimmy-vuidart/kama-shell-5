@@ -42,9 +42,9 @@ pub struct Palette {
     /// The bar and its menu.
     pub bar: Color,
     pub bar_border: Color,
-    /// The drawer and the mixer.
+    /// The launcher and the mixer.
     pub panel: Color,
-    /// The control center at the foot of the drawer.
+    /// The control center.
     pub block: Color,
     /// Tiles and buttons that stand out of a block.
     pub card: Color,
@@ -52,7 +52,7 @@ pub struct Palette {
     pub separator: Color,
     pub text: Color,
     pub muted: Color,
-    /// What dims the rest of the screen behind the drawer.
+    /// What dims the rest of the screen behind a popover.
     pub scrim: Color,
     pub glass: Color,
     pub glass_strong: Color,

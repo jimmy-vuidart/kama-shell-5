@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use coquille_ipc::ThemeName;
-use coquille_model::{LayoutKind, OutputRole, Scale};
+use coquille_model::{OutputRole, Scale};
 use toml_edit::{DocumentMut, Item, Value};
 
 use crate::edit::{with_value, without};
@@ -55,32 +55,21 @@ fn role_name(role: OutputRole) -> &'static str {
     }
 }
 
-/// Whether a screen has a dock, and which way it lies.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The edge of its screen the side bar sits on: every screen has one.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum DockPlace {
-    /// A column on the left edge.
-    Vertical,
-    /// A column on the right edge.
-    VerticalRight,
-    /// A row on the bottom edge.
-    Horizontal,
-    Off,
+    #[default]
+    Left,
+    Right,
 }
 
 impl DockPlace {
-    pub const ALL: [Self; 4] = [
-        Self::Vertical,
-        Self::VerticalRight,
-        Self::Horizontal,
-        Self::Off,
-    ];
+    pub const ALL: [Self; 2] = [Self::Left, Self::Right];
 
     fn name(self) -> &'static str {
         match self {
-            Self::Vertical => "vertical",
-            Self::VerticalRight => "vertical-right",
-            Self::Horizontal => "horizontal",
-            Self::Off => "off",
+            Self::Left => "left",
+            Self::Right => "right",
         }
     }
 
@@ -88,66 +77,19 @@ impl DockPlace {
         Self::ALL.into_iter().find(|place| place.name() == name)
     }
 
-    /// What a screen has when the file says nothing of it: a dock on the
-    /// left screen, upright on its left edge, none elsewhere.
-    pub fn usual(role: OutputRole) -> Self {
-        match role {
-            OutputRole::Left => Self::Vertical,
-            OutputRole::Center | OutputRole::Right => Self::Off,
+    /// User-visible name.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Left => "À gauche",
+            Self::Right => "À droite",
         }
     }
 }
 
-/// The dock of each screen, given what the file says of each (`None`
-/// where it says nothing) and which screens are `present`. A screen the file
-/// says nothing of has its usual dock (one on the left screen). When the
-/// file says nothing of any present screen and none of them would have a
-/// dock (a laptop: its lone screen is the center), the first present screen
-/// (the center first) gets an upright dock on its left edge. Once the file
-/// names a present screen, it is taken at its word. With no screen known,
-/// every screen counts as present.
-pub fn docks_for(
-    said: &PerScreen<Option<DockPlace>>,
-    present: &[OutputRole],
-) -> PerScreen<DockPlace> {
-    docks_for_mode(said, present, ShellMode::Classic)
-}
-
-/// The dock of each screen, taking `mode` into account.
-///
-/// In [`ShellMode::Classic`], follows the classic default (left screen only,
-/// with a lone-screen fallback). In [`ShellMode::Spatial`], every screen
-/// defaults to a permanent vertical sidebar on its left edge unless explicitly
-/// set in `said`, and [`DockPlace::Horizontal`] falls back to
-/// [`DockPlace::Vertical`].
-pub fn docks_for_mode(
-    said: &PerScreen<Option<DockPlace>>,
-    present: &[OutputRole],
-    mode: ShellMode,
-) -> PerScreen<DockPlace> {
-    if mode == ShellMode::Spatial {
-        return PerScreen::from_roles(|role| match said.get(role) {
-            Some(place) => effective_dock_place(*place, ShellMode::Spatial),
-            None => DockPlace::Vertical,
-        });
-    }
-    let mut docks = PerScreen::from_roles(|role| said.get(role).unwrap_or(DockPlace::usual(role)));
-    let present: Vec<OutputRole> = if present.is_empty() {
-        PerScreen::<()>::ROLES.to_vec()
-    } else {
-        present.to_vec()
-    };
-    let has_one = present
-        .iter()
-        .any(|role| *docks.get(*role) != DockPlace::Off);
-    let unsaid = present.iter().all(|role| said.get(*role).is_none());
-    if !has_one && unsaid {
-        let order = [OutputRole::Center, OutputRole::Left, OutputRole::Right];
-        if let Some(role) = order.into_iter().find(|role| present.contains(role)) {
-            *docks.get_mut(role) = DockPlace::Vertical;
-        }
-    }
-    docks
+/// The side bar of each screen, given what the file says of each (`None`
+/// where it says nothing): on the left edge unless told otherwise.
+pub fn docks_for(said: &PerScreen<Option<DockPlace>>) -> PerScreen<DockPlace> {
+    PerScreen::from_roles(|role| said.get(role).unwrap_or_default())
 }
 
 /// A mouse pointer acceleration profile.
@@ -252,47 +194,6 @@ impl WallpaperDefinition {
     }
 }
 
-/// Which shell experience coquille runs: classic columns + floating dock,
-/// or spatial maximized windows + permanent vertical sidebar + spatial launcher.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub enum ShellMode {
-    #[default]
-    Classic,
-    Spatial,
-}
-
-impl ShellMode {
-    pub const ALL: [Self; 2] = [Self::Classic, Self::Spatial];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Classic => "classic",
-            Self::Spatial => "spatial",
-        }
-    }
-
-    pub fn named(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|mode| mode.name() == name)
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Classic => "Classique",
-            Self::Spatial => "Spatial",
-        }
-    }
-}
-
-/// Effective dock placement for a given shell mode: in Spatial mode, a
-/// horizontal bottom dock gracefully maps to a left vertical sidebar
-/// without modifying the user's configuration file.
-pub fn effective_dock_place(place: DockPlace, mode: ShellMode) -> DockPlace {
-    match (mode, place) {
-        (ShellMode::Spatial, DockPlace::Horizontal) => DockPlace::Vertical,
-        (_, place) => place,
-    }
-}
-
 /// What the file says. `None` is a setting left to its default.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Settings {
@@ -301,7 +202,6 @@ pub struct Settings {
     pub accent: Option<String>,
     pub terminal: Option<String>,
     pub xwayland: Option<bool>,
-    pub mode: Option<ShellMode>,
     /// The connector of each screen.
     pub outputs: PerScreen<Option<String>>,
     pub keyboard_layout: Option<String>,
@@ -316,8 +216,6 @@ pub struct Settings {
     /// Windows and panels ease from one place to the next.
     pub animations: Option<bool>,
     pub docks: PerScreen<Option<DockPlace>>,
-    /// How each screen arranges the windows tidied into it.
-    pub layouts: PerScreen<Option<LayoutKind>>,
     /// How much bigger each screen draws everything.
     pub scales: PerScreen<Option<Scale>>,
     pub dock_icon_size: Option<u32>,
@@ -337,7 +235,8 @@ pub struct Settings {
     pub wallpaper_definition: Option<WallpaperDefinition>,
     pub audio_hidden: Vec<String>,
     pub audio_nicks: BTreeMap<String, String>,
-    /// API token for the spatial launcher's daily tasks card (`[spatial] tasks_token`).
+    /// API token for the « Vie quotidienne » card of the launcher
+    /// (`[spatial] tasks_token`).
     pub tasks_token: Option<String>,
     /// API token for Kama-Foundry project tickets (`[spatial] foundry_token`).
     pub foundry_token: Option<String>,
@@ -396,7 +295,6 @@ impl Settings {
             accent: text_of(&["accent"]).filter(|accent| is_color(accent)),
             terminal: name_of(&["terminal"]),
             xwayland: switch(&["xwayland"]),
-            mode: text_of(&["mode"]).as_deref().and_then(ShellMode::named),
             outputs: PerScreen::from_roles(|role| name_of(&["outputs", role_name(role)])),
             keyboard_layout: name_of(&["keyboard", "layout"]),
             keyboard_variant: name_of(&["keyboard", "variant"]),
@@ -413,10 +311,6 @@ impl Settings {
             docks: PerScreen::from_roles(|role| {
                 let said = text_of(&["dock", "screens", role_name(role)])?;
                 DockPlace::named(&said)
-            }),
-            layouts: PerScreen::from_roles(|role| {
-                let said = text_of(&["layout", role_name(role)])?;
-                LayoutKind::named(&said)
             }),
             scales: PerScreen::from_roles(|role| {
                 float_of(&["scale", role_name(role)]).map(Scale::new)
@@ -461,10 +355,6 @@ impl Settings {
         self.xwayland.unwrap_or(true)
     }
 
-    pub fn shell_mode(&self) -> ShellMode {
-        self.mode.unwrap_or_default()
-    }
-
     pub fn sticky_edges_ms(&self) -> u64 {
         self.sticky_edges_ms
             .unwrap_or(Self::DEFAULT_STICKY_EDGES_MS)
@@ -491,20 +381,9 @@ impl Settings {
         self.animations.unwrap_or(true)
     }
 
+    /// The edge the side bar of a screen sits on.
     pub fn dock(&self, role: OutputRole) -> DockPlace {
-        self.docks.get(role).unwrap_or(DockPlace::usual(role))
-    }
-
-    /// The dock each screen has when these screens are `present` (see
-    /// [`docks_for_mode`]).
-    pub fn docks_on(&self, present: &[OutputRole]) -> PerScreen<DockPlace> {
-        docks_for_mode(&self.docks, present, self.mode.unwrap_or_default())
-    }
-
-    pub fn layout(&self, role: OutputRole) -> LayoutKind {
-        self.layouts
-            .get(role)
-            .unwrap_or(LayoutKind::default_for(role))
+        self.docks.get(role).unwrap_or_default()
     }
 
     pub fn scale(&self, role: OutputRole) -> Scale {
@@ -602,7 +481,6 @@ pub enum Change {
     /// `None` goes back to the first terminal found.
     Terminal(Option<String>),
     Xwayland(bool),
-    ShellMode(ShellMode),
     /// The connector of each screen.
     Outputs(PerScreen<Option<String>>),
     /// `None` goes back to the layout of the system.
@@ -620,7 +498,6 @@ pub enum Change {
     IdleWakeOnMotion(bool),
     Animations(bool),
     Dock(OutputRole, DockPlace),
-    Layout(OutputRole, LayoutKind),
     Scale(OutputRole, Scale),
     DockIconSize(u32),
     MouseAccelSpeed(f64),
@@ -669,7 +546,6 @@ pub fn apply(text: &str, change: &Change) -> Option<String> {
         }
         Change::Terminal(terminal) => text_or_nothing(text, &["terminal"], terminal),
         Change::Xwayland(on) => with_value(text, &["xwayland"], (*on).into()),
-        Change::ShellMode(mode) => with_value(text, &["mode"], mode.name().into()),
         Change::Outputs(outputs) => {
             let mut text = text.to_owned();
             for role in PerScreen::<()>::ROLES {
@@ -699,10 +575,6 @@ pub fn apply(text: &str, change: &Change) -> Option<String> {
         Change::Dock(role, place) => {
             let path = ["dock", "screens", role_name(*role)];
             with_value(text, &path, place.name().into())
-        }
-        Change::Layout(role, kind) => {
-            let path = ["layout", role_name(*role)];
-            with_value(text, &path, kind.name().into())
         }
         Change::Scale(role, scale) => {
             let path = ["scale", role_name(*role)];
@@ -829,9 +701,9 @@ mod tests {
         assert!(settings.xwayland() && settings.direct_scanout() && settings.vrr());
         assert!(settings.animations());
         assert_eq!(settings.sticky_edges_ms(), 300);
-        assert_eq!(settings.dock(OutputRole::Left), DockPlace::Vertical);
-        assert_eq!(settings.dock(OutputRole::Center), DockPlace::Off);
-        assert_eq!(settings.dock(OutputRole::Right), DockPlace::Off);
+        assert_eq!(settings.dock(OutputRole::Left), DockPlace::Left);
+        assert_eq!(settings.dock(OutputRole::Center), DockPlace::Left);
+        assert_eq!(settings.dock(OutputRole::Right), DockPlace::Left);
         assert_eq!(settings.mouse_accel_speed(), 0.0);
         assert_eq!(settings.mouse_accel_profile(), MouseAccelProfile::Adaptive);
         assert!(!settings.mouse_natural_scroll() && !settings.mouse_left_handed());
@@ -860,9 +732,8 @@ mod tests {
             vrr = false
 
             [dock.screens]
-            left = "off"
-            center = "vertical-right"
-            right = "horizontal"
+            left = "left"
+            center = "right"
 
             [mouse]
             accel_speed = 0.2
@@ -881,9 +752,9 @@ mod tests {
         assert_eq!(settings.keyboard_variant.as_deref(), Some("bepo"));
         assert_eq!(settings.sticky_edges_ms(), 0);
         assert!(!settings.direct_scanout() && !settings.vrr());
-        assert_eq!(settings.dock(OutputRole::Left), DockPlace::Off);
-        assert_eq!(settings.dock(OutputRole::Center), DockPlace::VerticalRight);
-        assert_eq!(settings.dock(OutputRole::Right), DockPlace::Horizontal);
+        assert_eq!(settings.dock(OutputRole::Left), DockPlace::Left);
+        assert_eq!(settings.dock(OutputRole::Center), DockPlace::Right);
+        assert_eq!(settings.dock(OutputRole::Right), DockPlace::Left);
         assert_eq!(settings.mouse_accel_speed, Some(0.2));
         assert_eq!(settings.mouse_accel_profile, Some(MouseAccelProfile::Flat));
         assert!(settings.mouse_natural_scroll() && settings.mouse_left_handed());
@@ -919,7 +790,6 @@ mod tests {
             Change::Accent(Some("#ff8800".into())),
             Change::Terminal(Some("foot".into())),
             Change::Xwayland(false),
-            Change::ShellMode(ShellMode::Spatial),
             Change::Outputs(screens("DP-1", "DP-2", "HDMI-A-1")),
             Change::Keyboard {
                 layout: Some("fr".into()),
@@ -929,10 +799,8 @@ mod tests {
             Change::DirectScanout(false),
             Change::Vrr(false),
             Change::Animations(false),
-            Change::Dock(OutputRole::Left, DockPlace::Off),
-            Change::Dock(OutputRole::Center, DockPlace::VerticalRight),
-            Change::Dock(OutputRole::Right, DockPlace::Horizontal),
-            Change::Layout(OutputRole::Right, LayoutKind::MainSide),
+            Change::Dock(OutputRole::Left, DockPlace::Left),
+            Change::Dock(OutputRole::Center, DockPlace::Right),
             Change::Scale(OutputRole::Center, Scale::new(2.0)),
             Change::MouseAccelSpeed(0.5),
             Change::MouseAccelProfile(MouseAccelProfile::Flat),
@@ -967,7 +835,6 @@ mod tests {
             accent: Some("#ff8800".into()),
             terminal: Some("foot".into()),
             xwayland: Some(false),
-            mode: Some(ShellMode::Spatial),
             outputs: screens("DP-1", "DP-2", "HDMI-A-1"),
             keyboard_layout: Some("fr".into()),
             keyboard_variant: Some("bepo".into()),
@@ -978,13 +845,9 @@ mod tests {
             idle_wake_on_motion: Some(false),
             animations: Some(false),
             docks: PerScreen {
-                left: Some(DockPlace::Off),
-                center: Some(DockPlace::VerticalRight),
-                right: Some(DockPlace::Horizontal),
-            },
-            layouts: PerScreen {
-                right: Some(LayoutKind::MainSide),
-                ..PerScreen::default()
+                left: Some(DockPlace::Left),
+                center: Some(DockPlace::Right),
+                right: None,
             },
             scales: PerScreen {
                 center: Some(Scale::new(2.0)),
@@ -1023,17 +886,11 @@ mod tests {
     fn the_sample_file_keeps_each_setting_under_its_explanation() {
         let text = apply(SAMPLE, &Change::Theme(ThemeName::Dark)).unwrap();
         let text = apply(&text, &Change::Vrr(false)).unwrap();
-        let text = apply(
-            &text,
-            &Change::Dock(OutputRole::Center, DockPlace::Horizontal),
-        )
-        .unwrap();
+        let text = apply(&text, &Change::Dock(OutputRole::Center, DockPlace::Right)).unwrap();
 
         assert!(text.contains("réécrit cette ligne.\ntheme = \"dark\"\n"));
         assert!(text.contains("En cas de scintillement, mettre `false`.\nvrr = false\n"));
-        assert!(
-            text.contains("# left = \"vertical\"\ncenter = \"horizontal\"\n# right = \"off\"\n")
-        );
+        assert!(text.contains("# left = \"left\"\ncenter = \"right\"\n# right = \"left\"\n"));
         assert!(text.starts_with("# Configuration de coquille"));
     }
 
@@ -1163,36 +1020,6 @@ mod tests {
     }
 
     #[test]
-    fn layouts_are_read_and_written_under_their_explanation() {
-        let settings = Settings::parse(SAMPLE);
-        assert_eq!(settings.layout(OutputRole::Left), LayoutKind::TwoColumns);
-        assert_eq!(settings.layout(OutputRole::Center), LayoutKind::Full);
-
-        let changed = apply(
-            SAMPLE,
-            &Change::Layout(OutputRole::Center, LayoutKind::ThreeColumns),
-        )
-        .unwrap();
-
-        let settings = Settings::parse(&changed);
-        assert_eq!(
-            settings.layout(OutputRole::Center),
-            LayoutKind::ThreeColumns
-        );
-        assert_eq!(settings.layouts.left, None);
-        assert!(changed.contains("center = \"three-columns\""));
-        // Switched on where the file suggested it, not added again.
-        assert_eq!(
-            changed.matches("center = ").count(),
-            SAMPLE.matches("center = ").count()
-        );
-        assert_eq!(
-            Settings::parse("[layout]\nleft = \"rows\"\n").layouts.left,
-            None
-        );
-    }
-
-    #[test]
     fn scales_are_read_and_written_under_their_explanation() {
         let settings = Settings::parse(SAMPLE);
         assert_eq!(settings.scale(OutputRole::Center), Scale::ONE);
@@ -1218,56 +1045,27 @@ mod tests {
     }
 
     #[test]
-    fn a_lone_screen_always_has_a_dock_unless_turned_off() {
-        let nothing = PerScreen::default();
-        let center = [OutputRole::Center];
+    fn every_screen_has_its_side_bar_on_the_left_unless_told_otherwise() {
+        let docks = docks_for(&PerScreen::default());
+        assert_eq!(docks, PerScreen::from_roles(|_| DockPlace::Left));
 
-        // The usual dock is on the left screen, which a laptop does not have.
-        assert_eq!(docks_for(&nothing, &center).center, DockPlace::Vertical);
-        // One the user chose stays as chosen.
-        let horizontal = PerScreen {
-            center: Some(DockPlace::Horizontal),
+        let said = PerScreen {
+            center: Some(DockPlace::Right),
             ..PerScreen::default()
         };
+        let docks = docks_for(&said);
         assert_eq!(
-            docks_for(&horizontal, &center).center,
-            DockPlace::Horizontal
+            (docks.left, docks.center, docks.right),
+            (DockPlace::Left, DockPlace::Right, DockPlace::Left)
         );
-        // Turned off on purpose: off.
-        let off = PerScreen {
-            center: Some(DockPlace::Off),
-            ..PerScreen::default()
-        };
-        assert_eq!(docks_for(&off, &center).center, DockPlace::Off);
     }
 
     #[test]
-    fn three_screens_keep_the_usual_dock_on_the_left() {
-        let all = PerScreen::<()>::ROLES;
-        let docks = docks_for(&PerScreen::default(), &all);
+    fn a_side_that_means_nothing_is_the_left_edge() {
+        let settings = Settings::parse("[dock.screens]\nleft = \"top\"\ncenter = 3\n");
 
-        assert_eq!(docks.left, DockPlace::Vertical);
-        assert_eq!(
-            (docks.center, docks.right),
-            (DockPlace::Off, DockPlace::Off)
-        );
-        assert_eq!(docks_for(&PerScreen::default(), &[]), docks);
-        // Two screens without the left one: the center gets it.
-        let two = docks_for(
-            &PerScreen::default(),
-            &[OutputRole::Center, OutputRole::Right],
-        );
-        assert_eq!(
-            (two.center, two.right),
-            (DockPlace::Vertical, DockPlace::Off)
-        );
-        // The left one turned off on purpose: no dock anywhere.
-        let off = PerScreen {
-            left: Some(DockPlace::Off),
-            ..PerScreen::default()
-        };
-        let none = docks_for(&off, &all);
-        assert_eq!(none, PerScreen::from_roles(|_| DockPlace::Off));
+        assert_eq!(settings.docks, PerScreen::default());
+        assert_eq!(settings.dock(OutputRole::Left), DockPlace::Left);
     }
 
     #[test]
@@ -1357,89 +1155,6 @@ mod tests {
         .unwrap();
         let settings = Settings::parse(&text);
         assert!(!settings.is_audio_sink_visible("alsa_output.speaker"));
-    }
-
-    #[test]
-    fn shell_mode_defaults_to_classic_and_parses_values() {
-        let empty = Settings::parse("");
-        assert_eq!(empty.mode, None);
-        assert_eq!(empty.shell_mode(), ShellMode::Classic);
-
-        let spatial = Settings::parse("mode = \"spatial\"\n");
-        assert_eq!(spatial.mode, Some(ShellMode::Spatial));
-        assert_eq!(spatial.shell_mode(), ShellMode::Spatial);
-
-        let classic = Settings::parse("mode = \"classic\"\n");
-        assert_eq!(classic.mode, Some(ShellMode::Classic));
-        assert_eq!(classic.shell_mode(), ShellMode::Classic);
-
-        let unknown = Settings::parse("mode = \"floating\"\n");
-        assert_eq!(unknown.mode, None);
-        assert_eq!(unknown.shell_mode(), ShellMode::Classic);
-    }
-
-    #[test]
-    fn shell_mode_apply_writes_before_outputs_and_preserves_comments() {
-        let text = "# Header comment\n\n[outputs]\nleft = \"HDMI-A-1\"\n";
-        let changed = apply(text, &Change::ShellMode(ShellMode::Spatial)).unwrap();
-        let mode_pos = changed.find("mode = \"spatial\"").unwrap();
-        let outputs_pos = changed.find("[outputs]").unwrap();
-        assert!(mode_pos < outputs_pos);
-        assert!(changed.contains("# Header comment"));
-        assert_eq!(Settings::parse(&changed).shell_mode(), ShellMode::Spatial);
-
-        let sample_changed = apply(SAMPLE, &Change::ShellMode(ShellMode::Spatial)).unwrap();
-        let sample_mode_pos = sample_changed.find("mode = \"spatial\"").unwrap();
-        let sample_outputs_pos = sample_changed.find("\n[outputs]").unwrap();
-        assert!(sample_mode_pos < sample_outputs_pos);
-        assert!(sample_changed.contains("# Mode de bureau"));
-        assert_eq!(
-            Settings::parse(&sample_changed).shell_mode(),
-            ShellMode::Spatial
-        );
-    }
-
-    #[test]
-    fn effective_dock_place_maps_horizontal_in_spatial_mode() {
-        assert_eq!(
-            effective_dock_place(DockPlace::Horizontal, ShellMode::Spatial),
-            DockPlace::Vertical
-        );
-        assert_eq!(
-            effective_dock_place(DockPlace::Vertical, ShellMode::Spatial),
-            DockPlace::Vertical
-        );
-        assert_eq!(
-            effective_dock_place(DockPlace::VerticalRight, ShellMode::Spatial),
-            DockPlace::VerticalRight
-        );
-        assert_eq!(
-            effective_dock_place(DockPlace::Off, ShellMode::Spatial),
-            DockPlace::Off
-        );
-
-        for place in DockPlace::ALL {
-            assert_eq!(effective_dock_place(place, ShellMode::Classic), place);
-        }
-    }
-
-    #[test]
-    fn spatial_mode_places_a_vertical_sidebar_on_every_screen_by_default() {
-        let all = [OutputRole::Left, OutputRole::Center, OutputRole::Right];
-        let defaults = docks_for_mode(&PerScreen::default(), &all, ShellMode::Spatial);
-        assert_eq!(defaults.left, DockPlace::Vertical);
-        assert_eq!(defaults.center, DockPlace::Vertical);
-        assert_eq!(defaults.right, DockPlace::Vertical);
-
-        let custom = PerScreen {
-            left: Some(DockPlace::Horizontal),
-            center: Some(DockPlace::Off),
-            right: Some(DockPlace::VerticalRight),
-        };
-        let resolved = docks_for_mode(&custom, &all, ShellMode::Spatial);
-        assert_eq!(resolved.left, DockPlace::Vertical);
-        assert_eq!(resolved.center, DockPlace::Off);
-        assert_eq!(resolved.right, DockPlace::VerticalRight);
     }
 
     #[test]

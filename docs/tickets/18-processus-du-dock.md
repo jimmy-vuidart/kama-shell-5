@@ -40,7 +40,7 @@ curseur ou quand plusieurs flux démarrent ensemble.
 
 ## Terminé quand
 
-- Dock au repos, tiroir fermé : au plus quelques processus par minute
+- Dock au repos, centre de contrôle fermé : au plus quelques processus par minute
   (comptés avec `strace -f -e trace=execve`, ou `bpftrace`).
 - Tirer le curseur de volume d'un bout à l'autre : le son suit sans retard
   perceptible, et le nombre de `pactl` lancés est de l'ordre de la durée du

@@ -9,7 +9,7 @@ use tracing::{debug, warn};
 
 use crate::state::State;
 
-/// Panels of the shell: the dock, its drawer.
+/// Panels of the shell: the side bars and the launchers of the dock.
 impl WlrLayerShellHandler for State {
     fn shell_state(&mut self) -> &mut WlrLayerShellState {
         &mut self.layer_shell_state

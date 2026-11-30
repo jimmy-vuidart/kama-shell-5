@@ -12,7 +12,7 @@
 `geometry.visible` est vrai et qui sont sur l'écran qui vient d'afficher une
 image. N'en reçoivent donc jamais :
 
-- un onglet qui n'est pas celui affiché dans son emplacement ;
+- une fenêtre cachée derrière celle qu'affiche son écran ;
 - une fenêtre réduite ;
 - une fenêtre sous un jeu ancré ;
 - un panneau sur un écran ancré.
@@ -21,10 +21,11 @@ image. N'en reçoivent donc jamais :
 
 Un client qui attend ce signal pour rendre son image suivante reste bloqué
 tant qu'il est caché. C'est le cas d'`eglSwapBuffers` avec la synchronisation
-verticale (Mesa) et de Vulkan en mode FIFO. Or mettre des applis en onglets
-est l'usage normal du projet (« pages web ou Discord, en onglets »).
+verticale (Mesa) et de Vulkan en mode FIFO. Or chaque écran n'affiche
+qu'une fenêtre à la fois : toutes les autres sont cachées, c'est l'usage
+normal.
 
-Symptômes possibles : une appli figée quand on revient sur son onglet, un jeu
+Symptômes possibles : une appli figée quand on la réaffiche, un jeu
 ou un lecteur vidéo dont le fil principal s'arrête, du son qui se coupe.
 
 ## Piste
@@ -39,7 +40,7 @@ Les fenêtres visibles gardent leur chemin actuel.
 ## Terminé quand
 
 - Essai scripté en imbriqué : un client qui rend avec la synchronisation
-  verticale (`glxgears`, ou un client SDL) est mis en onglet caché ; avec
+  verticale (`glxgears`, ou un client SDL) est caché par une autre fenêtre ; avec
   `WAYLAND_DEBUG=1`, il reçoit encore `wl_callback.done` environ une fois par
   seconde.
 - Même essai avec une fenêtre réduite.

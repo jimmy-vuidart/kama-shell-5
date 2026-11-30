@@ -107,17 +107,6 @@ impl Rect {
         }
     }
 
-    /// Splits into a left part `first` pixels wide and a right part, separated
-    /// by `gap`. No pixel is lost: both widths plus the gap equal `self.w`.
-    pub fn split_columns(self, first: i32, gap: i32) -> (Self, Self) {
-        let first = first.clamp(0, (self.w - gap).max(0));
-        let second = (self.w - gap - first).max(0);
-        (
-            Self::new(self.x, self.y, first, self.h),
-            Self::new(self.right() - second, self.y, second, self.h),
-        )
-    }
-
     /// Splits into a top part `first` pixels high and a bottom part, separated
     /// by `gap`.
     pub fn split_rows(self, first: i32, gap: i32) -> (Self, Self) {
@@ -212,23 +201,6 @@ mod tests {
         let rect = Rect::new(0, 0, 10, 10).inset(Insets::uniform(8));
 
         assert_eq!(rect.size(), Size::new(0, 0));
-    }
-
-    #[test]
-    fn split_columns_loses_no_pixel() {
-        let (left, right) = Rect::new(60, 8, 1852, 1064).split_columns(922, 8);
-
-        assert_eq!(left, Rect::new(60, 8, 922, 1064));
-        assert_eq!(right, Rect::new(990, 8, 922, 1064));
-        assert_eq!(left.w + 8 + right.w, 1852);
-    }
-
-    #[test]
-    fn split_columns_keeps_both_parts_inside_when_first_is_too_large() {
-        let (left, right) = Rect::new(0, 0, 100, 50).split_columns(500, 8);
-
-        assert_eq!(left, Rect::new(0, 0, 92, 50));
-        assert_eq!(right, Rect::new(100, 0, 0, 50));
     }
 
     #[test]

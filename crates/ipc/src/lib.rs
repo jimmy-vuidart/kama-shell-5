@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use coquille_model::{LayoutKind, OutputRole, Scale};
+use coquille_model::{OutputRole, Scale};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -84,8 +84,6 @@ pub struct Snapshot {
     pub screens: Vec<Screen>,
     /// The window focused last comes first.
     pub windows: Vec<Window>,
-    /// Where the user tidied each application.
-    pub habits: Vec<Habit>,
     /// X11 applications count in real pixels: a place on the desktop is
     /// this many times larger for them.
     #[serde(default)]
@@ -93,9 +91,6 @@ pub struct Snapshot {
     /// A touchpad is plugged in (a laptop).
     #[serde(default)]
     pub touchpad: bool,
-    /// Spatial mode: windows open maximized edge-to-edge on each screen.
-    #[serde(default)]
-    pub spatial: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,7 +107,6 @@ pub struct Screen {
     /// Its logical size.
     pub width: i32,
     pub height: i32,
-    pub layout: LayoutKind,
     /// Held by a fullscreen window (game mode): it shows no panel.
     pub anchored: bool,
     #[serde(default)]
@@ -131,18 +125,9 @@ pub struct Window {
     pub app: String,
     pub title: String,
     pub screen: OutputRole,
-    /// Its slot on that screen; `None` when it floats.
-    pub slot: Option<usize>,
     /// It has the focus.
     pub active: bool,
     pub minimized: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Habit {
-    pub app: String,
-    pub screen: OutputRole,
-    pub slot: usize,
 }
 
 /// From the compositor to the programs of the shell.
@@ -209,11 +194,7 @@ pub enum Command {
         apps: Vec<String>,
         screen: OutputRole,
     },
-    /// Forgets where an application was tidied.
-    Forget {
-        app: String,
-    },
-    /// Opens or closes the drawer, as its shortcut does.
+    /// Opens or closes the launcher, as its shortcut does.
     ToggleLauncher,
     SetTheme {
         theme: ThemeName,
@@ -348,7 +329,6 @@ mod tests {
                 y: 0,
                 width: 1920,
                 height: 1080,
-                layout: LayoutKind::TwoColumns,
                 anchored: false,
                 scale: Scale::new(1.5),
                 pixel_width: 2880,
@@ -359,18 +339,11 @@ mod tests {
                 app: "discord".into(),
                 title: "# raid-mardi".into(),
                 screen: OutputRole::Left,
-                slot: Some(0),
                 active: true,
                 minimized: false,
             }],
-            habits: vec![Habit {
-                app: "discord".into(),
-                screen: OutputRole::Left,
-                slot: 0,
-            }],
             x11_scale: Scale::new(1.5),
             touchpad: true,
-            spatial: true,
         }
     }
 
@@ -382,9 +355,6 @@ mod tests {
             Command::OpenOn {
                 apps: vec!["firefox".into(), "Navigator".into()],
                 screen: OutputRole::Center,
-            },
-            Command::Forget {
-                app: "firefox".into(),
             },
             Command::ToggleLauncher,
             Command::SetTheme {
@@ -443,14 +413,14 @@ mod tests {
 
     #[test]
     fn a_state_from_an_older_compositor_has_real_screens() {
-        let line = r##"{"event":"state","theme":"dark","accent":"#7aa7ff","screens":[],"windows":[],"habits":[]}"##;
+        let line =
+            r##"{"event":"state","theme":"dark","accent":"#7aa7ff","screens":[],"windows":[]}"##;
 
         let Event::State(snapshot) = decode::<Event>(line).unwrap() else {
             panic!("not a state");
         };
 
         assert!(!snapshot.simulated);
-        assert!(!snapshot.spatial);
     }
 
     #[test]

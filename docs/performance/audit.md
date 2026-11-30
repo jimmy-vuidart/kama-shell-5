@@ -25,18 +25,18 @@ touchent des fichiers modifiés depuis, donc leurs numéros de ligne ne valent p
 | #13 | réglé | `damage_since` rend `self.geometry` (relatif à la sortie) alors que Smithay attend un rectangle relatif à l'élément (doc de `Element::damage_since`). Correctif d'une ligne : `Rectangle::from_size(self.geometry.size)` |
 | #14 | choix à rediscuter | toujours « coupé pour de bon » (`game.rs`, `Boost::scanout_failed`), mais c'est une décision écrite et testée, pas un oubli. À trancher sur le matériel |
 | #15 | valable | `commit` modifié depuis (verrouillage, glisser-déposer), toujours sans test de visibilité avant de redessiner |
-| #16 | à revérifier | `decoration/paint.rs` modifié depuis (Alt+Tab sur GPU, icônes) |
+| #16 | à revérifier | `decoration/paint.rs` modifié depuis (Alt+Tab sur GPU, icônes) ; il ne reste à peindre que les barres de titre |
 | #17 | atténué | `identity` ne relit plus le catalogue que pour une appli inconnue dont l'empreinte a changé (quelques `stat`) ; fond d'écran et capture toujours sur le fil principal |
 | #18 | valable | `Handle::from_rgba` toujours dans `view()` (`ui/bar.rs`, `ui/toasts.rs`) |
 | #19 | valable | `installed.rs` relit toutes les 3 s, rétroéclairage toutes les 2 s |
 | #20 | **réglé** | un seul réveil à l'échéance de la prochaine bulle (`NotifyState::next_expiry`), aucun pour les bulles permanentes ; même traitement pour l'OSD |
-| #21 | atténué | l'accueil spatial ne s'ouvre plus que sur les écrans libres (`ab01308`) ; recalculs dans `view()` non revus |
+| #21 | atténué | le lanceur `coquille-home` ne s'ouvre plus que sur les écrans libres (`ab01308`) ; recalculs dans `view()` non revus |
 | #22 | **réglé** | `pactl` ne tourne plus sur le fil de l’interface : interrogé en `spawn_blocking` au démarrage et à l’ouverture de la page Audio ; un changement de fichier ne fait que réappliquer la dernière réponse
 | #23 | à revérifier | `backend/udev.rs` très modifié depuis (`7ef9e11` : redessin par écran) |
 | #24 | à revérifier | `render/scene.rs` modifié 7 fois depuis |
 | #25 | à moitié réglé | `WouldBlock` réglé : chaque programme a un tampon sortant (`Outbox`, plafond 8 Mio), vidé par la boucle quand la socket redevient inscriptible ; seule une vraie erreur ou le plafond dépassé raccroche. Reste : `Snapshot` en O(W²) avec double clone |
-| #26 | valable | `model/src/desk.rs` inchangé |
-| #27 | valable | `persist.rs` écrit sur le fil principal ; `cursor.rs`, `steam.rs`, `xwayland.rs` inchangés |
+| #26 | **réglé** | `Desk::arrangement` calcule la fenêtre focalisée une fois ; `Shell::sync` indexe les rangs (O(W)) |
+| #27 | valable | le compositeur n'écrit plus rien pendant un glisser ; `cursor.rs`, `steam.rs`, `xwayland.rs` inchangés |
 | #28 | partiel | zombies : valable (= ticket 10) ; jetons xdg-activation jamais utilisés : jamais purgés ; mémoire des notifications : bornée depuis (`MAX_BODY`…), à revérifier |
 | #29 | valable | `needs_sync` toujours absent de `udev.rs` |
 | #30 | à revérifier | `paint.rs` modifié depuis |
@@ -64,10 +64,10 @@ Ordre conseillé : **#13** (une ligne, bug réel), **#25** (fiabilité du dock),
 
 - [x] **#1 — `[Avéré]` `full_redraw = true` détruit tous les swapchains GBM sur tous les écrans à chaque drag/resize/focus**
   - **Où** : `crates/compositor/src/shell.rs:947-952`, `crates/compositor/src/backend/udev.rs:652-656`, `crates/compositor/src/input.rs:950-1062`
-  - **Cause** : `apply_arrangement()` positionne systématiquement `self.full_redraw = true`. Dans `udev.rs`, `full_redraw` appelle `screen.surface.reset_buffers()` sur tous les écrans (même inchangés ou ancrés en jeu), ce qui détruit et réalloue tous les buffers GBM, framebuffers DRM et `EGLImage` (~36 Mo sur 3 écrans, ~33 Mo en 4K). Pendant `Moving`, `Resizing` ou `Splitting`, `apply_arrangement()` est appelé sur chaque `PointerMotion` (1000–8000 Hz, même sans changement de `Rect` entier) et inonde le client de `send_pending_configure()` sans throttling.
-  - **Impact** : Saccades au drag/resize/split, pics CPU/noyau/GPU, re-flou intégral des 3 écrans et perturbation possible de l'écran de jeu.
-  - **Piste** : Supprimer `full_redraw = true` d'`apply_arrangement()` ; utiliser `reset_buffer_ages()` là où une invalidation est réellement requise ; ajouter un chemin rapide pour `Moving`/`Resizing`/`Splitting` avec court-circuit sur `Rect` identique et cadence des `configure` sur vblank.
-  - **Traité** (`7ef9e11`) : plus de `full_redraw`/`reset_buffers()` dans `apply_arrangement()` ; les rares redessins complets (thème, capot, retour de VT, région de capture) ne font qu'oublier l'âge des tampons (`reset_buffer_ages()`), écran par écran ; `reset_buffers()` ne reste qu'après l'échec d'un affichage direct, sur l'écran concerné ; `activate()` fait déjà `reset_state()` au retour de VT. Glisser/redimensionner/séparation : retour immédiat si rien n'a bougé d'un pixel (`move_floating`, `resize_floating`, `apply_arrangement`), `configure` envoyés au plus une fois par image (`ConfigurePacing`, vidé au début de chaque image), habitudes, largeurs et état IPC reportés au relâcher.
+  - **Cause** : `apply_arrangement()` positionne systématiquement `self.full_redraw = true`. Dans `udev.rs`, `full_redraw` appelle `screen.surface.reset_buffers()` sur tous les écrans (même inchangés ou ancrés en jeu), ce qui détruit et réalloue tous les buffers GBM, framebuffers DRM et `EGLImage` (~36 Mo sur 3 écrans, ~33 Mo en 4K). Pendant `Moving` ou `Resizing`, `apply_arrangement()` est appelé sur chaque `PointerMotion` (1000–8000 Hz, même sans changement de `Rect` entier) et inonde le client de `send_pending_configure()` sans throttling.
+  - **Impact** : Saccades au drag/resize, pics CPU/noyau/GPU, re-flou intégral des 3 écrans et perturbation possible de l'écran de jeu.
+  - **Piste** : Supprimer `full_redraw = true` d'`apply_arrangement()` ; utiliser `reset_buffer_ages()` là où une invalidation est réellement requise ; ajouter un chemin rapide pour `Moving`/`Resizing` avec court-circuit sur `Rect` identique et cadence des `configure` sur vblank.
+  - **Traité** (`7ef9e11`) : plus de `full_redraw`/`reset_buffers()` dans `apply_arrangement()` ; les rares redessins complets (thème, capot, retour de VT, région de capture) ne font qu'oublier l'âge des tampons (`reset_buffer_ages()`), écran par écran ; `reset_buffers()` ne reste qu'après l'échec d'un affichage direct, sur l'écran concerné ; `activate()` fait déjà `reset_state()` au retour de VT. Glisser/redimensionner : retour immédiat si rien n'a bougé d'un pixel (`move_floating`, `resize_floating`, `apply_arrangement`), `configure` envoyés au plus une fois par image (`ConfigurePacing`, vidé au début de chaque image), état IPC reporté au relâcher.
 
 - [x] **#2 — `[Avéré]` `redraw_needed` global + timer `screen.frame` sur frame vide (`is_empty`) cassant le frame pacing multi-écrans & VRR**
   - **Où** : `crates/compositor/src/state.rs:207-209`, `crates/compositor/src/backend/udev.rs:443`, `crates/compositor/src/backend/udev.rs:645-668`, `crates/compositor/src/backend/udev.rs:819-879`, `crates/compositor/src/handlers/compositor.rs:116`
@@ -113,16 +113,16 @@ Ordre conseillé : **#13** (une ligne, bug réel), **#25** (fiabilité du dock),
 
 - [x] **#8 — `[Avéré]` Dock : tick horloge 1 Hz permanent redessinant TOUTES les surfaces wgpu chaque seconde**
   - **Où** : `crates/dock/src/app.rs:3699-3704`, `crates/dock/src/app.rs:2357-2364`
-  - **Cause** : `iced::time::every(Duration::from_secs(1))` émet `Message::Tick` chaque seconde alors que l'horloge affiche `HH:MM` sans secondes. Dans `iced_layershell`, chaque message déclenche `request_refresh_all` → `view()` + rendu wgpu + `wl_surface.commit()` sur toutes les surfaces (en mode spatial 3 écrans : 6 surfaces wgpu/sec), réveillant aussi le compositeur et le flou Dual Kawase chaque seconde.
+  - **Cause** : `iced::time::every(Duration::from_secs(1))` émet `Message::Tick` chaque seconde alors que l'horloge affiche `HH:MM` sans secondes. Dans `iced_layershell`, chaque message déclenche `request_refresh_all` → `view()` + rendu wgpu + `wl_surface.commit()` sur toutes les surfaces (3 écrans : 6 surfaces wgpu/sec), réveillant aussi le compositeur et le flou Dual Kawase chaque seconde.
   - **Impact** : Wakeups CPU/GPU permanents à 1 Hz au repos et pendant le jeu ; perte d'autonomie sur portable 4K.
   - **Piste** : Aligner le timer sur le changement de minute (`60 - now.second()` secondes, 1 wakeup/min hors mode mock mixeur).
-  - **Traité** (`257b412`) : l'horloge ne réveille l'interface qu'au changement de minute (vérifie au plus toutes les 15 s sans redessiner, pour la sortie de veille) ; widgets spatiaux toujours rafraîchis chaque minute ; mixeur simulé inchangé.
+  - **Traité** (`257b412`) : l'horloge ne réveille l'interface qu'au changement de minute (vérifie au plus toutes les 15 s sans redessiner, pour la sortie de veille) ; cartes du lanceur toujours rafraîchies chaque minute ; mixeur simulé inchangé.
 
 - [x] **#9 — `[Avéré]` Dock : empreinte VRAM/RAM multi-surfaces (`iced_wgpu` duplique atlas GPU, worker et `fontdb` par surface)**
-  - **Où** : `crates/dock/src/app.rs:1020-1196`, `crates/dock/src/app.rs:1247-1258`, `crates/dock/src/ui/spatial/bar.rs:22`, `vendor/iced_wgpu/src/image/atlas.rs:13`
-  - **Cause** : Chaque surface `iced_layershell` instancie son propre `Renderer` avec un `image::Cache` non partagé : atlas `2048×2048` (16 Mo VRAM, 32 Mo en GL), thread `Worker`, `StagingBelt` (6 Mo), copie complète de `usvg::fontdb::Database` et swapchain propre. En mode spatial 3 écrans, 6 surfaces permanentes (dont 3 `coquille-home` plein écran même recouverts par des fenêtres) restent allouées, plus un `coquille-controls` plein écran pour un popover 348×420 px et des barres spatiales ~296 px de large (~81 % transparentes).
+  - **Où** : `crates/dock/src/app.rs:1020-1196`, `crates/dock/src/app.rs:1247-1258`, `crates/dock/src/ui/sidebar.rs`, `vendor/iced_wgpu/src/image/atlas.rs:13`
+  - **Cause** : Chaque surface `iced_layershell` instancie son propre `Renderer` avec un `image::Cache` non partagé : atlas `2048×2048` (16 Mo VRAM, 32 Mo en GL), thread `Worker`, `StagingBelt` (6 Mo), copie complète de `usvg::fontdb::Database` et swapchain propre. Sur 3 écrans, 6 surfaces permanentes (dont 3 `coquille-home` plein écran même recouverts par des fenêtres) restent allouées, plus un `coquille-controls` plein écran pour un popover 348×420 px et des barres latérales ~296 px de large (~81 % transparentes).
   - **Impact** : ~200–350+ Mo de VRAM permanents, 6+ threads worker et 6 copies de la base de polices en RAM.
-  - **Piste** : Partager `image::Cache` dans `Engine` (`vendor/iced_wgpu`) ; ne garder `coquille-home` ouvert que sur les écrans sans fenêtre visible ; dimensionner le popover spatial à sa taille réelle.
+  - **Piste** : Partager `image::Cache` dans `Engine` (`vendor/iced_wgpu`) ; ne garder `coquille-home` ouvert que sur les écrans sans fenêtre visible ; dimensionner le popover à sa taille réelle.
   - **Partiellement traité** : cache d'images partagé par toutes les surfaces (`62011ff`, `vendor/iced_wgpu`, documenté dans `vendor/README.md` ; éviction après 90 s sans usage par aucune surface) ; `coquille-home` seulement sur les écrans sans fenêtre visible ni jeu (`ab01308`). **Différé** : `coquille-controls` garde sa surface plein écran, car son fond transparent est ce qui ferme le popover au clic à l'extérieur (et avale ce clic). Une surface à la taille du popover ne recevrait pas ces clics, et layer-shell n'a pas de signal « clic ailleurs » sans grab `xdg_popup` : il faudrait un événement IPC et un traitement dans le compositeur, ce qui change le comportement. Son coût n'existe que tant que le popover est ouvert. Swapchains et `StagingBelt` restent par surface (inhérent à wgpu).
 
 ---
@@ -132,7 +132,7 @@ Ordre conseillé : **#13** (une ligne, bug réel), **#25** (fiabilité du dock),
 - [ ] **#10 — `[Avéré]` Dual Kawase blur : passe 1:1 pleine résolution, pyramides `down[]` non mutualisées et re-captures via `blur_margin`**
   - **Où** : `crates/compositor/src/render/glass.rs:114-147`, `crates/compositor/src/render/glass.rs:590-668`, `crates/compositor/src/render/scene.rs:1265-1277`
   - **Cause** : Copie `glBlitFramebuffer` 1:1 et passe finale `up[0]` (8 taps) en pleine résolution 1:1 (jusqu'à 3840×2160 = 33,2 Mo, 8 à 12 passes en 4K). Chaque `GlassElement` garde ses propres textures intermédiaires `down[]` en VRAM (50–80 textures sur 3 écrans). `blur_margin` (32–76 px, jusqu'à 437 px à `strength = 5` en 4K) déborde du dock dans les fenêtres adjacentes à 8 px : un défilement/vidéo près du dock refloute toute la barre à 60–144 FPS. Idem pendant le fondu des drop zones (`overlay_alpha`).
-  - **Impact** : Coût GPU/VRAM et consommation batterie élevés en 4K Intel ; saccades pendant `Super + glisser` ou scroll près du dock.
+  - **Impact** : Coût GPU/VRAM et consommation batterie élevés en 4K Intel ; saccades pendant un glisser de fenêtre ou un défilement près de la barre latérale.
   - **Piste** : Blitter en demi-résolution (`GL_LINEAR`) et arrêter l'upsample à demi-résolution ; mutualiser un pool scratch `down[]` dans `SharedGl` ; passer l'opacité des drop zones en uniform au lieu de `Element::alpha`.
 
 - [ ] **#11 — `[Avéré]` Overdraw 2,5×–3,2× dans `draw_glass` et coût excessif du shader `glass.frag` (`liquid_glass`)**
@@ -161,15 +161,15 @@ Ordre conseillé : **#13** (une ligne, bug réel), **#25** (fiabilité du dock),
 
 - [ ] **#15 — `[Avéré]` `CompositorHandler::commit` : travail redondant à 240 FPS et redraws de surfaces invisibles / panneaux**
   - **Où** : `crates/compositor/src/handlers/compositor.rs:72-117`, `crates/compositor/src/panels.rs:193-264`
-  - **Cause** : Chaque `wl_surface.commit` exécute 2 scans O(W) des fenêtres, `map_window`, 2 remontées `get_parent`, 3 lookups `layer_map_for_output` dans `commit_panel`, les popups, puis `queue_redraw()` inconditionnellement — même pour un onglet caché, une fenêtre réduite ou masquée derrière un jeu. Sur commit d'un panneau animé, `commit_panel()` exécute `map.arrange()`, `tell_panels_scale()` et 2× `self.panels()` à chaque frame.
+  - **Cause** : Chaque `wl_surface.commit` exécute 2 scans O(W) des fenêtres, `map_window`, 2 remontées `get_parent`, 3 lookups `layer_map_for_output` dans `commit_panel`, les popups, puis `queue_redraw()` inconditionnellement — même pour une fenêtre cachée derrière celle affichée, réduite ou masquée derrière un jeu. Sur commit d'un panneau animé, `commit_panel()` exécute `map.arrange()`, `tell_panels_scale()` et 2× `self.panels()` à chaque frame.
   - **Impact** : Surcoût CPU par frame en jeu 240 FPS ; réveils GPU continus causés par des fenêtres invisibles.
   - **Piste** : Brancher exclusivement `window` vs `panel` vs `popup`, ignorer `queue_redraw()` si `!managed.geometry.visible` (ou subsurface sync), et n'appeler `arrange_panels()` que si l'état layer-shell change.
 
-- [ ] **#16 — `[Avéré]` Re-rastérisation CPU + nouvelle texture GL sur resize/split/hover/titre + `capsule_group` 5–10× trop large**
+- [ ] **#16 — `[Avéré]` Re-rastérisation CPU + nouvelle texture GL sur resize/hover/titre**
   - **Où** : `crates/compositor/src/shell.rs:467-553`, `crates/compositor/src/decoration/paint.rs:268-364`
-  - **Cause** : Chaque changement de `TitlebarSpec` / `GroupSpec` (resize, split, titre de terminal, hover d'un bouton) repeint toute la barre en CPU et recrée un `MemoryRenderBuffer::from_slice` (copie + nouvel `Id` Smithay + `glTexImage2D`, ~1,16 Mo en 4K). `capsule_group` alloue sa texture sur toute la largeur de la bande (jusqu'à 3840×64 px ≈ 983 Ko, 80–95 % transparents) au lieu de `layout.rect` et shape chaque label deux fois. `rename_window` ne court-circuite pas quand `app_id` et `title` sont inchangés.
-  - **Impact** : Charge CPU/VRAM et damage inutiles sur resize/split/hover/titres animés.
-  - **Piste** : Allouer `capsule_group` à `layout.rect.size()` ; réutiliser `MemoryRenderBuffer::render()` avec damage partiel ; court-circuiter `rename_window` sur valeur identique.
+  - **Cause** : Chaque changement de `TitlebarSpec` (resize, titre de terminal, hover d'un bouton) repeint toute la barre en CPU et recrée un `MemoryRenderBuffer::from_slice` (copie + nouvel `Id` Smithay + `glTexImage2D`, ~1,16 Mo en 4K). `rename_window` ne court-circuite pas quand `app_id` et `title` sont inchangés.
+  - **Impact** : Charge CPU/VRAM et damage inutiles sur resize/hover/titres animés.
+  - **Piste** : Réutiliser `MemoryRenderBuffer::render()` avec damage partiel ; court-circuiter `rename_window` sur valeur identique.
 
 - [ ] **#17 — `[Avéré]` I/O bloquantes sur le thread principal du compositeur : `Applications::identity`, `wallpaper`, `screenshot`**
   - **Où** : `crates/compositor/src/decoration/naming.rs:30-41`, `crates/apps/src/catalog.rs:192-261`, `crates/compositor/src/wallpaper.rs:295-412`, `crates/compositor/src/screenshot.rs:57-242`, `crates/compositor/src/render/scene.rs:1067-1081`
@@ -199,10 +199,10 @@ Ordre conseillé : **#13** (une ligne, bug réel), **#25** (fiabilité du dock),
   - **Piste** : Armer un unique timer one-shot jusqu'à la prochaine échéance `expire_ms.is_some()` (aucun timer si tous les toasts visibles sont sticky).
 
 - [ ] **#21 — `[Avéré]` Dock : recalculs massifs dans `view()` (`identify()`, `filter_apps()`, `started_games()`, `plain_text()`) + polling HTTPS 60 s hors visibilité**
-  - **Où** : `crates/dock/src/ui/spatial/launcher.rs:241-386`, `crates/dock/src/ui/spatial/cards.rs:507-509`, `crates/dock/src/ui/controls.rs:421-707`, `crates/dock/src/model/mod.rs:57-123`, `crates/dock/src/app.rs:1580-1678`, `crates/dock/src/backend/tasks.rs:56-67`, `crates/dock/src/backend/foundry.rs:101-116`
-  - **Cause** : `dock.identify()` scanne les jeux Steam (avec `format!("steam_app_{}")` par jeu) puis `Catalog::find` (4× O(N) + `.to_lowercase()`), appelé jusqu'à 80–90 fois par `view()` en mode spatial (et à 12,5 Hz dans le mixeur). `filter_apps`, `started_games` (24 items × 3 écrans) et `plain_text` (×200) recalculent à chaque `view()`. Côté réseau, les widgets spatiaux font 3 requêtes HTTPS/min même tiroir fermé ou jeu ancré, en recréant un `ureq::Agent` neuf à chaque minute (pas de keep-alive / cache TLS).
+  - **Où** : `crates/dock/src/ui/launcher.rs`, `crates/dock/src/ui/cards.rs`, `crates/dock/src/ui/controls.rs:421-707`, `crates/dock/src/model/mod.rs:57-123`, `crates/dock/src/app.rs:1580-1678`, `crates/dock/src/backend/tasks.rs:56-67`, `crates/dock/src/backend/foundry.rs:101-116`
+  - **Cause** : `dock.identify()` scanne les jeux Steam (avec `format!("steam_app_{}")` par jeu) puis `Catalog::find` (4× O(N) + `.to_lowercase()`), appelé jusqu'à 80–90 fois par `view()` (et à 12,5 Hz dans le mixeur). `filter_apps`, `started_games` (24 items × 3 écrans) et `plain_text` (×200) recalculent à chaque `view()`. Côté réseau, les cartes du lanceur font 3 requêtes HTTPS/min même lanceur fermé ou jeu ancré, en recréant un `ureq::Agent` neuf à chaque minute (pas de keep-alive / cache TLS).
   - **Impact** : Latence de frappe, churn allocateur CPU sur `view()`, réveils réseau/Wi-Fi et charge TLS inutiles.
-  - **Piste** : Indexer `Catalog` et jeux Steam en `HashMap` ; pré-calculer `Identity`, `fold` et `plain_text` à l'ingestion ; partager un `ureq::Agent` (`LazyLock`) et ne poller que lorsqu'un lanceur spatial est visible hors jeu ancré.
+  - **Piste** : Indexer `Catalog` et jeux Steam en `HashMap` ; pré-calculer `Identity`, `fold` et `plain_text` à l'ingestion ; partager un `ureq::Agent` (`LazyLock`) et ne poller que lorsqu'un lanceur est visible hors jeu ancré.
 
 ---
 
@@ -215,7 +215,7 @@ Ordre conseillé : **#13** (une ligne, bug réel), **#25** (fiabilité du dock),
 
 - [ ] **#23 — `[Avéré]` `refresh_chrome()`, `refresh_switcher()`, `keep_animating()` et `panels()` exécutés N fois par cycle (par écran)**
   - **Où** : `crates/compositor/src/backend/udev.rs:665-692`, `crates/compositor/src/backend/udev.rs:880`, `crates/compositor/src/animate.rs:213-237`, `crates/compositor/src/shell.rs:417-537`
-  - **Cause** : Exécutés 3 fois par cycle sur 3 écrans avec allocations de `TitlebarSpec`/`GroupSpec` (`String`/`Vec`) juste pour comparer `==`. `keep_animating()` réveille les 3 écrans tant qu'une animation joue sur 1 écran et peut purger une animation avant que les écrans suivants ne dessinent leur dernière frame.
+  - **Cause** : Exécutés 3 fois par cycle sur 3 écrans avec allocations de `TitlebarSpec` (`String`/`Vec`) juste pour comparer `==`. `keep_animating()` réveille les 3 écrans tant qu'une animation joue sur 1 écran et peut purger une animation avant que les écrans suivants ne dessinent leur dernière frame.
   - **Piste** : Appeler `refresh_chrome`/`refresh_switcher` une fois avant la boucle (avec dirty flag + comparaison par `&str`), et `keep_animating()` une fois après la boucle en marquant uniquement les `OutputId` animés.
 
 - [ ] **#24 — `[Avéré]` `pieces()` alloue à chaque frame immobile et conserve en VRAM les textures des fenêtres cachées/réduites**
@@ -228,15 +228,16 @@ Ordre conseillé : **#13** (une ligne, bug réel), **#25** (fiabilité du dock),
   - **Cause** : `broadcast()` utilise `write_all()` sur socket non-bloquant et expulse immédiatement le client sur `WouldBlock`. `snapshot()` est en O(W²), clone tout le `Snapshot` une 2e fois pour sérialiser, et tourne inutilement pendant les drags ou les `rename_window` identiques.
   - **Piste** : Tampon sortant borné par client avec `Interest::WRITE` ; sérialiser par référence (`&Snapshot`) ; ne marquer `ipc.stale` que lorsque les champs exposés en IPC changent.
 
-- [ ] **#26 — `[Avéré]` Complexité O(W²) / O(W² log W) dans `Desk::arrangement()`, `Shell::sync()` et `State::manage()`**
+- [x] **#26 — `[Avéré]` Complexité O(W²) / O(W² log W) dans `Desk::arrangement()`, `Shell::sync()` et `State::manage()`**
   - **Où** : `crates/model/src/desk.rs:1211-1295`, `crates/compositor/src/shell.rs:398-412`, `crates/compositor/src/shell.rs:677-714`
   - **Cause** : `Desk::geometry()` rappelle `self.focused()` pour chaque fenêtre ; `Shell::sync()` fait un lookup linéaire dans `sort_by_key` ; `State::manage()` calcule `arrangement()` jusqu'à 3 fois à l'ouverture d'une fenêtre.
   - **Piste** : Calculer `focused` une seule fois en tête d'`arrangement()` et indexer les positions en O(W) dans `Shell::sync()`.
+  - **Traité** : `focused` calculé une fois par `arrangement()`, rangs indexés dans `Shell::sync()`. `State::manage()` reste à relire.
 
 - [ ] **#27 — `[Avéré]` Écritures disque, roundtrip X11 et chargement curseurs/VDF/tray synchrones**
-  - **Où** : `crates/compositor/src/persist.rs:58-64`, `crates/compositor/src/xwayland.rs:229-251`, `crates/compositor/src/cursor.rs:52-93`, `crates/dock/src/app.rs:3037-3050`, `crates/dock/src/app.rs:3888-3898`, `crates/dock/src/steam.rs:200-352`, `crates/dock/src/backend/tray.rs:293-395`
+  - **Où** : `crates/compositor/src/xwayland.rs:229-251`, `crates/compositor/src/cursor.rs:52-93`, `crates/dock/src/app.rs:3037-3050`, `crates/dock/src/app.rs:3888-3898`, `crates/dock/src/steam.rs:200-352`, `crates/dock/src/backend/tray.rs:293-395`
   - **Cause** :
-    - `memory.json` et `proportions.json` écrits synchronement dans `apply_arrangement()` ; `volumes.json` écrit à chaque pas de slider audio ; `dock::spawn()` utilise `Command::status()` bloquant.
+    - `volumes.json` écrit à chaque pas de slider audio ; `dock::spawn()` utilise `Command::status()` bloquant.
     - `update_xwayland_primary` fait un roundtrip X11 synchrone (`get_randr_primary_output`) depuis le thread principal du compositeur.
     - `CursorImages::get` charge et décode toutes les tailles/frames XCursor synchronement dans `render_screen()` sans tester `alt_names()`.
     - `steam::load_playtimes` tokenise tout `localconfig.vdf` en centaines de milliers de `String` sur le thread principal au boot du dock.

@@ -1,4 +1,5 @@
-//! HTTP client for the spatial launcher's Kama-Foundry project tickets API.
+//! HTTP client for the Kama-Foundry project tickets API of the « Tâches des
+//! projets » card of the launcher.
 //!
 //! Fetches projects and active tickets from `https://foundry.vuidart.com/api/v1`
 //! authenticated with `Authorization: Bearer <token>`.

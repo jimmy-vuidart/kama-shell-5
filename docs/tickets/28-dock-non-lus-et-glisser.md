@@ -10,7 +10,7 @@
 
 - Le badge des messages non lus existe, mais seule la simulation (`--mock`)
   en montre.
-- Glisser une icône du tiroir vers un écran pour l'y ouvrir n'est pas fait ;
+- Glisser une icône du lanceur vers un écran pour l'y ouvrir n'est pas fait ;
   le menu « Ouvrir sur » de la barre le remplace.
 
 ## Piste
@@ -19,14 +19,14 @@
    (Discord, Thunderbird, Telegram l'émettent), rattacher le compte à l'appli
    par son fichier `.desktop`.
 2. **Glisser** : la commande « ouvrir sur un écran » existe déjà dans le
-   canal du shell ; il manque le geste, qui quitte la surface du tiroir.
-   À concevoir avec Jimmy (aperçu de l'écran visé ? emplacement précis ?).
+   canal du shell ; il manque le geste, qui quitte la surface du lanceur.
+   À concevoir avec Jimmy (aperçu de l'écran visé ?).
 
 ## Terminé quand
 
 - Un message reçu dans Discord fait apparaître le badge, qui disparaît une
   fois lu.
-- Une icône lâchée sur un écran y ouvre l'appli, sans changer sa mémoire.
+- Une icône lâchée sur un écran y ouvre l'appli.
 
 ## Liens
 

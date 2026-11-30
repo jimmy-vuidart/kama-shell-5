@@ -1,6 +1,6 @@
 //! What is installed while the dock runs: the desktop files and the Steam
 //! library are summed up every few seconds, and the dock is told when that
-//! changed and holds still, so that the drawer lists an application as soon as it is
+//! changed and holds still, so that the launcher lists an application as soon as it is
 //! installed, without logging out.
 
 use std::time::Duration;

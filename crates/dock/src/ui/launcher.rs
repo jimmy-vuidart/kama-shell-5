@@ -1,4 +1,6 @@
-//! Spatial launcher surface (permanent Bottom home or full-blur Overlay).
+//! The launcher: always there on a screen without window (`Layer::Bottom`),
+//! or opened over the window of its screen, on blurred glass
+//! (`Layer::Overlay`).
 
 use coquille_ipc::Window;
 use coquille_model::OutputRole;
@@ -12,16 +14,15 @@ use iced::{Alignment, Border, Color, Element, Length, Padding, Size, window};
 
 use super::cards;
 use crate::app::{Dock, Message};
-use crate::model::drawer;
-use crate::model::spatial::{
-    APP_ROW_GAP, APP_TILE_HEIGHT, MAX_APPS_WIDTH, MAX_CONTENT_WIDTH, SEARCH_MAX_WIDTH,
-    SpatialLayout, filter_apps,
+use crate::model::launcher::{
+    self, APP_ROW_GAP, APP_TILE_HEIGHT, Layout, MAX_APPS_WIDTH, MAX_CONTENT_WIDTH,
+    SEARCH_MAX_WIDTH, filter_apps,
 };
 use crate::ui::icons::{self, Glyph};
 use crate::ui::style::{self, Palette};
 
-/// Whether the spatial launcher is rendered as a permanent `Layer::Bottom` home
-/// or as a full-screen `Layer::Overlay` over a maximized window.
+/// Whether the launcher is the one always there (`Layer::Bottom`)
+/// or the one opened over the window of its screen (`Layer::Overlay`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LauncherMode {
     /// Permanent `Layer::Bottom` home shown on screens with no visible window.
@@ -30,13 +31,13 @@ pub enum LauncherMode {
     Overlay,
 }
 
-/// Unique `text_input` identifier for the spatial search field on each surface.
+/// Unique `text_input` identifier for the search field of each launcher.
 pub fn search_id(screen: Option<OutputRole>) -> &'static str {
     match screen {
-        None => crate::app::SEARCH,
-        Some(OutputRole::Left) => "spatial-search-left",
-        Some(OutputRole::Center) => "spatial-search-center",
-        Some(OutputRole::Right) => "spatial-search-right",
+        None => "search",
+        Some(OutputRole::Left) => "search-left",
+        Some(OutputRole::Center) => "search-center",
+        Some(OutputRole::Right) => "search-right",
     }
 }
 
@@ -72,7 +73,7 @@ fn app_presence(
     }
 }
 
-/// Renders the spatial launcher: centered search bar, 2-column Liquid Glass
+/// Renders the launcher: centered search bar, 2-column Liquid Glass
 /// dashboard, and paginated GNOME-style floating application grid (no scroll).
 #[allow(clippy::too_many_arguments)]
 pub fn view<'a>(
@@ -94,7 +95,7 @@ pub fn view<'a>(
         .map(|size| size.height)
         .or_else(|| fallback_screen.map(|s| s.height as f32))
         .unwrap_or(1080.0);
-    let layout = SpatialLayout::for_size(usable_width, usable_height);
+    let layout = Layout::for_size(usable_width, usable_height);
     let target = match mode {
         LauncherMode::Overlay => None,
         LauncherMode::Home => Some(screen),
@@ -140,8 +141,8 @@ fn search_bar<'a>(
 ) -> Element<'a, Message> {
     let field = text_input("Rechercher une application ou un jeu…", query)
         .id(search_id(target))
-        .on_input(move |q| Message::SpatialQuery(target, q))
-        .on_submit(Message::SpatialSubmit(target))
+        .on_input(move |q| Message::Query(target, q))
+        .on_submit(Message::Submit(target))
         .size(14.5)
         .padding(0)
         .width(Length::Fill)
@@ -161,7 +162,7 @@ fn search_bar<'a>(
     if !query.is_empty() {
         let clear = button(icons::glyph(Glyph::Close, 14.0, palette.muted))
             .padding(Padding::from([4.0, 4.0]))
-            .on_press(Message::SpatialQuery(target, String::new()))
+            .on_press(Message::Query(target, String::new()))
             .style(style::flat(palette.hover, 8.0));
         line = line.push(clear);
     }
@@ -183,7 +184,7 @@ const ROW_2_HEIGHT: f32 = 274.0;
 
 fn dashboard_section<'a>(
     dock: &'a Dock,
-    layout: &SpatialLayout,
+    layout: &Layout,
     palette: Palette,
 ) -> Element<'a, Message> {
     let body: Element<'a, Message> = if layout.two_columns {
@@ -240,17 +241,17 @@ fn apps_section<'a>(
     target: Option<OutputRole>,
     query: &'a str,
     page: usize,
-    layout: &SpatialLayout,
+    layout: &Layout,
     palette: Palette,
 ) -> Element<'a, Message> {
     let filtered = filter_apps(&dock.apps, query);
     let count = filtered.len();
     let page_size = layout.page_size();
-    let pages = drawer::page_count(count, page_size);
+    let pages = launcher::page_count(count, page_size);
     let current_page = page.min(pages - 1);
 
     let summary = if query.trim().is_empty() {
-        drawer::summary(count, current_page, page_size)
+        launcher::summary(count, current_page, page_size)
     } else if count == 0 {
         "Aucun résultat".to_owned()
     } else if count == 1 {
@@ -271,7 +272,7 @@ fn apps_section<'a>(
             .padding(0)
             .style(style::flat(palette.hover, 8.0));
         if enabled {
-            btn.on_press(Message::SpatialTurnPage(target, forward))
+            btn.on_press(Message::TurnPage(target, forward))
         } else {
             btn
         }
@@ -279,7 +280,7 @@ fn apps_section<'a>(
 
     let mut pager: Row<'_, Message> =
         row![arrow(Glyph::ChevronLeft, false, current_page > 0)].spacing(4);
-    for number in drawer::page_buttons(current_page, pages) {
+    for number in launcher::page_buttons(current_page, pages) {
         let active = number == current_page;
         let color = if active {
             palette.active_text()
@@ -304,7 +305,7 @@ fn apps_section<'a>(
             .width(28)
             .height(28)
             .padding(0)
-            .on_press(Message::SpatialPage(target, number));
+            .on_press(Message::Page(target, number));
         let page = if active && palette.metal.is_some() {
             page.style(style::active_button(palette, 8.0))
         } else {
@@ -346,7 +347,7 @@ fn apps_section<'a>(
         .center_y(grid_height)
         .into()
     } else {
-        let visible = drawer::page(&filtered, current_page, page_size);
+        let visible = launcher::page(&filtered, current_page, page_size);
         let cells: Vec<Element<'a, Message>> = visible
             .iter()
             .map(|app| app_tile(dock, surface_id, screen, &app.id, palette))
@@ -374,7 +375,7 @@ fn apps_section<'a>(
                         y < 0.0
                     }
                 };
-                Message::SpatialTurnPage(target, forward)
+                Message::TurnPage(target, forward)
             })
             .into()
     };
@@ -439,11 +440,11 @@ fn app_tile<'a>(
         .width(Length::Fill)
         .height(APP_TILE_HEIGHT)
         .padding(Padding::from([8.0, 6.0]))
-        .on_press(Message::SpatialLaunchApp(screen, key.clone()))
+        .on_press(Message::LaunchApp(screen, key.clone()))
         .style(style::flat(palette.hover, 16.0));
 
     mouse_area(launch_btn)
-        .on_right_press(Message::SpatialAppMenu(surface_id, screen, key))
+        .on_right_press(Message::AppMenu(surface_id, screen, key))
         .into()
 }
 
@@ -457,7 +458,6 @@ mod tests {
             app: app.into(),
             title: String::new(),
             screen,
-            slot: None,
             active: false,
             minimized: false,
         }
@@ -470,7 +470,7 @@ mod tests {
         let center = search_id(Some(OutputRole::Center));
         let right = search_id(Some(OutputRole::Right));
 
-        assert_eq!(overlay, crate::app::SEARCH);
+        assert_eq!(overlay, "search");
         assert_ne!(overlay, left);
         assert_ne!(left, center);
         assert_ne!(center, right);

@@ -4,9 +4,8 @@
 //! positions and stacking are kept for rendering and hit-testing.
 
 use coquille_model::{
-    AppKey, AppMemory, CapsuleGroup, Desk, Metrics, OpenRequest, OutputId, OutputInfo, OutputRole,
-    Placement, Point as ModelPoint, Proportions, Rect, Scale, Size as ModelSize, SlotId, StackId,
-    WindowGeometry, WindowId,
+    AppKey, Desk, Metrics, OpenRequest, OutputId, OutputInfo, OutputRole, Placement,
+    Point as ModelPoint, Rect, Scale, Size as ModelSize, WindowGeometry, WindowId,
 };
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
@@ -18,16 +17,15 @@ use smithay::wayland::compositor::with_states;
 use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::shell::xdg::{ToplevelSurface, XdgToplevelSurfaceData};
 use smithay::xwayland::X11Surface;
-use std::time::{Duration, Instant};
+use std::collections::HashMap;
+use std::time::Instant;
 
 use tracing::{debug, info, warn};
 
 use crate::animation::{Curve, Exit, Motion, durations};
-use crate::config::LayoutConfig;
-use crate::decoration::capsules::{CapsuleButton, GroupLayout};
-use crate::decoration::layout::{TitlebarButton, TitlebarButtons};
+use crate::decoration::layout::TitlebarButton;
 use crate::decoration::naming::badge_color;
-use crate::decoration::paint::{CapsuleSpec, GroupSpec, Painter, TitlebarSpec};
+use crate::decoration::paint::{Painter, TitlebarSpec};
 use crate::focus::KeyFocus;
 use crate::input::{Drag, Gesture};
 use crate::render::scene::Chrome;
@@ -86,18 +84,7 @@ pub struct Ghost {
     pub exit: Exit,
 }
 
-/// How long after a window first draws its client is taken to be setting
-/// itself up as it was last closed rather than answering the user.
-const SETTING_UP: Duration = Duration::from_secs(1);
-
 impl ManagedWindow {
-    /// The window has just appeared, or not yet: what its client asks for
-    /// now is how it was last closed. Maximized or not, its habits decide.
-    pub fn setting_up(&self) -> bool {
-        self.drawn_at
-            .is_none_or(|drawn| drawn.elapsed() < SETTING_UP)
-    }
-
     /// The whole decorated window, in the global space.
     pub fn frame(&self) -> Rect {
         self.geometry.frame.translated(self.origin)
@@ -110,57 +97,6 @@ impl ManagedWindow {
     pub fn client(&self) -> Rect {
         self.geometry.client.translated(self.origin)
     }
-
-    /// Which buttons its title bar shows: floating windows show all three,
-    /// spatial maximized windows show minimize and close, and slotted windows
-    /// show none (their buttons live on their capsules).
-    pub fn buttons(&self, spatial: bool) -> TitlebarButtons {
-        if self.geometry.floating {
-            TitlebarButtons::Floating
-        } else if spatial && self.geometry.maximized {
-            TitlebarButtons::Spatial
-        } else {
-            TitlebarButtons::None
-        }
-    }
-}
-
-/// The capsules of one stack, as they are drawn: above a slot, or at the
-/// top of the middle of the screen for maximized windows.
-pub struct CapsuleGroupView {
-    pub group: CapsuleGroup,
-    /// Top-left corner of its screen in the global space.
-    pub origin: ModelPoint,
-    /// Where things ended up at the last paint, relative to the band; empty
-    /// before it.
-    pub layout: GroupLayout,
-    /// What `buffer` was painted from.
-    spec: Option<GroupSpec>,
-    pub buffer: Option<MemoryRenderBuffer>,
-    pub glass: crate::render::per_view::PerView<crate::render::GlassCache>,
-}
-
-impl CapsuleGroupView {
-    /// The band the group sits in, in the global space.
-    pub fn band(&self) -> Rect {
-        self.group.band.translated(self.origin)
-    }
-
-    /// The scale `buffer` was painted at.
-    pub fn painted_scale(&self) -> Scale {
-        self.spec.as_ref().map_or(Scale::ONE, |spec| spec.scale)
-    }
-}
-
-/// A capsule under a point.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CapsuleHit {
-    pub stack: StackId,
-    /// Its position in the stack.
-    pub index: usize,
-    pub window: WindowId,
-    /// The button of the capsule there, if any.
-    pub button: Option<CapsuleButton>,
 }
 
 /// A toplevel that has not made its first commit yet.
@@ -176,9 +112,9 @@ pub struct NewWindow {
     /// What identifies its application: `app_id`, or `WM_CLASS`.
     pub app_id: String,
     pub title: String,
-    /// It follows the habits of its application. A dialog does not: it
-    /// opens floating wherever the application lives.
-    pub habits: bool,
+    /// A dialog, a splash screen or a toolbox: it floats, over its window
+    /// when it has one, instead of covering its screen.
+    pub dialog: bool,
     /// The screen to open on, when it is not the one under the pointer.
     pub screen: Option<OutputId>,
     /// The window it is a dialog of: it opens over it.
@@ -197,8 +133,6 @@ pub struct Shell {
     pub screens: Vec<ScreenInfo>,
     /// Bottom to top, as the model orders them.
     pub windows: Vec<ManagedWindow>,
-    /// One group of capsules per occupied slot.
-    pub capsules: Vec<CapsuleGroupView>,
     pub unmapped: Vec<Unmapped>,
     /// X11 windows that manage themselves (menus, tooltips, dropdowns),
     /// bottom to top. They are shown where they say, above everything.
@@ -209,33 +143,15 @@ pub struct Shell {
 }
 
 impl Shell {
-    /// `memory` holds the habits saved by earlier sessions, `proportions`
-    /// the widths they gave to columns; `layout` comes from the
-    /// configuration.
-    pub fn new(
-        screens: Vec<ScreenInfo>,
-        memory: AppMemory,
-        proportions: &Proportions,
-        layout: &LayoutConfig,
-        spatial: bool,
-    ) -> Self {
+    pub fn new(screens: Vec<ScreenInfo>) -> Self {
         let outputs = screens
             .iter()
             .map(|screen| OutputInfo::new(screen.id, screen.role, screen.rect.size()))
             .collect();
-        let mut desk = Desk::new(outputs, Metrics::default())
-            .with_memory(memory)
-            .with_proportions(proportions)
-            .with_spatial(spatial);
-        for screen in &screens {
-            // The screens were just given to the desk: they are all known.
-            let _ = desk.set_layout(screen.id, layout.of(screen.role));
-        }
         Self {
-            desk,
+            desk: Desk::new(outputs, Metrics::default()),
             screens,
             windows: Vec::new(),
-            capsules: Vec::new(),
             unmapped: Vec::new(),
             overrides: Vec::new(),
             ghosts: Vec::new(),
@@ -309,19 +225,8 @@ impl Shell {
         self.windows.iter().find(|managed| managed.id == id)
     }
 
-    /// Where a dragged window can be released, in the global space.
-    pub fn drop_zones(&self, dragged: WindowId) -> Vec<(Rect, SlotId, bool)> {
-        let zones = self.desk.drop_zones(dragged).into_iter();
-        zones
-            .filter_map(|zone| {
-                let origin = self.screen(zone.slot.output)?.rect.origin();
-                Some((zone.rect.translated(origin), zone.slot, zone.occupied))
-            })
-            .collect()
-    }
-
-    /// Where a spatial window dragged by its title bar can be released, in the
-    /// global space: the usable area of every other non-anchored screen.
+    /// Where a window dragged by its title bar can be released, in the global
+    /// space: the usable area of every other screen no game holds.
     pub fn screen_drop_zones(&self, dragged: WindowId) -> Vec<(Rect, OutputId)> {
         self.desk
             .screen_drop_zones(dragged)
@@ -339,154 +244,35 @@ impl Shell {
             .map_or_else(ModelPoint::default, |screen| screen.rect.origin())
     }
 
-    /// The capsule under a point of the global space.
-    pub fn capsule_at(&self, point: ModelPoint) -> Option<CapsuleHit> {
-        self.capsules.iter().find_map(|view| {
-            let band = view.band();
-            if !band.contains(point) {
-                return None;
-            }
-            let local = ModelPoint::new(point.x - band.x, point.y - band.y);
-            let index = view.layout.capsule_at(local)?;
-            // The layout is the one of the last paint: the stack may have
-            // lost windows since.
-            let window = *view.group.windows.get(index)?;
-            Some(CapsuleHit {
-                stack: view.group.stack,
-                index,
-                window,
-                button: view.layout.button_at(local).map(|(_, button)| button),
-            })
-        })
-    }
-
-    /// Takes the model's capsules, keeping what is already painted for the
-    /// stacks that still have some.
-    fn sync_capsules(&mut self) {
-        let mut painted = std::mem::take(&mut self.capsules);
-        let groups = self.desk.capsule_groups();
-        self.capsules = groups
-            .into_iter()
-            .map(|group| {
-                let origin = self
-                    .screen(group.stack.output())
-                    .map_or_else(ModelPoint::default, |screen| screen.rect.origin());
-                let known = painted
-                    .iter()
-                    .position(|view| view.group.stack == group.stack)
-                    .map(|index| painted.swap_remove(index));
-                match known {
-                    Some(view) => CapsuleGroupView {
-                        group,
-                        origin,
-                        ..view
-                    },
-                    None => CapsuleGroupView {
-                        group,
-                        origin,
-                        layout: GroupLayout::default(),
-                        spec: None,
-                        buffer: None,
-                        glass: Default::default(),
-                    },
-                }
-            })
-            .collect();
-    }
-
     /// Takes the model's arrangement: geometry of each window, and stacking.
     fn sync(&mut self) {
-        self.sync_capsules();
         let arrangement = self.desk.arrangement();
-        let rank = |id: WindowId| arrangement.iter().position(|geometry| geometry.id == id);
-        self.windows.sort_by_key(|managed| rank(managed.id));
+        let rank: HashMap<WindowId, usize> = arrangement
+            .iter()
+            .enumerate()
+            .map(|(index, geometry)| (geometry.id, index))
+            .collect();
+        self.windows
+            .sort_by_key(|managed| rank.get(&managed.id).copied());
         for index in 0..self.windows.len() {
-            let id = self.windows[index].id;
-            if let Some(geometry) = arrangement.iter().find(|geometry| geometry.id == id) {
-                let origin = self.origin_of(geometry);
-                let managed = &mut self.windows[index];
-                managed.geometry = *geometry;
-                managed.origin = origin;
-            }
+            let Some(&at) = rank.get(&self.windows[index].id) else {
+                continue;
+            };
+            let geometry = arrangement[at];
+            let origin = self.origin_of(&geometry);
+            let managed = &mut self.windows[index];
+            managed.geometry = geometry;
+            managed.origin = origin;
         }
     }
 
-    /// Repaints the capsules whose look changed. The group of the maximized
-    /// windows of a screen comes first: the groups of its slots keep clear
-    /// of it.
-    fn refresh_capsules(
-        &mut self,
-        painter: &mut Painter,
-        theme: &Theme,
-        hover: Option<CapsuleHit>,
-    ) {
-        let Self {
-            windows,
-            capsules,
-            screens,
-            ..
-        } = self;
-        // The box of each group of maximized windows, relative to its screen.
-        let mut maximized: Vec<(OutputId, Rect)> = Vec::new();
-        for view in capsules {
-            let band = view.group.band;
-            let output = view.group.stack.output();
-            let is_maximized = view.group.maximized;
-            let avoid = maximized
-                .iter()
-                .find(|(screen, rect)| {
-                    *screen == output && rect.y < band.bottom() && rect.bottom() > band.y
-                })
-                .map(|(_, rect)| rect.translated(ModelPoint::new(-band.x, -band.y)));
-            let capsule = |id: &WindowId| {
-                let managed = windows.iter().find(|managed| managed.id == *id)?;
-                Some(CapsuleSpec {
-                    label: managed.name.clone(),
-                    icon: managed.icon.clone(),
-                    badge: badge_color(&managed.app_id),
-                    shown: view.group.shown == Some(*id),
-                    focused: managed.geometry.focused,
-                    minimized: managed.geometry.minimized,
-                })
-            };
-            let spec = GroupSpec {
-                size: band.size(),
-                capsules: view.group.windows.iter().filter_map(capsule).collect(),
-                hovered: hover
-                    .filter(|hit| hit.stack == view.group.stack)
-                    .map(|hit| (hit.index, hit.button)),
-                theme: theme.kind,
-                accent: theme.accent,
-                maximized: is_maximized,
-                avoid,
-                scale: screens
-                    .iter()
-                    .find(|screen| screen.id == output)
-                    .map_or(Scale::ONE, |screen| screen.scale),
-            };
-            if view.spec.as_ref() != Some(&spec) {
-                let painted = painter.capsule_group(&spec);
-                view.buffer = painted.as_ref().map(|group| texture(&group.pixmap));
-                view.layout = painted.map(|group| group.layout).unwrap_or_default();
-                view.spec = Some(spec);
-            }
-            if is_maximized && !view.layout.capsules.is_empty() {
-                let rect = view.layout.rect.translated(band.origin());
-                maximized.push((output, rect));
-            }
-        }
-    }
-
-    /// Repaints the title bars and the capsules whose look changed.
+    /// Repaints the title bars whose look changed.
     pub fn refresh_chrome(
         &mut self,
         painter: &mut Painter,
         theme: &Theme,
         hover: Option<(WindowId, TitlebarButton)>,
-        capsule_hover: Option<CapsuleHit>,
     ) {
-        self.refresh_capsules(painter, theme, capsule_hover);
-        let spatial = self.desk.is_spatial();
         let default_corner_radius = self.desk.metrics().corner_radius;
         let scales: Vec<(OutputId, Scale)> = self
             .screens
@@ -498,7 +284,8 @@ impl Shell {
             let Some(bar) = geometry.titlebar.filter(|_| geometry.visible) else {
                 continue;
             };
-            let corner_radius = if spatial && geometry.maximized {
+            // Over its whole screen, a window has square corners.
+            let corner_radius = if geometry.maximized {
                 0
             } else {
                 default_corner_radius
@@ -519,7 +306,6 @@ impl Shell {
                 hovered: hover
                     .filter(|(id, _)| *id == managed.id)
                     .map(|(_, button)| button),
-                buttons: managed.buttons(spatial),
                 theme: theme.kind,
                 accent: theme.accent,
                 corner_radius,
@@ -604,8 +390,7 @@ impl State {
             return;
         };
         let (app_id, title) = toplevel_names(toplevel);
-        // A dialog (a toplevel with a parent) follows no habit: it opens over
-        // its window, which has the same `app_id`, not in its slot.
+        // A dialog (a toplevel with a parent) floats over its window.
         let dialog = toplevel.parent().is_some();
         let parent = toplevel
             .parent()
@@ -618,7 +403,7 @@ impl State {
             window,
             app_id,
             title,
-            habits: !dialog,
+            dialog,
             screen: parent.map(|(_, output)| output),
             parent: parent.map(|(id, _)| id),
             size: None,
@@ -634,7 +419,7 @@ impl State {
             window,
             app_id,
             title,
-            habits,
+            dialog,
             screen,
             parent,
             size,
@@ -651,7 +436,9 @@ impl State {
 
         let id = WindowId(self.shell.next_id);
         self.shell.next_id += 1;
-        let app = (habits && !app_id.is_empty()).then(|| AppKey::new(app_id.clone()));
+        // A dialog is no window of its application: it is never asked for
+        // on a screen, nor taken for a window of the game.
+        let app = (!dialog && !app_id.is_empty()).then(|| AppKey::new(app_id.clone()));
         let bar = if own_titlebar {
             0
         } else {
@@ -660,6 +447,8 @@ impl State {
         let mut request = OpenRequest::at(output);
         if let Some(parent) = parent {
             request = request.with_parent(parent);
+        } else if dialog {
+            request = request.as_dialog();
         }
         if let Some(size) = size.filter(|size| size.w > 0 && size.h > 0) {
             request = request.with_size(ModelSize::new(size.w, size.h + bar));
@@ -725,43 +514,6 @@ impl State {
         }
         self.apply_arrangement();
         self.refresh_pointer_focus();
-    }
-
-    /// A window asks to be maximized or restored, or the user does it for
-    /// it: it covers the slots of its screen, or goes back where it was.
-    pub fn set_maximized(&mut self, id: WindowId, maximized: bool) {
-        let desk = &mut self.shell.desk;
-        // The only column of a screen counts as maximized; restored, its
-        // window floats.
-        let whole_column = !maximized
-            && desk.is_maximized(id)
-            && matches!(desk.placement(id), Some(Placement::Slot(_)));
-        let result = if maximized {
-            desk.maximize(id)
-        } else {
-            desk.unmaximize(id)
-        };
-        match result {
-            Ok(()) => debug!(?id, maximized, "maximized state asked"),
-            Err(error) => warn!(%error, "cannot change whether the window is maximized"),
-        }
-        // Left to choose, a client keeps the size of the whole screen it had:
-        // it gets the size of a window that opens instead.
-        let floats = matches!(desk.placement(id), Some(Placement::Floating { .. }));
-        if whole_column && floats {
-            if let Some(managed) = self.shell.windows.iter_mut().find(|m| m.id == id) {
-                managed.user_sized = true;
-                managed.oversized = false;
-            }
-        }
-        self.apply_arrangement();
-        self.refresh_pointer_focus();
-    }
-
-    /// The shell's own title bar or capsule asks for the other state.
-    pub fn toggle_maximized(&mut self, id: WindowId) {
-        let maximized = self.shell.desk.is_maximized(id);
-        self.set_maximized(id, !maximized);
     }
 
     /// A window leaves fullscreen, by itself or because the user asked: its
@@ -878,7 +630,7 @@ impl State {
             .map(|managed| (managed.id, managed.geometry, managed.frame()))
             .collect();
         self.shell.sync();
-        // The pointer drags a window or a separation: this runs at the rate
+        // The pointer drags a dialog or one of its edges: this runs at the rate
         // of the mouse, often for nothing (less than a pixel).
         let live = self.live_gesture();
         let changed: Vec<(Rect, Rect)> = self
@@ -953,16 +705,6 @@ impl State {
                 set(ToplevelState::Activated, geometry.focused);
                 set(ToplevelState::Fullscreen, geometry.anchored);
                 set(ToplevelState::Maximized, geometry.maximized);
-                // Tiled clients drop their own shadows and rounded corners.
-                let tiled = !geometry.floating && !geometry.anchored && !geometry.maximized;
-                for edge in [
-                    ToplevelState::TiledLeft,
-                    ToplevelState::TiledRight,
-                    ToplevelState::TiledTop,
-                    ToplevelState::TiledBottom,
-                ] {
-                    set(edge, tiled);
-                }
             });
             if !toplevel.is_initial_configure_sent() {
                 toplevel.send_configure();
@@ -996,20 +738,17 @@ impl State {
             }
             return;
         }
-        // Habits and widths are written once the drag is over.
-        self.save_habits();
-        self.save_proportions();
         self.shell_changed();
         // Damage tracking sees what moved: nothing is drawn whole.
         self.queue_redraw();
     }
 
-    /// The pointer drags a window or a separation, and the model follows
-    /// each of its moves.
+    /// The pointer drags a dialog, or one of its edges, and the model
+    /// follows each of its moves.
     fn live_gesture(&self) -> bool {
         matches!(
             self.gesture,
-            Some(Gesture::Moving { .. } | Gesture::Resizing { .. } | Gesture::Splitting { .. })
+            Some(Gesture::Moving { .. } | Gesture::Resizing { .. })
         )
     }
 
@@ -1028,40 +767,6 @@ impl State {
                     toplevel.send_pending_configure();
                 }
             }
-        }
-    }
-
-    /// Writes the widths of the columns to disk when the user changed them.
-    /// Not while a separation is being dragged: once it is let go.
-    pub fn save_proportions(&mut self) {
-        let Some(directory) = &self.state_dir else {
-            return;
-        };
-        if matches!(self.gesture, Some(Gesture::Splitting { .. })) {
-            return;
-        }
-        let proportions = self.shell.desk.proportions();
-        if proportions == self.saved_proportions {
-            return;
-        }
-        match crate::persist::save_proportions(directory, &proportions) {
-            Ok(()) => self.saved_proportions = proportions,
-            Err(error) => warn!(%error, "cannot save the widths of the columns"),
-        }
-    }
-
-    /// Writes the habits to disk when tidying a window changed them.
-    fn save_habits(&mut self) {
-        let Some(directory) = &self.state_dir else {
-            return;
-        };
-        let memory = self.shell.desk.memory();
-        if *memory == self.saved_habits {
-            return;
-        }
-        match crate::persist::save(directory, memory) {
-            Ok(()) => self.saved_habits = memory.clone(),
-            Err(error) => warn!(%error, "cannot save habits"),
         }
     }
 
@@ -1099,18 +804,13 @@ impl State {
         if geometry.floating {
             self.start_moving(window, location, location);
         } else {
-            // In its slot (or maximized in spatial mode), it leaves only once
+            // Over its whole screen, it shows the other screens only once
             // dragged far enough, as by the shell's own title bar.
-            let drag = if self.shell.desk.is_spatial() {
-                Drag::MoveScreen
-            } else {
-                Drag::Move
-            };
             self.gesture = Some(Gesture::Pressed {
                 window,
                 at: location,
                 button: None,
-                drag,
+                drag: Drag::MoveScreen,
             });
         }
         self.queue_redraw();
@@ -1217,8 +917,8 @@ impl State {
 /// Tells an X11 window where it is and in what state. X11 clients place
 /// their menus from where they believe their window is, so the position is
 /// the real one, in the global space.
-/// How far around a window its shadow, ring and capsules reach, for the
-/// screens to draw again when it moves.
+/// How far around a window its shadow reaches, for the screens to draw
+/// again when it moves.
 const AROUND: i32 = 64;
 
 pub fn around(frame: Rect) -> Rect {

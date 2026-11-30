@@ -17,17 +17,16 @@ pub mod durations {
     pub const OPEN: Duration = Duration::from_millis(260);
     /// A window closes.
     pub const CLOSE: Duration = Duration::from_millis(200);
-    /// A window goes from one place to another: a slot, maximized, back.
+    /// A window goes from one place to another: another screen, back from
+    /// fullscreen.
     pub const MOVE: Duration = Duration::from_millis(320);
     /// A window goes into the dock.
     pub const MINIMIZE: Duration = Duration::from_millis(300);
     /// A window comes back from the dock.
     pub const RESTORE: Duration = Duration::from_millis(320);
-    /// The accent ring of the focused window lights up or goes out.
-    pub const RING: Duration = Duration::from_millis(160);
     /// The window switcher or the drop zones show.
     pub const FADE: Duration = Duration::from_millis(160);
-    /// A panel of the shell (drawer, notifications) comes in.
+    /// A panel of the shell (control center, notifications) comes in.
     pub const PANEL: Duration = Duration::from_millis(260);
     /// A panel of the shell goes.
     pub const PANEL_CLOSE: Duration = Duration::from_millis(180);
@@ -299,8 +298,6 @@ pub struct Motion {
     /// Hidden, it is still drawn as it was until the tween ends: under a
     /// window that grows over it.
     lingering: Option<Tween>,
-    /// The ring lights up (`true`) or goes out.
-    ring: Option<(bool, Tween)>,
 }
 
 /// How small a window opening starts.
@@ -334,10 +331,6 @@ impl Motion {
 
     pub fn linger(&mut self, tween: Option<Tween>) {
         self.lingering = tween;
-    }
-
-    pub fn ring(&mut self, lit: bool, tween: Option<Tween>) {
-        self.ring = tween.map(|tween| (lit, tween));
     }
 
     /// Where its frame shows, moving aside, for its place `target`.
@@ -382,16 +375,6 @@ impl Motion {
             .as_ref()
             .is_some_and(|(_, tween)| busy(tween))
             || self.lingering.as_ref().is_some_and(busy)
-    }
-
-    /// How opaque its ring is, being focused or not.
-    pub fn ring_alpha(&self, focused: bool, now: Instant) -> f32 {
-        let lit = match &self.ring {
-            Some((true, tween)) => tween.at(now),
-            Some((false, tween)) => 1.0 - tween.at(now),
-            None => f64::from(u8::from(focused)),
-        };
-        lit as f32
     }
 
     /// Everything it may show over while it moves towards `target`: from
@@ -441,14 +424,10 @@ impl Motion {
         if self.lingering.as_ref().is_some_and(over) {
             self.lingering = None;
         }
-        if self.ring.as_ref().is_some_and(|(_, tween)| over(tween)) {
-            self.ring = None;
-        }
         self.moving.is_some()
             || self.entering.is_some()
             || self.minimizing.is_some()
             || self.lingering.is_some()
-            || self.ring.is_some()
     }
 }
 
@@ -586,10 +565,10 @@ pub enum Arrival {
     Slide(Side),
     /// Growing a little, in place.
     Grow,
-    /// Only getting opaque, in place: what covers the whole screen, and
-    /// draws a copy of the bar of the dock where the bar is.
+    /// Only getting opaque, in place: what covers the whole screen beside
+    /// the side bar (the control center).
     Fade,
-    /// As it is: the panel moves by itself (the launcher of the dock).
+    /// As it is, at once (the launchers of the dock).
     Own,
 }
 
@@ -788,17 +767,6 @@ mod tests {
 
         assert_eq!(motion.look(place, start).shown, from);
         assert!(motion.look(place, start + 100 * MS).is_still());
-    }
-
-    #[test]
-    fn the_ring_fades_in_and_out() {
-        let start = Instant::now();
-        let mut motion = Motion::default();
-        assert_eq!(motion.ring_alpha(true, start), 1.0);
-        assert_eq!(motion.ring_alpha(false, start), 0.0);
-
-        motion.ring(false, tween(start, 100 * MS, Curve::Linear));
-        assert_eq!(motion.ring_alpha(false, start + 25 * MS), 0.75);
     }
 
     #[test]

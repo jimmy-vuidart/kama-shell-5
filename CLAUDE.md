@@ -1,10 +1,10 @@
 # coquille — compositeur Wayland en Rust
 
-Compositeur Wayland construit sur **Smithay**, avec son shell (dock, paramètres, fichiers, trousseau, agent polkit). Il vise un PC de bureau à trois écrans (centre ultra-large, NVIDIA) et un portable 4K à un écran (Intel). On l'utilise **à la souris**, pour **jouer** et **développer**.
+Compositeur Wayland construit sur **Smithay**, avec son shell (barre latérale et lanceur, paramètres, fichiers, trousseau, agent polkit). Il vise un PC de bureau à trois écrans (centre ultra-large, NVIDIA) et un portable 4K à un écran (Intel). On l'utilise **à la souris**, pour **jouer** et **développer**.
 
 Ce fichier ne contient que des consignes stables. Pour le reste :
 
-- comportement attendu (modèle « Centre + compagnons », mode jeu, apparence) : `docs/conception/specification.md`, plus `capsules.md` et `dock.md` ;
+- comportement attendu (une fenêtre par écran, mode jeu, apparence) : `docs/conception/specification.md`, plus `dock.md` ;
 - pourquoi le code est comme il est : `docs/conception/decisions-techniques.md` ; les machines visées : `docs/conception/materiel.md` ;
 - lancer, vérifier, installer : `docs/developpement.md` ;
 - ce qui reste à faire : `docs/tickets/README.md`, `docs/phase-5.md`, `docs/performance/audit.md` ;
@@ -25,10 +25,11 @@ Ce fichier ne contient que des consignes stables. Pour le reste :
 
 ## Principes qui guident les décisions
 
-- **Le centre, c'est ce que je fais ; les côtés, ce qui m'accompagne.** Le système ne doit jamais m'enfermer : une fenêtre peut toujours flotter, et un écran n'est jamais plein (dépôt en onglet).
-- **Règle d'or de la souris** : sans `Super`, la souris ne fait que ce que fait l'application. Dans un jeu ancré, tous les boutons appartiennent au jeu.
+- **Le centre, c'est ce que je fais ; les côtés, ce qui m'accompagne.** Chaque fenêtre occupe tout son écran, bord à bord ; la barre des tâches de la barre latérale choisit celle qui est affichée. Le système ne m'enferme jamais : une fenêtre peut toujours changer d'écran (barre latérale, glisser sa barre de titre), sauf un jeu. Les dialogues flottent au-dessus de leur fenêtre.
+- **Chaque écran a sa barre latérale**, à gauche ou à droite, sauf pendant qu'un jeu le tient.
+- **Règle d'or de la souris** : sur une application, la souris ne fait que ce que fait l'application ; le shell n'agit que par ses propres surfaces (barre latérale, lanceur, barres de titre). Dans un jeu ancré, tous les boutons appartiennent au jeu.
 - **Le jeu passe avant tout** : un écran en plein écran est ancré (aucun geste ni décor du shell, affichage direct, VRR, ne pas déranger). Rien ne s'ouvre devant le jeu ni ne lui vole le clavier.
-- **Les fenêtres laissées flottantes ne créent aucune habitude** ; seul ce que je range est mémorisé, par application.
+- **Rien n'est mémorisé à mon insu** : une appli s'ouvre sur l'écran du pointeur, ou à côté du jeu en cours.
 - **Apparence** : Fluent / verre liquide, rayon 12 px, espacement 8 px. Une refonte change les matières, **jamais les dispositions ni les métriques**. Les maquettes de `docs/maquettes/` sont à ouvrir avant de toucher au rendu (leur `README.md` dit ce qui y est encore vrai). Un troisième thème, **`gold` (« Or métallique »)**, est voulu et implémenté : y travailler est autorisé (spec `docs/nouveau_design/specification_design_coquille.md`, comportement dans `docs/conception/specification.md`, « Apparence »). Il ne reprend que les matières du nouveau design, pas sa §5 (dispositions). Seul l'ancien accent or posé sur les thèmes clair et sombre (commits `18374c1` à `1ad7eaa`) reste abandonné.
 
 ## Architecture
@@ -37,7 +38,7 @@ Workspace Cargo, `crates/` :
 
 - `model` : **toute règle de placement vit ici et y est testée**, sans aucune dépendance Wayland. Le compositeur ne fait qu'appliquer ses décisions.
 - `compositor` (binaire `coquille`) : Smithay, rendu GLES, entrées, décorations, mode jeu. Les décisions pures du mode jeu sont dans `game.rs`, testées.
-- programmes du shell, écrits avec **iced** et reliés au compositeur par le socket de la crate `ipc` (JSON par lignes, état complet poussé à chaque changement) : `dock`, `settings`, `files`, `keyring`, `polkit`.
+- programmes du shell, écrits avec **iced** et reliés au compositeur par le socket de la crate `ipc` (JSON par lignes, état complet poussé à chaque changement) : `dock` (barre latérale de chaque écran, lanceur, notifications, centre de contrôle), `settings`, `files`, `keyring`, `polkit`.
 - crates partagées : `ipc`, `config` (**seul endroit qui écrit `config.toml`**, via `toml_edit`, commentaires conservés), `theme` (jetons purs), `ui` (commun aux programmes iced), `apps` (fichiers `.desktop`, icônes).
 - `vendor/` : code tiers modifié (Smithay copié avec un correctif, iced). Voir `vendor/README.md` avant d'y toucher ou de changer de version.
 
