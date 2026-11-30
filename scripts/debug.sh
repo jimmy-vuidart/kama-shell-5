@@ -3,7 +3,7 @@
 # in a window of the current session: the quick way to try a change.
 #
 #   scripts/debug.sh                 the three screens, side by side
-#   scripts/debug.sh left            one screen, as the left one (the dock's)
+#   scripts/debug.sh left            one screen, as the left one
 #   scripts/debug.sh center -f       one screen, as the center, full screen
 #   scripts/debug.sh --mock          the dock on made-up windows and services
 #   scripts/debug.sh -- --exit-after 20     what follows -- goes to coquille
@@ -21,7 +21,7 @@ Compile coquille et le dock (debug), puis les lance en imbriqué.
 
 ÉCRAN
   three            les trois écrans simulés côte à côte (défaut)
-  left|center|right  un seul écran, avec ce rôle (le dock vit à gauche)
+  left|center|right  un seul écran, avec ce rôle
 
 OPTIONS
   -f, --fullscreen   occupe tout l'écran où la fenêtre s'ouvre
