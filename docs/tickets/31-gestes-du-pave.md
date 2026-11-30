@@ -19,8 +19,8 @@ visionneuses) ne reçoivent ni pincement ni balayage.
 1. Offrir `zwp_pointer_gestures_v1` (Smithay le fournit) et relayer les
    gestes à la surface sous le pointeur.
 2. À décider avec Jimmy : un geste du shell (trois doigts vers le haut pour
-   le tiroir ?). La règle d'or (« sans Super, la souris ne fait que ce que
-   fait l'appli ») plaide pour ne rien prendre aux applis.
+   le lanceur ?). La règle d'or (« sur une application, la souris ne fait
+   que ce que fait l'application ») plaide pour ne rien prendre aux applis.
 
 ## Terminé quand
 

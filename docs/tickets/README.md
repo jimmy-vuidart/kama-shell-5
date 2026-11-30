@@ -44,7 +44,7 @@ quotidien (bilan du 26 octobre 2026 ; 03, 22, 23 et 35 sont faits le
 
 | N° | Ticket | Nature | Se vérifie |
 |---|---|---|---|
-| 05 | [`apply_arrangement` fait tout et redessine tout](05-apply-arrangement.md) | dette, performance | imbriqué |
+| 05 | [`apply_arrangement` retouche toutes les fenêtres](05-apply-arrangement.md) | dette, performance | imbriqué |
 | 06 | [Plusieurs tests de survol par événement souris](06-tests-de-survol.md) | performance | imbriqué |
 | 07 | [Le mixeur meurt si PipeWire redémarre](07-mixeur-reconnexion.md) | robustesse | imbriqué |
 | 09 | [L'écriture de `config.toml` peut détruire le fichier](09-ecriture-config.md) | bug | tests |
@@ -57,7 +57,6 @@ quotidien (bilan du 26 octobre 2026 ; 03, 22, 23 et 35 sont faits le
 | 08 | [Les icônes des barres de titre sont chargées pendant le rendu](08-gsettings-bloquant.md) | robustesse, performance | imbriqué |
 | 13 | [Une fenêtre démappée sans être détruite reste en fantôme](13-fenetre-demappee.md) | bug | imbriqué |
 | 14 | [Une fenêtre refusée par `manage` n'est jamais configurée](14-echec-de-manage.md) | bug | tests |
-| 15 | [Les habitudes n'ont ni version ni copie de secours](15-habitudes-version.md) | robustesse | tests |
 | 16 | [Le canal du shell n'a pas de version](16-version-du-canal.md) | dette | tests |
 | 18 | [Le dock lance trop de processus](18-processus-du-dock.md) | performance | imbriqué |
 | 26 | [Pas de raccourci pour fermer la fenêtre active](26-fermer-la-fenetre-active.md) | évolution | imbriqué |
@@ -71,7 +70,6 @@ quotidien (bilan du 26 octobre 2026 ; 03, 22, 23 et 35 sont faits le
 
 | N° | Ticket | Nature | Se vérifie |
 |---|---|---|---|
-| 36 | [Supprimer le mode classique : le spatial devient le seul](36-suppression-du-mode-classique.md) | dette, simplification | tests, imbriqué, matériel |
 | 20 | [Sortir la cadence des images en logique pure](20-cadence-en-logique-pure.md) | dette | tests |
 | 24 | [Protocole `wp_presentation`](24-presentation-time.md) | évolution | matériel |
 | 25 | [Installer coquille comme paquet AUR](25-paquet-aur.md) | évolution | chroot, session |

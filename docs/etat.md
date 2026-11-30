@@ -1,21 +1,21 @@
 # État d'avancement
 
-Instantané au 29 novembre 2026, **peut être obsolète** : le code et [`tickets/`](tickets/README.md) font foi. Chaque section distingue ce qui est vérifié en imbriqué de ce qui n'a jamais tourné sur le matériel ; corriger ou supprimer une section dès qu'elle est fausse.
+Instantané au 30 novembre 2026, **peut être obsolète** : le code et [`tickets/`](tickets/README.md) font foi. Chaque section distingue ce qui est vérifié en imbriqué de ce qui n'a jamais tourné sur le matériel ; corriger ou supprimer une section dès qu'elle est fausse.
 
-## État de la phase 2
+## État des fenêtres
 
-Terminée : trois écrans réels, flottant par défaut à la taille choisie par l'appli, glisser-déposer vers les emplacements, onglets (depuis en capsules au-dessus des emplacements), mémoire par appli, écran libre, barre de rangement (retirée depuis), redimensionnement des flottantes, ratio à la souris, bouton « réduire ». L'échange avec le centre (⇄), la disposition « Onglets », puis l'écran libre et les raccourcis `Mod+1` à `5` ont été retirés depuis (dispositions adaptatives, voir plus bas).
+Chaque fenêtre normale occupe tout son écran, bord à bord, à côté de la barre latérale ; celle qui s'affiche est la dernière choisie sur cet écran (barre des tâches, `Alt+Tab`, clic). Les dialogues (fenêtres avec un parent, transitoires X11) flottent, centrés sur leur parent. Une fenêtre change d'écran par le menu de la barre latérale, par un clic sur son application dans la barre d'un autre écran, ou en glissant sa barre de titre (zones de dépôt floutées sur les autres écrans, `Échap` renonce). Barres de titre : « réduire » et « fermer » ; les demandes d'agrandissement des applis sont ignorées. Une appli s'ouvre sur l'écran du pointeur, ou à côté du jeu en cours ; un jeu Steam, au centre ; rien n'est mémorisé.
 
-La disposition d'un écran se change dans « Paramètres ».
+Vérifié par tests unitaires (modèle et compositeur). Les essais scriptés en imbriqué de ce fonctionnement datent d'avant la simplification du 30 novembre 2026 : à refaire, et jamais vu sur les trois vrais écrans ni sur le portable.
 
 ## État de la phase 3
 
 Fait, **vérifié en imbriqué** (essais scriptés, captures relues) et par tests unitaires :
 
-- plein écran = écran ancré, pour xdg-shell et X11 (demande avant ou après l'ouverture, sortie par l'appli, par `Mod+Échap`, ou parce que la fenêtre disparaît) ; règle 7 ; pas de décoration, de geste ni d'emplacement sur l'écran ancré ;
+- plein écran = écran ancré, pour xdg-shell et X11 (demande avant ou après l'ouverture, sortie par l'appli, par `Mod+Échap`, ou parce que la fenêtre disparaît) ; règle 7 ; pas de décoration, de geste ni de barre latérale sur l'écran ancré ;
 - pointer-constraints (verrouillage et confinement) et relative-pointer, avec un client SDL Wayland et un client SDL X11 ; `Mod` seul libère le pointeur, un clic le rend ;
 - bords collants (essayés avec `rel`) ;
-- XWayland : fenêtres X11 gérées comme les autres (flottantes à la taille demandée, barre de titre, emplacements, onglets, mémoire par `WM_CLASS`, fermeture), menus et infobulles (fenêtres « override-redirect ») affichés et cliquables, presse-papiers partagé dans les deux sens, résolutions émulées (viewporter).
+- XWayland : fenêtres X11 gérées comme les autres (sur tout l'écran, dialogues flottants, barre de titre, changement d'écran, fermeture), menus et infobulles (fenêtres « override-redirect ») affichés et cliquables, presse-papiers partagé dans les deux sens, résolutions émulées (viewporter).
 
 Fait mais **jamais exécuté** (backend matériel seulement, relu et compilé) :
 
@@ -27,7 +27,7 @@ Fait mais **jamais exécuté** (backend matériel seulement, relu et compilé) :
 
 Limites connues :
 
-- une appli qui dessine sa propre barre peut être glissée par elle (demande de déplacement xdg-shell ou `_NET_WM_MOVERESIZE`), mais ses demandes de redimensionnement sont ignorées : une fenêtre flottante se redimensionne par les bords du shell ;
+- une appli qui dessine sa propre barre peut être glissée par elle (demande de déplacement xdg-shell ou `_NET_WM_MOVERESIZE`), mais ses demandes de redimensionnement sont ignorées : un dialogue se redimensionne par les bords du shell ;
 - ne jamais appeler `pointer.unset_grab` depuis un gestionnaire de requête client (`move_request`…) : le compositeur se bloque ;
 - une fenêtre X11 sans décoration qui couvre l'écran sans demander le plein écran (`_NET_WM_STATE_FULLSCREEN`) n'est pas reconnue comme un jeu ;
 - pas de sélection primaire (clic du milieu) ni de glisser-déposer entre X11 et Wayland ; pas de `xwayland-keyboard-grab` ;
@@ -40,58 +40,28 @@ Limites connues :
 Fait, **vérifié en imbriqué** (essais scriptés, captures relues) et par tests unitaires :
 
 - panneaux layer-shell dans le compositeur : zone réservée, menus (popups), clavier à la demande, retrait sur un écran ancré ;
-- canal du shell : état poussé, commandes (activer, fermer, ouvrir sur un écran, oublier une place, basculer le tiroir, changer de thème, quitter) ;
-- règles du modèle : ouvrir une fois sur un écran sans toucher à la mémoire, oublier une place, jeux au centre (classe `steam_app_*`) ;
-- dock par écran, vertical (bord gauche ou droit) ou horizontal ; `Super` ouvre le lanceur sur l'écran du pointeur ;
-- dock : barre (favoris, puis toutes les applis ouvertes des trois écrans, indicateurs, heure), déploiement au survol, clics, menu contextuel, réordonnancement ; tiroir (recherche, épinglées, applications paginées, jeux Steam) ; centre de contrôle et mixeur ; favoris et thème réécrits dans `config.toml`.
+- canal du shell : état poussé, commandes (activer, fermer, réduire, ouvrir ou envoyer sur un écran, basculer le lanceur, changer de thème, quitter) ;
+- règles du modèle : ouvrir sur un écran donné, jeux au centre (classe `steam_app_*`) ;
+- une barre latérale par écran, à gauche ou à droite (en miroir) ; `Super` ouvre le lanceur sur l'écran du pointeur ;
+- barre latérale : bouton du lanceur, heure et date, barre des tâches (favoris, puis toutes les applis ouvertes des trois écrans, marques ici / ailleurs / affichée / non-lus), clics, clic milieu, menu contextuel, réordonnancement des favoris, zone de notification, pilule notifications / centre de contrôle ; lanceur (`coquille-home` sur un écran sans fenêtre, `coquille-launcher` par-dessus une fenêtre : recherche, quatre cartes, grille paginée) ; centre de contrôle et mixeur ; favoris et thème réécrits dans `config.toml`.
 
 Fait mais **jamais exercé pour de vrai** : couper le réseau ou le Bluetooth depuis le centre de contrôle (les états sont lus, les bascules n'ont pas été actionnées), la luminosité (`ddcutil` n'est pas installé), Redémarrer et Éteindre (seule la déconnexion a été essayée, en imbriqué).
 
 Intégration à la session : écrite, **essayée en imbriqué et dans un dossier d'essai seulement** (`scripts/install.sh` avec `PREFIX`, `SESSIONS_DIR` et les dossiers XDG redirigés ; `coquille-dock-watch` relance bien un dock tué et s'arrête avec le compositeur). Jamais lancée depuis l'écran de connexion. Si le dock ne s'affiche pas sur le matériel (il dessine avec le GPU, par wgpu), `ICED_BACKEND=tiny-skia` le fait dessiner sans.
 
-Pas fait : les messages non lus réels ; glisser une icône du tiroir vers un écran (ticket 28). Limites du dock : `crates/dock/README.md`.
+Pas fait : les messages non lus réels ; glisser une icône du lanceur vers un écran (ticket 28). Limites du dock : `crates/dock/README.md`.
 
 ## État de l'écran « Paramètres »
 
-Fait, **vérifié en imbriqué** (essais scriptés, captures relues en clair et en sombre) et par tests unitaires : cinq pages (Apparence, Écrans et dock, Mode jeu, Souris, Système) ; chaque changement est écrit aussitôt dans `config.toml` et appliqué à chaud (thème, accent, disposition et sens du dock par écran, vitesse du pointeur, profil d'accélération, défilement naturel, inversion des boutons, disposition du clavier) ; le thème changé depuis le dock se reflète dans la fenêtre ; hors de coquille, la fenêtre règle le fichier pour le prochain démarrage.
+Fait, **vérifié en imbriqué** (essais scriptés, captures relues en clair et en sombre) et par tests unitaires : cinq pages (Apparence, Écrans et dock, Mode jeu, Souris, Système) ; chaque changement est écrit aussitôt dans `config.toml` et appliqué à chaud (thème, accent, côté de la barre latérale par écran, vitesse du pointeur, profil d'accélération, défilement naturel, inversion des boutons, disposition du clavier) ; le thème changé depuis le dock se reflète dans la fenêtre ; hors de coquille, la fenêtre règle le fichier pour le prochain démarrage.
 
 Fait mais **jamais exécuté** (backend matériel) : le choix du connecteur de chaque écran (en imbriqué les écrans sont simulés, la liste est remplacée par « Écrans simulés » ; l'échange de deux connecteurs a été essayé sans compositeur et par tests) ; l'affichage direct et le VRR coupés ou remis en cours de session (`Udev::set_game`) ; les réglages libinput appliqués aux périphériques pointeur (`Udev::set_mouse`).
 
 Limites connues :
 
-- pas de réglage pour les favoris du dock, les épinglées et la taille du lanceur : ils se règlent à la souris dans le dock ;
+- pas de réglage pour les favoris du dock : ils se règlent à la souris dans la barre latérale ;
 - les dispositions du clavier portent leur nom anglais (celui de XKB) ;
 - la disposition donnée par `--keyboard-layout` l'emporte sur le fichier : la changer dans l'écran est alors sans effet jusqu'au prochain démarrage sans l'option ;
-
-## État des capsules
-
-Fait, **vérifié en imbriqué** (essais scriptés, captures relues en clair et en sombre) et par tests unitaires : groupes par emplacement, clic, survol, réduire, restaurer, fermer une fenêtre affichée ou non, glisser une capsule vers un autre emplacement, groupes qui suivent le ratio, disparition sur un écran ancré, « Au centre ». Jamais vu sur les trois vrais écrans.
-
-Limites connues :
-
-- deux fenêtres de la même appli dans un emplacement ont des capsules identiques (le nom de l'appli, pas le titre de la fenêtre) ;
-- pas de réordonnancement des capsules à la souris ;
-- au-delà de ce que la bande peut montrer en icônes seules, les dernières capsules sont coupées.
-
-## État des fenêtres maximisées
-
-Fait, **vérifié en imbriqué** (essais scriptés, captures relues en clair et en sombre) et par tests unitaires (modèle : pile maximisée, recouvrement, retour à la place d'avant, mémoire ; compositeur : géométrie des capsules et de l'écart entre groupes, double-clic) : demande xdg-shell (double-clic et bouton d'une appli GTK), demande X11 (bouton d'une appli GTK sous XWayland), double-clic sur la barre du shell, boutons « agrandir » de la barre d'une flottante et des capsules, retour au partage par une capsule d'emplacement, recouvrement par la capsule maximisée, restauration dans la colonne, réouverture maximisée par la mémoire, demandes faites à l'ouverture ignorées (kitty, éditeur GTK), groupe d'emplacement écarté du groupe maximisé en `Full`. Jamais vu sur les trois vrais écrans.
-
-Limites connues :
-
-- pas de raccourci clavier ni de zone de dépôt « maximisée » : on maximise depuis la fenêtre ou sa capsule ;
-- une appli qui redemande son état d'avant plus d'une seconde après avoir dessiné est prise au mot ;
-- le canal du shell ne dit pas qu'une fenêtre ou une habitude est maximisée (le dock n'en a pas l'usage).
-
-## État des dispositions adaptatives
-
-Fait, **vérifié en imbriqué** (essais scriptés, captures relues) et par tests unitaires : quatre dispositions par écran, choisies dans « Paramètres » et relues à chaud (passer de 3 à 2 colonnes empile la troisième en onglet dans la deuxième) ; 1, 2, 3 fenêtres rangées → tout l'écran, moitiés, tiers, la suivante en onglet ; colonne fermée → les autres s'élargissent ; zones de dépôt avec la nouvelle colonne à droite ; séparations des 3 colonnes réglées à la souris et retrouvées à la session suivante. Jamais vu sur les trois vrais écrans.
-
-Limites connues :
-
-- les colonnes d'un écran se renumérotent quand l'une se ferme : une appli mémorisée « colonne 3 » rouvre dans la plus proche disponible ;
-- une nouvelle colonne s'ouvre toujours à droite en `Super + glisser` (la mémoire, elle, rouvre une colonne à sa place) : pour réordonner, on déplace une fenêtre ;
-- la colonne maître est toujours à gauche.
 
 ## État du trousseau
 
@@ -127,24 +97,22 @@ Limites connues :
 
 ## État des animations
 
-Fait, **vérifié en imbriqué** (captures ralenties par `--animation-slowdown`, relues) et par tests unitaires (courbes, ressort qui ne dépasse jamais, reprise d'un mouvement en cours, zone du dock) : ouverture, fermeture, réduction vers la barre du dock, maximiser, ranger par `Mod+glisser`, zones de dépôt et Alt+Tab en fondu, barre du dock qui glisse depuis son bord au démarrage ; dans le dock, tiroir qui sort de derrière une barre verticale et monte de derrière une barre horizontale, puis y rentre, icône qui saute au lancement, tuile qui grandit à l'ouverture d'une appli. Jamais vu sur les trois vrais écrans.
+Fait, **vérifié en imbriqué** (captures ralenties par `--animation-slowdown`, relues) et par tests unitaires (courbes, ressort qui ne dépasse jamais, reprise d'un mouvement en cours) : ouverture, fermeture, réduction vers la barre latérale, retour d'une fenêtre réduite, zones de dépôt et Alt+Tab en fondu, panneaux du dock qui glissent depuis leur bord ou s'ouvrent en fondu. Jamais vu sur les trois vrais écrans.
 
 Limites connues :
 
 - le contenu d'une fenêtre qui change de taille est étiré pendant le mouvement (l'appli dessine déjà à sa nouvelle taille) ;
-- changer d'onglet, couvrir l'écran par un jeu et les capsules ne sont pas animés ;
+- changer la fenêtre affichée d'un écran et couvrir l'écran par un jeu ne sont pas animés ;
 - une fenêtre fermée en plein mouvement s'efface depuis sa place d'arrivée ; une qui n'a jamais été vue immobile (fermée pendant qu'elle s'ouvrait) disparaît d'un coup ;
-- iced ne sait pas rendre un élément translucide : le contenu du tiroir glisse sans s'effacer, et une tuile qui disparaît de la barre part d'un coup (les voisines aussi se décalent d'un coup) ;
-- le tiroir qui rentre garde le clavier et les clics jusqu'à ce qu'il soit fermé (200 ms) ;
 - pendant une animation, tous les écrans sont redessinés à chaque image, même ceux où rien ne bouge (images vides, peu coûteuses).
 
 ## État du portable (mise à l'échelle, écran unique)
 
 Fait, **vérifié en imbriqué** (essais scriptés, captures relues) et par tests unitaires :
 
-- mise à l'échelle à 125, 150, 175 et 200 % : décorations, capsules, anneau, verre, curseur et texte nets, aux mêmes proportions qu'à 100 % ; kitty et le dock nets (échelle fractionnaire côté client) ; 100 % inchangé sur les trois écrans simulés ;
+- mise à l'échelle à 125, 150, 175 et 200 % : décorations, verre, curseur et texte nets, aux mêmes proportions qu'à 100 % ; kitty et le dock nets (échelle fractionnaire côté client) ; 100 % inchangé sur les trois écrans simulés ;
 - échelle changée à chaud depuis le fichier (et la page « Écrans », qui ne montre que les écrans présents, un seul s'appelant « Écran ») ;
-- écran unique : dock automatique, lanceur, centre de contrôle ; en jeu, tiroir par-dessus le jeu et fenêtre amenée par-dessus depuis le tiroir ;
+- écran unique : barre latérale, lanceur, centre de contrôle ; en jeu, lanceur par-dessus le jeu et fenêtre amenée par-dessus depuis la barre ;
 - batterie simulée (`--mock`) : barre, centre de contrôle ; règles d'alerte et lecture d'`upower` par tests ; réglages du pavé tactile écrits et relus (page « Souris et pavé », visible hors de coquille ou avec un pavé).
 
 Fait mais **jamais exécuté sur le portable** : le connecteur `eDP` et son mode à l'échelle (backend matériel), X11 en natif à 200 % (seulement à 100 % en imbriqué, puisque la fenêtre imbriquée a une seule échelle et que XWayland prend la plus grande au démarrage), les réglages libinput d'un vrai pavé, le rétroéclairage (`busctl` vers logind, signature vérifiée sur ce poste), les touches de luminosité, `upower` sur une vraie batterie, la veille par le capot (logind) et l'image redessinée à l'ouverture, le bouton « Mettre en veille ».
@@ -165,21 +133,14 @@ Fait le 29 novembre 2026 (tickets 03, 22, 23 et 35, détail et vérifications re
 - **Verrouillage** (`lock.rs`) : `ext-session-lock-v1` avec un locker externe (`lock_command`, sinon hyprlock puis swaylock, **aucun n'est installé ici**) ; rien du bureau n'est dessiné ni ne reçoit d'entrée ; un locker mort laisse la session verrouillée, `Mod+L` en relance un. Ne jamais démonter les saisies (`unset_grab`) dans le gestionnaire `lock` : c'est différé (`insert_idle`) ;
 - **Touches multimédia** : transmises au dock (`Event::Media`), qui pilote `pactl` et `playerctl` et affiche la pastille `coquille-osd` ; volume et luminosité se répètent quand on tient la touche (minuteur du compositeur, 400 puis 80 ms).
 
-## État du mode spatial
+## État du lanceur
 
-Mode alternatif activé au démarrage par `mode = "spatial"` dans `config.toml` (ou `--spatial` passé au compositeur ; sélecteur dans « Paramètres » → *Écrans et dock*, avec mention « Au prochain démarrage » ; le mode classique reste le défaut et inchangé).
-
-Fait, **vérifié en imbriqué** (essais scriptés, captures relues en clair/sombre, gauche/droite) et par tests unitaires :
-
-- **Modèle et compositeur** : toutes les fenêtres normales s'ouvrent maximisées bord à bord (0 px d'écart, 0 bande de capsules) ; les dialogues (`parent` / transitoires) restent flottants et centrés ; mode jeu et règle 7 préservés ; téléportation entre écrans (`MoveToScreen`) et réduction (`Minimize`) via IPC ; glisser-déposer d'une fenêtre maximisée par sa barre de titre (SSD ou CSD) vers un autre écran non ancré avec zones de dépôt floutées et annulation par `Échap` ; barres de titre SSD avec Réduire + Fermer uniquement ; gestes de redimensionnement/séparations neutralisés hors dialogues flottants ; panneaux `coquille-home` (`Layer::Bottom`) et `coquille-controls` (`Layer::Overlay`) pris en charge.
-- **Barre latérale permanente (56 px)** : bord à bord sur toute la hauteur à gauche ou à droite (en miroir), sans dépliage (infobulles au survol) ; bouton Accueil, heure + date courte, barre des tâches avec indicateurs spatiaux (barre active, point ici, anneau ailleurs, non-lus), clic milieu pour fermer, menu contextuel complet (sans « Oublier sa place »), zone de notification compacte SNI/XEmbed et pilule scindée en bas (cloche → Notifications seules, reste → Centre de contrôle + mixeur par appli).
-- **Lanceur spatial permanent** : `coquille-home` en permanence sur tout écran sans fenêtre visible ; `coquille-drawer` en surimpression plein écran floutée (Dual Kawase) par-dessus une fenêtre maximisée via `Super` ou le bouton Accueil ; recherche centrée, 4 cartes en verre liquide (« Vie quotidienne » connectée en `GET` à l'API `https://home.vuidart.com/api/kama/public/tasks` avec token `[spatial] tasks_token` configuré dans Paramètres, « Tâches des projets », « Jeux » avec ludothèque Steam + temps de jeu `localconfig.vdf` + commentaires persistés dans `game_notes.json`, « Agenda · 7 jours ») et grille flottante d'applications.
+Fait, **vérifié en imbriqué** (captures relues en clair et en sombre, barre à gauche et à droite) et par tests unitaires : recherche, quatre cartes de verre liquide (« Vie quotidienne » lue en `GET` sur l'API `home.vuidart.com` avec le jeton `[spatial] tasks_token` réglé dans « Paramètres », « Tâches des projets », « Jeux » avec la ludothèque Steam, le temps de jeu de `localconfig.vdf` et des notes gardées dans `game_notes.json`, « Agenda · 7 jours »), grille paginée des applications.
 
 Limites connues :
 
-- changer entre `classic` et `spatial` prend effet au prochain démarrage de la session ;
-- les cartes « Tâches des projets » et « Agenda · 7 jours » affichent des données simulées en attente de sources réelles (« Vie quotidienne » est en lecture seule tant que l'API ne propose que `GET`) ;
-- jamais encore exécuté sur les trois écrans réels ni sur le portable.
+- les cartes « Tâches des projets » et « Agenda · 7 jours » montrent des données simulées en attendant de vraies sources (« Vie quotidienne » est en lecture seule tant que l'API ne propose que `GET`) ;
+- jamais vu sur les trois écrans réels ni sur le portable.
 
 ## Backend matériel : ce qui est fait et ce qui ne l'est pas
 

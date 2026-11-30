@@ -18,7 +18,7 @@ aussi la zone de notification X11 des icônes Wine et Proton, sans
 `xembedsniproxy`) ; centre de
 contrôle et mixeur (`pactl`, `nmcli`, `bluetoothctl`, `ddcutil`, outils
 indépendants de tout bureau) ; écran « Paramètres » ; fond d'écran ;
-captures d'écran depuis le tiroir ; déconnexion, redémarrage, extinction
+captures d'écran depuis le centre de contrôle ; déconnexion, redémarrage, extinction
 (`systemctl`) ; thème d'icônes Reversal.
 
 ## Dépendances directes vers un autre bureau

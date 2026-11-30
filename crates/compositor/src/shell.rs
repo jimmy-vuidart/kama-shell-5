@@ -17,6 +17,7 @@ use smithay::wayland::compositor::with_states;
 use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::shell::xdg::{ToplevelSurface, XdgToplevelSurfaceData};
 use smithay::xwayland::X11Surface;
+use std::collections::HashMap;
 use std::time::Instant;
 
 use tracing::{debug, info, warn};
@@ -246,16 +247,22 @@ impl Shell {
     /// Takes the model's arrangement: geometry of each window, and stacking.
     fn sync(&mut self) {
         let arrangement = self.desk.arrangement();
-        let rank = |id: WindowId| arrangement.iter().position(|geometry| geometry.id == id);
-        self.windows.sort_by_key(|managed| rank(managed.id));
+        let rank: HashMap<WindowId, usize> = arrangement
+            .iter()
+            .enumerate()
+            .map(|(index, geometry)| (geometry.id, index))
+            .collect();
+        self.windows
+            .sort_by_key(|managed| rank.get(&managed.id).copied());
         for index in 0..self.windows.len() {
-            let id = self.windows[index].id;
-            if let Some(geometry) = arrangement.iter().find(|geometry| geometry.id == id) {
-                let origin = self.origin_of(geometry);
-                let managed = &mut self.windows[index];
-                managed.geometry = *geometry;
-                managed.origin = origin;
-            }
+            let Some(&at) = rank.get(&self.windows[index].id) else {
+                continue;
+            };
+            let geometry = arrangement[at];
+            let origin = self.origin_of(&geometry);
+            let managed = &mut self.windows[index];
+            managed.geometry = geometry;
+            managed.origin = origin;
         }
     }
 
@@ -623,7 +630,7 @@ impl State {
             .map(|managed| (managed.id, managed.geometry, managed.frame()))
             .collect();
         self.shell.sync();
-        // The pointer drags a window or a separation: this runs at the rate
+        // The pointer drags a dialog or one of its edges: this runs at the rate
         // of the mouse, often for nothing (less than a pixel).
         let live = self.live_gesture();
         let changed: Vec<(Rect, Rect)> = self

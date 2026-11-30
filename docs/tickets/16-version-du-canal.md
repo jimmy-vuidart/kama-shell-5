@@ -20,7 +20,7 @@ Ce qui tient déjà :
   défaut.
 
 Ce qui ne tient pas : les champs sans valeur par défaut (`screens`, `windows`,
-`habits`, et tous ceux de `Screen`, `Window`, `Habit`). En ajouter un casse
+et tous ceux de `Screen` et `Window`). En ajouter un casse
 la lecture par un programme plus ancien, et en retirer un, celle par un plus
 récent.
 

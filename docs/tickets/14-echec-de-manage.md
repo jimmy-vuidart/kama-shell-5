@@ -24,7 +24,7 @@ Dans les trois cas, la `Window` est abandonnée sans configure.
 - Le client attend indéfiniment son configure initial : il ne s'affiche
   jamais et ne le sait pas.
 - Dans le troisième cas, le modèle garde une fenêtre que le shell ne connaît
-  pas : capsule sans fenêtre, focus sur rien.
+  pas : icône sans fenêtre dans la barre latérale, focus sur rien.
 
 Aucun de ces cas ne devrait arriver aujourd'hui. Ils deviennent possibles le
 jour où un écran peut disparaître (ticket 03).
