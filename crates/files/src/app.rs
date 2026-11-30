@@ -12,6 +12,7 @@ use coquille_ui::compositor;
 use coquille_ui::style::{Palette, parse_color};
 use iced::keyboard::key::Named;
 use iced::keyboard::{self, Key, Modifiers};
+use iced::widget::operation;
 use iced::{Element, Point, Size, Subscription, Task, mouse, window};
 use tokio::sync::mpsc::UnboundedSender;
 use tracing::{debug, warn};
@@ -28,6 +29,7 @@ use crate::model::places::Volume;
 use crate::model::state::{FilesState, FolderView};
 use crate::model::tab::{Location, TabSet};
 use crate::view;
+use crate::view::{PATH_INPUT, SEARCH_INPUT};
 
 /// Launch parameters from CLI.
 #[derive(Debug, Clone)]
@@ -737,6 +739,7 @@ impl App {
                         .as_dir()
                         .map(|p| p.display().to_string())
                         .unwrap_or_default();
+                    return operation::focus(PATH_INPUT);
                 }
                 Task::none()
             }
@@ -858,8 +861,9 @@ impl App {
                 if !self.search_open {
                     self.search_query.clear();
                     self.recursive_results = None;
+                    return Task::none();
                 }
-                Task::none()
+                operation::focus(SEARCH_INPUT)
             }
             Message::SearchChanged(q) => {
                 self.search_query = q;

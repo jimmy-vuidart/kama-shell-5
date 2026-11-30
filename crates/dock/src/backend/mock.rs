@@ -1,33 +1,31 @@
 //! A made-up world, for trying the dock without a compositor nor any
 //! service: an evening of raid, as in the mockups.
 
-use coquille_ipc::{Habit, Screen, Snapshot, ThemeName, Window};
-use coquille_model::{LayoutKind, OutputRole};
+use coquille_ipc::{Screen, Snapshot, ThemeName, Window};
+use coquille_model::OutputRole;
 
 use super::{Audio, AudioSink, Switch};
 use crate::model::mixer::Stream;
 
 /// Three screens, a game at the center, the messenger in use on the left.
 pub fn snapshot(theme: ThemeName, favorites: &[String]) -> Snapshot {
-    let screen = |name: &str, role, width, height, layout, anchored| Screen {
+    let screen = |name: &str, role, width, height, anchored| Screen {
         name: name.to_owned(),
         role,
         x: 0,
         y: 0,
         width,
         height,
-        layout,
         anchored,
         scale: Default::default(),
         pixel_width: width,
         pixel_height: height,
     };
-    let window = |id, app: &str, title: &str, screen, slot, active| Window {
+    let window = |id, app: &str, title: &str, screen, active| Window {
         id,
         app: app.to_owned(),
         title: title.to_owned(),
         screen,
-        slot,
         active,
         minimized: false,
     };
@@ -44,78 +42,22 @@ pub fn snapshot(theme: ThemeName, favorites: &[String]) -> Snapshot {
         theme,
         accent: String::new(),
         simulated: true,
-        spatial: false,
         screens: vec![
-            screen(
-                "mock-left",
-                OutputRole::Left,
-                1920,
-                1080,
-                LayoutKind::TwoColumns,
-                false,
-            ),
-            screen(
-                "mock-center",
-                OutputRole::Center,
-                3440,
-                1440,
-                LayoutKind::Full,
-                true,
-            ),
-            screen(
-                "mock-right",
-                OutputRole::Right,
-                1920,
-                1080,
-                LayoutKind::TwoColumns,
-                false,
-            ),
+            screen("mock-left", OutputRole::Left, 1920, 1080, false),
+            screen("mock-center", OutputRole::Center, 3440, 1440, true),
+            screen("mock-right", OutputRole::Right, 1920, 1080, false),
         ],
         windows: vec![
-            window(
-                2,
-                &messenger,
-                "# raid-mardi",
-                OutputRole::Left,
-                Some(0),
-                true,
-            ),
+            window(2, &messenger, "# raid-mardi", OutputRole::Left, true),
             window(
                 3,
                 "steam_app_0",
                 "Cendres d'Aube",
                 OutputRole::Center,
-                None,
                 false,
             ),
-            window(
-                1,
-                &browser,
-                "Guide du raid",
-                OutputRole::Right,
-                Some(0),
-                false,
-            ),
-            window(
-                4,
-                "notes",
-                "raid-mardi.md",
-                OutputRole::Left,
-                Some(1),
-                false,
-            ),
-        ],
-        habits: vec![
-            Habit {
-                app: browser,
-                screen: OutputRole::Right,
-                slot: 0,
-            },
-            Habit {
-                app: messenger,
-                screen: OutputRole::Left,
-                slot: 0,
-            },
+            window(1, &browser, "Guide du raid", OutputRole::Right, false),
+            window(4, "notes", "raid-mardi.md", OutputRole::Left, false),
         ],
         x11_scale: Default::default(),
         touchpad: false,

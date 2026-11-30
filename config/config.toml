@@ -11,7 +11,7 @@
 # Apparence de « Paramètres » réécrit cette ligne.
 # theme = "light"
 
-# Couleur d'accent (anneau de la fenêtre active, dock), en #rrggbb ; par
+# Couleur d'accent (barre latérale, lanceur, boutons actifs), en #rrggbb ; par
 # défaut celle du thème : #5b63e6 en clair, #8f97ff en sombre. Le thème
 # "gold" impose son or (#f5c96a) et ignore ce réglage.
 # accent = "#5b63e6"
@@ -27,11 +27,6 @@
 # Applications X11 (dont beaucoup de jeux, via Steam et Proton) : elles
 # passent par XWayland, démarré avec le compositeur. `false` s'en passe.
 # xwayland = true
-
-# Mode de bureau (pris en compte au prochain démarrage) : "classic" (colonnes
-# et dock flottant) ou "spatial" (fenêtres systématiquement maximisées, barre
-# latérale verticale de 56 px et lanceur spatial permanent).
-# mode = "classic"
 
 # Quel connecteur est quel écran. Sans cette section, l'écran le plus large
 # est le centre et les deux autres sont pris dans l'ordre des connecteurs.
@@ -70,10 +65,6 @@ right = "DP-1"
 
 # Mode jeu : ce qui se passe sur un écran occupé par une fenêtre en plein écran.
 [game]
-# Bords collants : durée (en millisecondes) pendant laquelle il faut pousser le
-# curseur contre le bord pour quitter l'écran du jeu. 0 les désactive.
-# sticky_edges_ms = 300
-
 # Affichage direct : l'image du jeu est envoyée telle quelle à l'écran, sans
 # être redessinée, tant que rien d'autre n'est affiché sur son écran (pointeur
 # compris). En cas de souci d'affichage en jeu, mettre `false`.
@@ -92,26 +83,12 @@ right = "DP-1"
 # screen_off_secs = 600
 # wake_on_motion = true
 
-# Animations : les fenêtres glissent vers leur place, grandissent en
-# s'ouvrant, s'estompent en se fermant et rejoignent le dock quand on les
-# réduit ; les panneaux du dock arrivent en glissant ou en fondu. Jamais sur
-# l'écran d'un jeu. `false` les coupe.
+# Animations : les fenêtres glissent vers leur écran, grandissent en
+# s'ouvrant, s'estompent en se fermant et rejoignent la barre latérale quand
+# on les réduit ; les panneaux du dock arrivent en glissant ou en fondu.
+# Jamais sur l'écran d'un jeu. `false` les coupe.
 [animations]
 # enabled = true
-
-# Disposition de chaque écran : jusqu'à combien de colonnes les fenêtres
-# rangées se partagent l'écran. Une seule fenêtre rangée prend tout l'écran,
-# deux se le partagent, et ainsi de suite jusqu'au maximum ; au-delà, elles
-# s'empilent en onglets. "full" (plein écran : une colonne), "two-columns"
-# (deux colonnes, moitié-moitié), "three-columns" (trois colonnes, un tiers
-# chacune) ou "main-side" (maître à gauche, deux tiers, et esclave à droite,
-# un tiers). Super + glisser une séparation règle les largeurs, gardées d'une
-# session à l'autre. L'écran « Paramètres » réécrit ces lignes.
-# Sans cette section : deux colonnes sur les côtés, plein écran au centre.
-[layout]
-# left = "two-columns"
-# center = "full"
-# right = "two-columns"
 
 # Mise à l'échelle de chaque écran : de 1.0 (100 %) à 3.0 (300 %), par pas de
 # 0.25. Un écran 4K de portable est confortable à 2.0. Les applis X11 voient
@@ -123,10 +100,11 @@ right = "DP-1"
 # center = 1.0
 # right = 1.0
 
-# Le dock, sur l'écran gauche. Les applications de la barre, dans l'ordre :
-# le nom de leur fichier .desktop (sans l'extension) ou ce que leurs fenêtres
-# annoncent. Le menu au clic droit (« Épingler », « Retirer des favoris ») et
-# le glisser dans la barre réécrivent cette liste.
+# Le dock : une barre latérale sur chaque écran. Les applications épinglées
+# en haut de la barre, dans l'ordre : le nom de leur fichier .desktop (sans
+# l'extension) ou ce que leurs fenêtres annoncent. Le menu au clic droit
+# (« Épingler », « Retirer des favoris ») et le glisser dans la barre
+# réécrivent cette liste.
 [dock]
 favorites = ["firefox", "discord", "kitty", "code", "obsidian"]
 
@@ -134,29 +112,12 @@ favorites = ["firefox", "discord", "kitty", "code", "obsidian"]
 # zone réservée s'ajustent automatiquement.
 # icon_size = 24
 
-# Quel écran a un dock, et dans quel sens : "vertical" (colonne sur le bord
-# gauche, lanceur en tiroir), "vertical-right" (la même sur le bord droit),
-# "horizontal" (rangée sur le bord bas, lanceur en tiroir de toute la largeur) ou
-# "off". Sans cette section : un dock vertical sur l'écran gauche, aucun
-# ailleurs ; un écran seul (un portable) a toujours le sien, sauf "off".
+# Le bord de chaque écran où se tient sa barre latérale : "left" (à gauche) ou
+# "right" (à droite, tout en miroir). Sans cette section : à gauche partout.
 [dock.screens]
-# left = "vertical"
-# center = "off"
-# right = "off"
-
-# Le tiroir d'applications. Les applications épinglées en haut du tiroir ;
-# sans cette ligne, ce sont les favoris de la barre.
-[drawer]
-# pinned = ["firefox", "discord", "kitty", "code", "obsidian", "mpv", "org.gnome.Nautilus"]
-
-# Largeur du tiroir, en pixels. Tirer à la souris son bord opposé au dock la
-# change et réécrit cette ligne.
-# width = 640
-
-# Hauteur du lanceur d'un dock horizontal, en pixels (la barre en plus). Tirer
-# son bord haut la change et réécrit cette ligne. Sans elle, 600 px sur un
-# écran de 1080, et autant de plus sur un écran plus haut (800 en 1440).
-# height = 600
+# left = "left"
+# center = "left"
+# right = "left"
 
 # Fond d'écran : image affichée en arrière-plan de chaque écran.
 # Sans cette section, le fond « glass » adapté à la définition de chaque écran
@@ -193,7 +154,9 @@ favorites = ["firefox", "discord", "kitty", "code", "obsidian"]
 # strength = 3
 # apps = ["org.gnome.Ptyxis", "org.gnome.Papers", "org.gnome.TextEditor", "org.gnome.Calculator"]
 
-# Mode spatial : identifiants des widgets du lanceur spatial.
+# Jetons des cartes du lanceur : « Vie quotidienne » (tasks_token) et
+# « Tâches des projets » (foundry_token). La page Services externes de
+# « Paramètres » réécrit ces lignes.
 # [spatial]
 # tasks_token = "kama_..."
 # foundry_token = "kma_..."

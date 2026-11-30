@@ -81,7 +81,7 @@ fn save_and_copy(state: &State, pixmap: &tiny_skia::Pixmap) -> anyhow::Result<Pa
     Ok(path)
 }
 
-/// Renders a screen offscreen into a pixmap, excluding the drawer and cursor.
+/// Renders a screen offscreen into a pixmap, excluding the launcher and cursor.
 pub fn capture_output(state: &mut State, output_id: OutputId) -> anyhow::Result<tiny_skia::Pixmap> {
     let screen_info = *state.shell.screen(output_id).context("screen not found")?;
     // As many pixels as the screen has, not as many as it has logical ones.
@@ -90,18 +90,15 @@ pub fn capture_output(state: &mut State, output_id: OutputId) -> anyhow::Result<
     let buffer_size: Size<i32, Buffer> = (width, height).into();
     let physical_size: Size<i32, Physical> = (width, height).into();
 
-    state.shell.refresh_chrome(
-        &mut state.painter,
-        &state.theme,
-        state.hover,
-        state.capsule_hover,
-    );
+    state
+        .shell
+        .refresh_chrome(&mut state.painter, &state.theme, state.hover);
 
-    // Filter out the drawer so it never appears in the screenshot.
+    // Filter out the launcher so it never appears in the screenshot.
     let all_panels = state.panels();
     let panels: Vec<_> = all_panels
         .into_iter()
-        .filter(|panel| panel.surface.namespace() != "coquille-drawer")
+        .filter(|panel| panel.surface.namespace() != "coquille-launcher")
         .collect();
 
     let wallpapers = state.active_wallpapers();

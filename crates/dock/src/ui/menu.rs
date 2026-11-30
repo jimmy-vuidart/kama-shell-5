@@ -32,10 +32,9 @@ fn shortened(name: &str, room: usize) -> String {
     format!("{}…", kept.trim_end())
 }
 
-/// Whether a line of the menu comes after a hairline: forgetting and
-/// closing each stand apart.
+/// Whether a line of the menu comes after a hairline: closing stands apart.
 fn after_rule(action: &MenuAction) -> bool {
-    matches!(action, MenuAction::Forget | MenuAction::Close(_))
+    matches!(action, MenuAction::Close(_))
 }
 
 /// The screens of the "open on" tiles; none on a lone screen.
@@ -70,11 +69,7 @@ pub fn height(menu: &Menu) -> u32 {
 
 pub fn view<'a>(dock: &'a Dock, entry: &'a Entry) -> Element<'a, Message> {
     let palette = dock.palette();
-    let mut menu = bar::menu(entry, &dock.present_screens());
-    if dock.is_spatial() {
-        menu.actions
-            .retain(|action| !matches!(action, MenuAction::Forget));
-    }
+    let menu = bar::menu(entry, &dock.present_screens());
 
     let title = text(menu.title.clone())
         .size(14)
@@ -208,12 +203,6 @@ fn item<'a>(action: MenuAction, palette: Palette) -> Element<'a, Message> {
         }
         MenuAction::Pin => (Glyph::Bookmark, "Épingler aux favoris", "", palette.text),
         MenuAction::Unpin => (Glyph::Bookmark, "Retirer des favoris", "", palette.text),
-        MenuAction::Forget => (
-            Glyph::History,
-            "Oublier sa place",
-            "rouvrira en flottant",
-            palette.text,
-        ),
         MenuAction::Close(_) => (Glyph::Close, "Fermer la fenêtre", "", style::DANGER),
         MenuAction::OpenOn(_) => (Glyph::Plus, "", "", palette.text),
     };

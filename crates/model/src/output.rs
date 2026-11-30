@@ -37,7 +37,7 @@ pub struct OutputInfo {
     pub role: OutputRole,
     /// Logical size.
     pub size: Size,
-    /// Zone kept free for the shell (the side bar), never given to slots.
+    /// Zone kept free for the shell (the side bar), never given to windows.
     pub reserved: Insets,
 }
 

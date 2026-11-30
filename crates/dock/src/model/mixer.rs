@@ -51,7 +51,7 @@ pub fn lines(streams: &[Stream], identify: &dyn Fn(&str) -> Identity) -> Vec<Lin
             None => groups.push((identity, vec![stream])),
         }
     }
-    groups.sort_by_key(|(identity, _)| super::drawer::fold(&identity.name));
+    groups.sort_by_key(|(identity, _)| super::launcher::fold(&identity.name));
 
     let line = |(identity, group): (Identity, Vec<&Stream>)| {
         let muted = group.iter().all(|stream| stream.muted);

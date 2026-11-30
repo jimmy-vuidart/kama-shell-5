@@ -149,7 +149,6 @@ pub struct Chrome {
     /// What `titlebar` was painted from.
     pub spec: Option<TitlebarSpec>,
     pub titlebar: Option<MemoryRenderBuffer>,
-    ring: PerView<ShapeCache>,
     /// Window background where the client is narrower than its area.
     beside: PerView<ShapeCache>,
     /// Window background where the client is shorter than its area.
@@ -248,16 +247,6 @@ fn frozen(
         .collect()
 }
 
-/// `rect` with `margin` more on every side.
-fn grown(rect: Rect, margin: i32) -> Rect {
-    Rect::new(
-        rect.x - margin,
-        rect.y - margin,
-        rect.w + 2 * margin,
-        rect.h + 2 * margin,
-    )
-}
-
 /// The physical pixel a logical point of the view falls on.
 fn pixel(x: f64, y: f64, scale: f64) -> Point<i32, Physical> {
     (((x * scale).round()) as i32, ((y * scale).round()) as i32).into()
@@ -281,8 +270,6 @@ pub struct WindowDraw<'a> {
     pub chrome: &'a mut Chrome,
     /// Where its frame shows, and how opaque, in the global space.
     pub look: Look,
-    /// How lit its accent ring is.
-    pub ring: f32,
     /// Its client draws see-through glass of its own, with blur under it.
     pub glassy: bool,
 }
@@ -293,7 +280,6 @@ struct WindowCtx<'a> {
     theme: &'a Theme,
     glass: &'a GlassConfig,
     metrics: Metrics,
-    spatial: bool,
     view: Rect,
     scale: f64,
     output_size: Size<i32, Physical>,
@@ -316,7 +302,6 @@ fn window_elements(
         content,
         chrome,
         look,
-        ring: lit,
         glassy,
     } = draw;
     let (view, scale, theme, shaders, glass) =
@@ -327,13 +312,13 @@ fn window_elements(
     let bar = titlebar.map(|bar| bar.translated(shift));
     let (sx, sy) = look.scale();
     let alpha = look.alpha;
-    // Corners shrink with the window, rings and edges do not.
+    // Corners shrink with the window, edges do not.
     let shrink = sx.min(sy).min(1.0);
     let scaled = |radius: i32| (f64::from(radius) * shrink).round() as i32;
-    let ring = ctx.metrics.ring_width;
 
     let decorated = !geometry.anchored;
-    let radius = if decorated && !(ctx.spatial && geometry.maximized) {
+    // Over its whole screen, a window has square corners.
+    let radius = if decorated && !geometry.maximized {
         ctx.metrics.corner_radius
     } else {
         0
@@ -370,25 +355,6 @@ fn window_elements(
                 Kind::Unspecified,
             ));
         }
-    }
-
-    let lit = lit * alpha;
-    if decorated && !ctx.spatial && lit > 0.0 {
-        let outline = grown(look.rect(frame), ring);
-        let ring_radius = if radius > 0 { scaled(radius) + ring } else { 0 };
-        let shape = Shape {
-            outline,
-            area: outline,
-            color: theme.accent,
-            radii: [ring_radius; 4],
-            border: ring,
-        };
-        windows.push(SceneElement::Shape(chrome.ring.get(view).element(
-            &shaders.rounded,
-            shape,
-            scale,
-            lit,
-        )));
     }
 
     // The glass of the title bar goes under the client, not over it:
@@ -553,8 +519,8 @@ fn window_elements(
         )));
     }
 
-    // Only a floating window casts a shadow: a tidied one would darken
-    // its neighbour and the capsules above it, 8 px away.
+    // Only a floating window casts a shadow: one over its whole screen has
+    // nothing beside it to darken.
     if decorated && geometry.floating && !chrome.own_shadow {
         let (blur, dy) = if geometry.focused {
             (28.0, 8)
@@ -609,7 +575,7 @@ pub struct Layers<'a> {
     pub panel: Option<&'a SwitcherPanel>,
     /// The highlight of the chosen tile of the switcher.
     pub panel_shapes: &'a mut [PerView<ShapeCache>; 2],
-    /// Panels of other programs (the dock, its drawer), topmost first.
+    /// Panels of other programs (the side bars, the launchers), topmost first.
     pub panels: &'a [Panel],
     pub cursor: Option<Cursor>,
     /// Floating drag-and-drop badge or client icon shown under the cursor.
@@ -1167,8 +1133,8 @@ pub fn build_locked(
 
 /// Every element of a frame, topmost first: cursor, panels above everything,
 /// the shell's own panel, shell hints, menus, panels above the windows, windows from
-/// the top one down, capsules, panels under them. Positions are relative to the corner
-/// of the view.
+/// the top one down, panels under them. Positions are relative to the corner of the
+/// view.
 pub fn build(
     renderer: &mut GlesRenderer,
     shaders: &Shaders,
@@ -1258,14 +1224,11 @@ pub fn build(
     let shift = ModelPoint::new(-view.x, -view.y);
     let mut popups = Vec::new();
     let mut windows = Vec::new();
-    let spatial = shell.desk.is_spatial();
-    let ring = if spatial { 0 } else { metrics.ring_width };
     let ctx = WindowCtx {
         shaders,
         theme,
         glass,
         metrics,
-        spatial,
         view,
         scale,
         output_size,
@@ -1274,10 +1237,9 @@ pub fn build(
     // Closed windows fade out over the others.
     for ghost in &mut shell.ghosts {
         let look = ghost.exit.look(ghost.frame, now);
-        if !overlaps(grown(look.rect(ghost.frame), ring), view) {
+        if !overlaps(look.rect(ghost.frame), view) {
             continue;
         }
-        let lit = f32::from(u8::from(ghost.geometry.focused));
         window_elements(
             renderer,
             &ctx,
@@ -1289,7 +1251,6 @@ pub fn build(
                 content: Content::Frozen,
                 chrome: &mut ghost.chrome,
                 look,
-                ring: lit,
                 glassy: false,
             },
             &mut windows,
@@ -1309,10 +1270,9 @@ pub fn build(
         } else {
             managed.motion.look(frame, now)
         };
-        if !overlaps(grown(look.rect(frame), ring), view) {
+        if !overlaps(look.rect(frame), view) {
             continue;
         }
-        let lit = managed.motion.ring_alpha(geometry.focused, now);
         let glassy = !geometry.anchored && glass.is_glassy(&managed.app_id);
         window_elements(
             renderer,
@@ -1325,7 +1285,6 @@ pub fn build(
                 content: Content::Live(&managed.window),
                 chrome: &mut managed.chrome,
                 look,
-                ring: lit,
                 glassy,
             },
             &mut windows,
@@ -1512,37 +1471,6 @@ pub fn build(
         edge,
     ));
     elements.extend(windows);
-    // The capsules never cover a tidied window: under all of them is under
-    // the floating ones too.
-    for group in &mut shell.capsules {
-        let band = group.band();
-        let Some(buffer) = group.buffer.as_ref().filter(|_| overlaps(band, view)) else {
-            continue;
-        };
-        let corner = band.translated(shift);
-        let at = group.painted_scale();
-        match painted(renderer, buffer, corner, scale, at, Kind::Unspecified) {
-            Ok(element) => {
-                elements.push(SceneElement::Texture(element));
-                if glass.blur {
-                    let box_rect = group
-                        .layout
-                        .rect
-                        .translated(ModelPoint::new(corner.x, corner.y));
-                    let shape = physical_rect(box_rect, scale);
-                    let radius = (f64::from(box_rect.h) * scale / 2.0) as f32;
-                    elements.push(SceneElement::Glass(group.glass.get(view).element(
-                        shaders,
-                        shape,
-                        output_size,
-                        Mask::Rounded { radii: [radius; 4] },
-                        Blur::new(glass.strength, scale),
-                    )));
-                }
-            }
-            Err(error) => warn!(?error, "cannot upload the capsules of a slot"),
-        }
-    }
     let under = [Layer::Bottom, Layer::Background];
     elements.extend(panel_elements(
         renderer,

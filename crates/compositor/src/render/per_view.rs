@@ -1,7 +1,7 @@
 //! One cache per view a thing is drawn on.
 //!
 //! On the hardware every screen is drawn on its own, through its own view of
-//! the global space: the same window, bar or capsule is a different element
+//! the global space: the same window, bar or panel is a different element
 //! on each screen it shows on (other place, other clipping). A single cache
 //! would see its element change at every screen drawn and damage it again
 //! each time; one cache per view keeps each screen's element still.

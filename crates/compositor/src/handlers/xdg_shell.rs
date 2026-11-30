@@ -59,13 +59,13 @@ impl XdgShellHandler for State {
         }
     }
 
-    /// Maximized over the slots of its screen.
+    /// Ignored: a window covers its screen, a dialog floats.
     fn maximize_request(&mut self, surface: ToplevelSurface) {
-        self.maximize_toplevel(&surface, true);
+        self.refuse_maximize(&surface);
     }
 
     fn unmaximize_request(&mut self, surface: ToplevelSurface) {
-        self.maximize_toplevel(&surface, false);
+        self.refuse_maximize(&surface);
     }
 
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
@@ -163,18 +163,13 @@ impl State {
         }
     }
 
-    /// A mapped toplevel asks to be maximized or restored; it is answered
-    /// even when nothing changes. While it sets itself up, it only repeats
-    /// how it was last closed: the habits of its application decide instead.
-    fn maximize_toplevel(&mut self, surface: &ToplevelSurface, maximized: bool) {
-        let Some(managed) = self.shell.by_surface(surface.wl_surface()) else {
-            return;
-        };
-        let before = managed.geometry;
-        if !managed.setting_up() {
-            self.set_maximized(before.id, maximized);
+    /// A mapped toplevel asks to be maximized or restored. The model alone
+    /// decides (a window covers its screen, a dialog floats): the client is
+    /// told again what it is.
+    fn refuse_maximize(&self, surface: &ToplevelSurface) {
+        if let Some(managed) = self.shell.by_surface(surface.wl_surface()) {
+            self.answer(surface, managed.geometry);
         }
-        self.answer(surface, before);
     }
 
     /// Keeps a popup inside the screen of its window, or of its panel.

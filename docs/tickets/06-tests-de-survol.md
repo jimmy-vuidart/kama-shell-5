@@ -44,7 +44,7 @@ par seconde sur le fil unique du compositeur, celui qui dessine aussi.
 
 - Un mouvement de souris sans confinement fait un seul `hit_test` (compteur
   dans un test, ou relecture).
-- Les essais scriptés existants (survol, capsules, bords collants, pointeur
+- Les essais scriptés existants (survol, barres de titre, pointeur
   verrouillé et confiné) passent sans changement.
 
 ## Liens

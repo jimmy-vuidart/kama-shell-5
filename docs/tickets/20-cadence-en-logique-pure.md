@@ -24,7 +24,7 @@ ses transitions :
   entre-temps.
 
 Le projet sait déjà faire autrement : les décisions du mode jeu sont dans
-`game.rs` (`Boost`, `StickyEdges`, `ModTap`), pures et testées.
+`game.rs` (`Boost`, `ModTap`), pures et testées.
 
 ## Conséquence
 

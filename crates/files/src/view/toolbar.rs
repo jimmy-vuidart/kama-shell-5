@@ -31,6 +31,7 @@ pub fn view<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
 
     let path_widget: Element<'_, Message> = if app.editing_path {
         text_input("/chemin/du/dossier", &app.path_input)
+            .id(super::PATH_INPUT)
             .on_input(Message::PathInputChanged)
             .on_submit(Message::PathInputSubmit)
             .size(12.5)
@@ -292,6 +293,7 @@ pub fn search_bar<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
         "Filtrer dans ce dossier (Entrée = recherche récursive)…",
         &app.search_query,
     )
+    .id(super::SEARCH_INPUT)
     .on_input(Message::SearchChanged)
     .on_submit(Message::SearchRecursiveSubmit)
     .size(12.5)

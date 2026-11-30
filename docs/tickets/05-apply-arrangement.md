@@ -1,59 +1,52 @@
-# 05 — `apply_arrangement` fait tout et redessine tout
+# 05 — `apply_arrangement` retouche toutes les fenêtres
 
 - **Priorité :** moyenne
 - **Nature :** dette, performance
-- **Zone :** `crates/compositor/src/shell.rs`, `input.rs`, `render/clipped.rs`
+- **Zone :** `crates/compositor/src/shell.rs`
 - **Se vérifie :** en imbriqué
-- **Certitude :** lu dans le code ; la raison d'être de `full_redraw` est une hypothèse
+- **Certitude :** lu dans le code
 
 ## Constat
 
-`State::apply_arrangement` (`shell.rs:666`) est le seul chemin entre le
-modèle et Wayland. À chaque appel, quel que soit le changement, il :
+`State::apply_arrangement` (`shell.rs`) est le seul chemin entre le modèle et
+Wayland. Depuis l'audit de performance (`docs/performance/audit.md`, #1), il
+ne remet plus à zéro les tampons des écrans, sort tout de suite si un
+glisser n'a rien bougé et n'envoie les configure qu'une fois par image
+pendant un glisser. Les clients n'entendent déjà que ce qui change
+(`send_pending_configure` de Smithay et `configure_x11` comparent avec ce
+qui a été envoyé). Mais à chaque appel, quel que soit le changement, il :
 
 - reprend toute la géométrie du modèle et retrie les fenêtres ;
-- dit à chaque fenêtre, pour chaque écran, si elle y est ;
-- prépare un configure pour chaque fenêtre ;
+- refait, pour chaque fenêtre et chaque écran, l'entrée ou la sortie de
+  l'écran, l'échelle et l'état xdg-shell ;
 - recalcule le focus du clavier ;
-- compare les habitudes à celles du disque, et les écrit si elles diffèrent ;
-- marque l'état du shell comme périmé ;
-- lève `full_redraw` (`shell.rs:725`), qui remet à zéro les tampons des
-  **trois** écrans à l'image suivante (`udev.rs:537`).
+- pousse tout l'état au shell (hors glisser) et redemande une image.
 
-Il est appelé à chaque mouvement de souris pendant un déplacement
-(`input.rs:742`), un redimensionnement (`input.rs:685`) ou un réglage de
-ratio (`input.rs:727`), et à chaque changement de focus.
+Il est appelé à chaque changement de focus, donc chaque fois qu'on change
+la fenêtre affichée d'un écran.
 
 C'est aussi le symptôme d'un `State` trop large : une quarantaine de champs,
-des blocs `impl State` dans douze fichiers.
+des blocs `impl State` dans une douzaine de fichiers.
 
 ## Conséquence
 
-- Glisser une fenêtre sur un écran latéral fait repeindre en entier les trois
-  écrans à chaque mouvement, celui du jeu compris.
-- Le suivi des dégâts ne sert plus dès qu'on touche à une fenêtre.
+- Du travail en O(fenêtres × écrans) pour un changement qui touche deux
+  fenêtres ; bénin tant qu'il y a peu de fenêtres.
 - Toute nouvelle règle passe par cette fonction, qui grossit.
 
 ## Piste
 
-1. **Dire ce qui a changé.** Comparer l'ancienne et la nouvelle
-   `WindowGeometry` de chaque fenêtre : ne reconfigurer que celles qui ont
-   bougé, ne marquer que les écrans touchés (drapeaux par écran du ticket 01).
-2. **Se passer de `full_redraw`.** Il compense sans doute un suivi des dégâts
-   incomplet : `ClippedSurface` (`render/clipped.rs`) reprend les dégâts de sa
-   surface, donc un changement de rognage ou de rayon seul ne déclare rien.
-   Le faire déclarer par l'élément lui-même, puis retirer le drapeau de
-   `apply_arrangement`. Il reste utile pour le thème et le retour de VT.
-3. **Sortir la sauvegarde des habitudes** du chemin commun : seulement après
-   les actions qui changent la mémoire (ranger, faire flotter, oublier).
+**Dire ce qui a changé.** Comparer l'ancienne et la nouvelle
+`WindowGeometry` de chaque fenêtre (la comparaison existe déjà pour les
+glisser) : ne retoucher que celles qui ont changé, ne marquer que les
+écrans touchés (drapeaux par écran du ticket 01), ne pousser l'état au shell
+que si ce qu'il montre a changé.
 
 ## Terminé quand
 
-- Pendant un glisser d'une fenêtre flottante, les écrans où rien ne bouge ne
-  sont pas redessinés (compteur dans le journal, essai scripté).
+- Un changement de focus ne retouche que les deux fenêtres concernées
+  (relecture, ou compteur dans un test).
 - Les captures des essais scriptés existants sont identiques avant et après.
-- Un changement de focus n'envoie de configure qu'aux deux fenêtres
-  concernées.
 
 ## Liens
 

@@ -33,8 +33,8 @@ batterie et la veille sont faits (voir « État du portable » dans
 6. Batterie : pourcentage et temps restant, alerte à 10 % (débrancher).
 7. Capot fermé puis rouvert : la machine dort, puis l'écran retrouve son
    image (`lid` dans `session.log`) ; « Mettre en veille » fait de même.
-8. Jeu sur l'écran unique : `Super` ouvre le tiroir par-dessus, Discord
-   lancé depuis le tiroir vient par-dessus, un clic dans le jeu le remet
+8. Jeu sur l'écran unique : `Super` ouvre le lanceur par-dessus, Discord
+   lancé depuis le lanceur vient par-dessus, un clic dans le jeu le remet
    devant.
 
 ## Terminé quand

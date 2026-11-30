@@ -46,7 +46,7 @@ pub fn view<'a>(dock: &'a Dock, item: &'a TrayItem) -> Element<'a, Message> {
         .font(style::SEMIBOLD)
         .color(palette.text);
 
-    let header = row![crate::ui::bar::tray_icon_element(dock, item, 20.0), title]
+    let header = row![crate::ui::icons::tray_icon_element(dock, item, 20.0), title]
         .spacing(8)
         .align_y(Alignment::Center)
         .height(HEADER);

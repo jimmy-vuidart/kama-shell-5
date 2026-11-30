@@ -208,7 +208,7 @@ cat >"$entry" <<DESKTOP
 Type=Application
 Name=coquille
 GenericName=Compositeur Wayland
-Comment=Compositeur « Centre + compagnons », imbriqué dans la session actuelle
+Comment=Compositeur Wayland, une fenêtre par écran, imbriqué dans la session actuelle
 Exec=$(launch "--role right")
 Icon=preferences-desktop-display
 Terminal=false
@@ -294,7 +294,7 @@ if [[ "${1:-}" == "--session" ]]; then
 [Desktop Entry]
 Type=Application
 Name=coquille
-Comment=Compositeur « Centre + compagnons »
+Comment=Compositeur Wayland, une fenêtre par écran
 Exec=$session_bin
 DesktopNames=coquille
 DESKTOP

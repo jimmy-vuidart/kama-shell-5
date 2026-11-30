@@ -1,5 +1,5 @@
-//! The dock of the coquille shell: a bar on the left screen, the drawer of
-//! applications it opens, the control center and its mixer.
+//! The dock of the coquille shell: a side bar on each screen, the launcher,
+//! the notifications, the control center and its mixer.
 
 mod app;
 mod backend;
@@ -17,7 +17,8 @@ use iced_layershell::settings::{LayerShellSettings, Settings, StartMode};
 use crate::app::{Dock, Options};
 use crate::backend::Backend;
 
-/// Le dock de coquille : barre, tiroir d'applications, centre de contrôle.
+/// Le dock de coquille : barre latérale de chaque écran, lanceur,
+/// notifications, centre de contrôle.
 #[derive(Debug, Parser)]
 #[command(version, about)]
 struct Cli {
@@ -45,22 +46,13 @@ struct Cli {
     #[arg(long, value_name = "DOSSIER")]
     state_dir: Option<PathBuf>,
 
-    /// Ouvre le tiroir dès le démarrage.
+    /// Ouvre le lanceur dès le démarrage.
     #[arg(long)]
-    drawer: bool,
+    launcher: bool,
 
-    /// Ouvre le tiroir et le mixeur dès le démarrage.
+    /// Ouvre le centre de contrôle et son mixeur dès le démarrage.
     #[arg(long)]
     mixer: bool,
-
-    /// Ralentit les animations autant de fois (pour les regarder, ou les
-    /// capturer en route).
-    #[arg(long, value_name = "FOIS", default_value_t = 1.0)]
-    animation_slowdown: f32,
-
-    /// Force le mode spatial (barre verticale 56 px et lanceur spatial).
-    #[arg(long)]
-    spatial: bool,
 }
 
 fn state_dir() -> PathBuf {
@@ -101,10 +93,8 @@ fn main() -> iced_layershell::Result {
         state_dir: cli
             .state_dir
             .unwrap_or_else(|| if cli.mock { scratch() } else { state_dir() }),
-        drawer: cli.drawer,
+        launcher: cli.launcher,
         mixer: cli.mixer,
-        slowdown: cli.animation_slowdown,
-        spatial: cli.spatial,
     };
 
     let fonts = ui::style::FIGTREE

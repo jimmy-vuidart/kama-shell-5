@@ -49,9 +49,6 @@ pub enum Message {
     Change(Change),
     /// The accent, as it is being typed.
     AccentText(String),
-    /// The slider of the sticky edges moves, then is let go.
-    Sticky(u32),
-    StickyReleased,
     /// The mouse speed slider moves, then is let go.
     MouseSpeed(i32),
     MouseSpeedReleased,
@@ -74,7 +71,7 @@ pub enum Message {
     AudioNickSubmit(String),
     /// What `pactl` said about the audio outputs, queried off the UI thread.
     AudioSinksLoaded(model::PactlSinks),
-    /// Spatial tasks API token.
+    /// API token of the « Vie quotidienne » card of the launcher.
     TasksTokenChanged(String),
     TasksTokenSubmit,
     TasksTokenToggleVisible,
@@ -101,9 +98,6 @@ pub struct App {
     pub default_apps: DefaultApps,
     /// The accent as typed, which may not be a color yet.
     pub accent_text: String,
-    /// Where the slider of the sticky edges stands: the delay they have, or
-    /// will have when switched on again.
-    pub sticky: u32,
     /// Where the mouse speed slider stands (-100..=100).
     pub mouse_speed: i32,
     /// Where the touchpad speed slider stands (-100..=100).
@@ -116,11 +110,11 @@ pub struct App {
     pactl_sinks: model::PactlSinks,
     /// The draft nickname for each audio sink by name.
     pub audio_nick_inputs: HashMap<String, String>,
-    /// Draft API token for the spatial launcher's tasks widget.
+    /// Draft API token of the « Vie quotidienne » card.
     pub tasks_token_input: String,
     /// Whether the API token field is shown in clear text.
     pub tasks_token_visible: bool,
-    /// Draft API token for the spatial launcher's Kama-Foundry widget.
+    /// Draft API token of the « Tâches des projets » card (Kama-Foundry).
     pub foundry_token_input: String,
     /// Whether the Kama-Foundry API token field is shown in clear text.
     pub foundry_token_visible: bool,
@@ -132,10 +126,6 @@ impl App {
         let app = Self {
             page: options.page,
             accent_text: file.accent.clone().unwrap_or_default(),
-            sticky: match file.sticky_edges_ms() {
-                0 => model::sticky_on_slider(Settings::DEFAULT_STICKY_EDGES_MS),
-                delay => model::sticky_on_slider(delay),
-            },
             mouse_speed: model::speed_to_slider(file.mouse_accel_speed()),
             touchpad_speed: model::speed_to_slider(file.touchpad_accel_speed()),
             dock_icon_size: model::dock_icon_size_on_slider(file.dock_icon_size()),
@@ -182,9 +172,6 @@ impl App {
         // What is being typed or dragged is only replaced by news.
         if file.accent != self.file.accent {
             self.accent_text = file.accent.clone().unwrap_or_default();
-        }
-        if file.sticky_edges_ms != self.file.sticky_edges_ms && file.sticky_edges_ms() > 0 {
-            self.sticky = model::sticky_on_slider(file.sticky_edges_ms());
         }
         if file.mouse_accel_speed != self.file.mouse_accel_speed {
             self.mouse_speed = model::speed_to_slider(file.mouse_accel_speed());
@@ -263,8 +250,6 @@ impl App {
                     self.change(Change::Accent(Some(text)));
                 }
             }
-            Message::Sticky(delay) => self.sticky = delay,
-            Message::StickyReleased => self.change(Change::StickyEdges(self.sticky.into())),
             Message::MouseSpeed(speed) => self.mouse_speed = speed,
             Message::MouseSpeedReleased => {
                 self.change(Change::MouseAccelSpeed(model::slider_to_speed(

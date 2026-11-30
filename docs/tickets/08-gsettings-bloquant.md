@@ -13,7 +13,7 @@ image retarde le dessin et les entrées. Deux choses s'y font encore.
 
 1. **Chaque icône est cherchée et dessinée à sa première demande.**
    `IconCache::get` (`decoration/icons.rs`) est appelé par le peintre
-   (`decoration/paint.rs` : barre de titre, capsules, sélecteur de
+   (`decoration/paint.rs` : barre de titre, sélecteur de
    fenêtres), donc depuis `refresh_chrome`. Pour un couple (nom, taille)
    pas encore connu, il cherche le fichier dans le thème
    (`coquille_apps::find_icon`, `freedesktop_icons`), le lit et le dessine

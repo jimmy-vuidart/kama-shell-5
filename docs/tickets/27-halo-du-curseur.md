@@ -14,7 +14,7 @@ fait : aucun code ne détecte la secousse.
 
 ## Piste
 
-1. Une décision pure, testée comme `StickyEdges` : quelques changements de
+1. Une décision pure, testée comme `ModTap` : quelques changements de
    sens rapides et amples en moins d'une demi-seconde valent une secousse.
 2. Un halo dessiné par le compositeur autour du pointeur, qui s'efface après
    une seconde.

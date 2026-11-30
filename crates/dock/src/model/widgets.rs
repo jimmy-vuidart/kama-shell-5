@@ -1,5 +1,5 @@
 //! Pure data structures, mock widgets, and persistent game notes for the
-//! spatial launcher.
+//! cards of the launcher.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -168,7 +168,7 @@ impl GameNotes {
     }
 }
 
-/// Widget state for the spatial launcher: daily tasks, project tickets,
+/// Widget state for the launcher: daily tasks, project tickets,
 /// 7-day agenda, and editable game notes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WidgetsState {
@@ -218,7 +218,7 @@ impl WidgetsState {
                 ProjectTask {
                     id: "proj_1".into(),
                     project: "coquille".into(),
-                    title: "Finaliser le mode spatial du dock".into(),
+                    title: "Finaliser le lanceur du dock".into(),
                     status: ProjectStatus::InProgress,
                     assigned_agent: Some("antigravity".into()),
                     url: None,

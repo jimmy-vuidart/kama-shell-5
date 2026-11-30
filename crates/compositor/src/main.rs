@@ -1,4 +1,5 @@
-//! coquille: a Wayland compositor built around "Center + companions".
+//! coquille: a Wayland compositor where each window covers its screen and
+//! the side bar of that screen chooses which one shows.
 
 mod animate;
 mod animation;
@@ -19,7 +20,6 @@ mod keyboard_layout;
 mod lock;
 mod outputs;
 mod panels;
-mod persist;
 mod redraw;
 mod reload;
 mod render;
@@ -100,26 +100,20 @@ impl From<Role> for OutputRole {
     }
 }
 
-/// Compositeur Wayland « Centre + compagnons ».
+/// Compositeur Wayland de coquille.
 ///
 /// Lancé depuis une session graphique, il s'ouvre dans une fenêtre (mode
 /// imbriqué). La touche des raccourcis, notée Mod, est Super sur le matériel
 /// et Alt en mode imbriqué.
 ///
-/// Souris : glisser une barre de titre ou une capsule montre les
-/// emplacements, relâcher range la fenêtre ; un clic sur une capsule affiche
-/// sa fenêtre ; Mod+glisser la déplace librement ; tirer un bord ou un coin
-/// d'une fenêtre flottante la redimensionne ; Mod+glisser sur la séparation
-/// de deux colonnes règle leurs largeurs.
+/// Fenêtres : chacune occupe tout son écran, et la barre latérale de l'écran
+/// choisit celle qui s'affiche. Glisser une barre de titre vers un autre
+/// écran y emmène la fenêtre. Une boîte de dialogue flotte au-dessus de sa
+/// fenêtre : glisser sa barre de titre la déplace, tirer un bord ou un coin
+/// la redimensionne.
 ///
-/// Dispositions : chaque écran a la sienne (section [layout] du fichier de
-/// configuration, ou l'écran « Paramètres ») : plein écran, 2 colonnes,
-/// 3 colonnes ou maître / esclave. Les fenêtres rangées se partagent l'écran
-/// jusqu'à ce nombre de colonnes.
-///
-/// Clavier : Mod+Entrée terminal ; Mod+Page suiv./préc. onglet
-/// suivant/précédent ; Mod+R restaure la dernière fenêtre réduite ;
-/// Mod+Maj+E quitter.
+/// Clavier : Mod+Entrée terminal ; Alt+Tab passe d'une fenêtre à l'autre ;
+/// Mod+R restaure la dernière fenêtre réduite ; Mod+Maj+E quitter.
 /// Ctrl+Alt+Retour arrière quitte aussi, quoi qu'il arrive.
 ///
 /// Mode jeu : une fenêtre en plein écran ancre son écran (ni décoration ni
@@ -133,7 +127,7 @@ struct Cli {
     #[arg(long, value_enum, default_value = "auto")]
     backend: BackendChoice,
 
-    /// Mode imbriqué : rôle de l'écran simulé, dont il prend la disposition.
+    /// Mode imbriqué : rôle de l'écran simulé.
     #[arg(long, value_enum, default_value = "right")]
     role: Role,
 
@@ -144,10 +138,6 @@ struct Cli {
     /// Mode imbriqué : occupe tout l'écran où la fenêtre s'ouvre.
     #[arg(long)]
     fullscreen: bool,
-
-    /// Mode spatial : fenêtres maximisées bord à bord sur chaque écran.
-    #[arg(long)]
-    spatial: bool,
 
     /// Thème des décorations (sinon celui du fichier de configuration).
     #[arg(long, value_enum)]
@@ -171,11 +161,6 @@ struct Cli {
     /// Fichier de configuration (défaut : ~/.config/coquille/config.toml).
     #[arg(long, value_name = "FICHIER")]
     config: Option<PathBuf>,
-
-    /// Dossier où garder la mémoire par application. Par défaut
-    /// ~/.local/state/coquille sur le matériel, et rien en mode imbriqué.
-    #[arg(long, value_name = "DOSSIER")]
-    state_dir: Option<PathBuf>,
 
     /// Écrit le journal dans ce fichier plutôt que dans le terminal.
     #[arg(long, value_name = "FICHIER")]
@@ -329,14 +314,7 @@ fn main() -> anyhow::Result<()> {
 
     // Nested, the host session keeps Super for itself.
     let mod_key = if nested { ModKey::Alt } else { ModKey::Super };
-    let mut options = options(&cli, &config, mod_key);
-    // Nested runs are trials: they do not touch the habits of real sessions
-    // unless asked to.
-    options.state_dir = match (&cli.state_dir, nested) {
-        (Some(directory), _) => Some(directory.clone()),
-        (None, false) => persist::default_dir(),
-        (None, true) => None,
-    };
+    let options = options(&cli, &config, mod_key);
     let mut state = State::new(
         display_handle,
         event_loop.get_signal(),
@@ -492,14 +470,10 @@ fn options(cli: &Cli, config: &Config, mod_key: ModKey) -> Options {
         mod_key,
         terminal: config.terminal.clone().unwrap_or_else(default_terminal),
         lock_command: config.lock_command.clone(),
-        state_dir: None,
-        sticky_edges_ms: config.game.sticky_edges_ms(),
         idle: config.idle,
         glass: config.glass.clone(),
         wallpaper: config.wallpaper.clone(),
-        layout: config.layout,
         pace: Pace::new(config.animations.enabled(), cli.animation_slowdown),
-        spatial: config.is_spatial() || cli.spatial,
     }
 }
 

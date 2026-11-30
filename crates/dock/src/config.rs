@@ -1,20 +1,17 @@
 //! The part of `~/.config/coquille/config.toml` the dock reads, and what it
-//! writes back when the user changes it with the mouse (favorites, theme,
-//! size of the launcher). The `coquille-config` crate does the writing,
+//! writes back when the user changes it with the mouse (the favorites). The `coquille-config` crate does the writing,
 //! which leaves the rest of the file as it was, comments included.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use coquille_config::{
-    Array, DockPlace, PerScreen, Settings, ShellMode, Value, docks_for_mode, with_value,
-};
+use coquille_config::{Array, DockPlace, PerScreen, Settings, Value, docks_for, with_value};
 pub use coquille_config::{default_path, update};
 use coquille_ipc::ThemeName;
 use coquille_model::OutputRole;
 use toml_edit::{DocumentMut, Item};
 
-use crate::model::{Orientation, Side};
+use crate::model::Side;
 
 /// What the dock reads from the configuration. Anything else in the file
 /// belongs to the compositor and is ignored here.
@@ -25,24 +22,16 @@ pub struct Config {
     pub accent: Option<String>,
     /// The applications of the bar, in order.
     pub favorites: Vec<String>,
-    /// What the file says of the dock of each screen; `None` where it says
-    /// nothing. [`Config::docks`] tells which screens have one.
+    /// What the file says of the side bar of each screen; `None` where it
+    /// says nothing. [`Config::docks`] tells on which edge each stands.
     pub places: PerScreen<Option<DockPlace>>,
-    /// The pinned applications of the drawer; the favorites when absent.
-    pub pinned: Vec<String>,
-    /// The width the user gave the drawer by dragging its edge.
-    pub drawer_width: Option<u32>,
-    /// The height the user gave the horizontal launcher.
-    pub drawer_height: Option<u32>,
-    /// The icon size of the dock bar.
+    /// The icon size of the side bars.
     pub icon_size: Option<u32>,
     pub audio_hidden: Vec<String>,
     pub audio_nicks: BTreeMap<String, String>,
     /// Whether the dock moves (`[animations] enabled`), as the compositor.
     pub animations: bool,
-    /// Desktop mode: classic columns + floating dock, or spatial maximized + vertical sidebar.
-    pub mode: ShellMode,
-    /// API token for the spatial launcher's daily tasks widget (`[spatial] tasks_token`).
+    /// API token for the « Vie quotidienne » card (`[spatial] tasks_token`).
     pub tasks_token: Option<String>,
     /// API token for Kama-Foundry project tickets (`[spatial] foundry_token`).
     pub foundry_token: Option<String>,
@@ -50,7 +39,8 @@ pub struct Config {
 
 impl Config {
     pub fn icon_size(&self) -> u32 {
-        self.icon_size.unwrap_or(crate::ui::bar::DEFAULT_ICON_SIZE)
+        self.icon_size
+            .unwrap_or(crate::ui::sidebar::DEFAULT_ICON_SIZE)
     }
 
     pub fn is_audio_sink_visible(&self, name: &str) -> bool {
@@ -61,32 +51,19 @@ impl Config {
         self.audio_nicks.get(name).map(String::as_str)
     }
 
-    /// The screens that have a dock, and which way each lies, when these
-    /// screens are `present` (all three when none is known yet).
-    #[cfg(test)]
-    pub fn docks(&self, present: &[OutputRole]) -> Vec<(OutputRole, Orientation)> {
-        self.docks_in_mode(present, self.mode)
-    }
-
-    /// Like [`Self::docks`], using an explicit [`ShellMode`] (e.g. when the
-    /// compositor overrides the file via `--spatial`).
-    pub fn docks_in_mode(
-        &self,
-        present: &[OutputRole],
-        mode: ShellMode,
-    ) -> Vec<(OutputRole, Orientation)> {
-        let places = docks_for_mode(&self.places, present, mode);
+    /// The screens `present` (all three when none is known yet), each with
+    /// the edge its side bar stands on.
+    pub fn docks(&self, present: &[OutputRole]) -> Vec<(OutputRole, Side)> {
+        let places = docks_for(&self.places);
         PerScreen::<()>::ROLES
             .into_iter()
             .filter(|role| present.is_empty() || present.contains(role))
-            .filter_map(|role| {
-                let orientation = match *places.get(role) {
-                    DockPlace::Vertical => Orientation::Vertical(Side::Left),
-                    DockPlace::VerticalRight => Orientation::Vertical(Side::Right),
-                    DockPlace::Horizontal => Orientation::Horizontal,
-                    DockPlace::Off => return None,
+            .map(|role| {
+                let side = match *places.get(role) {
+                    DockPlace::Left => Side::Left,
+                    DockPlace::Right => Side::Right,
                 };
-                Some((role, orientation))
+                (role, side)
             })
             .collect()
     }
@@ -107,10 +84,6 @@ pub fn parse(text: &str) -> Config {
         Some(names.map(str::to_owned).collect())
     };
     let text_of = |key: &str| document.get(key).and_then(Item::as_str);
-    let length = |key: &str| {
-        let value = document.get("drawer")?.get(key)?.as_integer()?;
-        u32::try_from(value).ok()
-    };
     let dock_int = |key: &str| {
         let value = document.get("dock")?.get(key)?.as_integer()?;
         u32::try_from(value).ok()
@@ -134,15 +107,11 @@ pub fn parse(text: &str) -> Config {
         theme: text_of("theme").and_then(ThemeName::from_name),
         accent: text_of("accent").map(str::to_owned),
         places: settings.docks,
-        pinned: names("drawer", "pinned").unwrap_or_else(|| favorites.clone()),
-        drawer_width: length("width"),
-        drawer_height: length("height"),
         icon_size: dock_int("icon_size"),
         favorites,
         audio_hidden,
         audio_nicks,
         animations: settings.animations(),
-        mode: settings.shell_mode(),
         tasks_token: settings.tasks_token,
         foundry_token: settings.foundry_token,
     }
@@ -159,16 +128,6 @@ pub fn with_favorites(text: &str, favorites: &[String]) -> Option<String> {
 #[cfg(test)]
 pub fn with_icon_size(text: &str, size: u32) -> Option<String> {
     with_value(text, &["dock", "icon_size"], i64::from(size).into())
-}
-
-/// The file with another width for the drawer.
-pub fn with_drawer_width(text: &str, width: u32) -> Option<String> {
-    with_value(text, &["drawer", "width"], i64::from(width).into())
-}
-
-/// The file with another height for the horizontal launcher.
-pub fn with_drawer_height(text: &str, height: u32) -> Option<String> {
-    with_value(text, &["drawer", "height"], i64::from(height).into())
 }
 
 pub fn load(path: &Path) -> Config {
@@ -189,9 +148,6 @@ left = "HDMI-A-1"
 [dock]
 # Mes applis de tous les jours.
 favorites = ["firefox", "discord"]
-
-[drawer]
-pinned = ["firefox", "mpv"]
 "##;
 
     fn names(names: &[&str]) -> Vec<String> {
@@ -205,7 +161,6 @@ pinned = ["firefox", "mpv"]
         assert_eq!(config.theme, Some(ThemeName::Dark));
         assert_eq!(config.accent.as_deref(), Some("#7aa7ff"));
         assert_eq!(config.favorites, ["firefox", "discord"]);
-        assert_eq!(config.pinned, ["firefox", "mpv"]);
     }
 
     #[test]
@@ -216,159 +171,45 @@ pinned = ["firefox", "mpv"]
             config.favorites.first().map(String::as_str),
             Some("firefox")
         );
-        // No pinned application of its own: the drawer shows the favorites.
-        assert_eq!(config.pinned, config.favorites);
-        assert_eq!(config.drawer_width, None);
-        assert_eq!(
-            config.docks(&[]),
-            [(OutputRole::Left, Orientation::Vertical(Side::Left))]
-        );
-    }
-
-    #[test]
-    fn the_width_of_the_drawer_is_read() {
-        let config = parse("[drawer]\nwidth = 720\n");
-
-        assert_eq!(config.drawer_width, Some(720));
-        assert_eq!(parse(FILE).drawer_width, None);
-        assert_eq!(parse("[drawer]\nwidth = \"wide\"\n").drawer_width, None);
-        assert_eq!(parse("[drawer]\nwidth = -3\n").drawer_width, None);
-    }
-
-    #[test]
-    fn resizing_the_drawer_keeps_the_rest_of_the_file() {
-        let changed = with_drawer_width(FILE, 812).unwrap();
-
-        assert_eq!(parse(&changed).drawer_width, Some(812));
-        assert_eq!(parse(&changed).pinned, ["firefox", "mpv"]);
-        assert!(changed.contains("# Mes applis de tous les jours."));
-    }
-
-    #[test]
-    fn the_width_of_the_drawer_is_added_to_a_file_without_drawer_section() {
-        let changed = with_drawer_width("theme = \"dark\"\n", 700).unwrap();
-
-        assert_eq!(parse(&changed).drawer_width, Some(700));
-        assert_eq!(parse(&changed).theme, Some(ThemeName::Dark));
-        assert_eq!(with_drawer_width("= 3", 700), None);
-    }
-
-    #[test]
-    fn without_a_word_the_dock_stands_on_the_left_screen() {
-        assert_eq!(
-            parse("").docks(&[]),
-            [(OutputRole::Left, Orientation::Vertical(Side::Left))]
-        );
-        assert_eq!(
-            parse(FILE).docks(&[]),
-            [(OutputRole::Left, Orientation::Vertical(Side::Left))]
-        );
-    }
-
-    #[test]
-    fn each_screen_has_its_dock_and_its_direction() {
-        let config = parse(
-            "[dock.screens]\nleft = \"off\"\ncenter = \"horizontal\"\nright = \"vertical\"\n",
-        );
-
         assert_eq!(
             config.docks(&[]),
             [
-                (OutputRole::Center, Orientation::Horizontal),
-                (OutputRole::Right, Orientation::Vertical(Side::Left))
+                (OutputRole::Left, Side::Left),
+                (OutputRole::Center, Side::Left),
+                (OutputRole::Right, Side::Left)
             ]
         );
     }
 
     #[test]
-    fn an_upright_dock_stands_on_either_edge() {
-        let config =
-            parse("[dock.screens]\nleft = \"vertical-right\"\nright = \"vertical-right\"\n");
+    fn every_screen_present_has_its_bar_on_the_edge_said() {
+        let config = parse("[dock.screens]\ncenter = \"right\"\n");
 
         assert_eq!(
-            config.docks(&[]),
+            config.docks(&[OutputRole::Center, OutputRole::Right]),
             [
-                (OutputRole::Left, Orientation::Vertical(Side::Right)),
-                (OutputRole::Right, Orientation::Vertical(Side::Right))
+                (OutputRole::Center, Side::Right),
+                (OutputRole::Right, Side::Left)
             ]
         );
-    }
-
-    #[test]
-    fn a_screen_left_unsaid_keeps_its_usual_dock() {
-        let config = parse("[dock.screens]\nright = \"horizontal\"\n");
-
+        // A laptop: its lone screen.
         assert_eq!(
-            config.docks(&[]),
-            [
-                (OutputRole::Left, Orientation::Vertical(Side::Left)),
-                (OutputRole::Right, Orientation::Horizontal)
-            ]
+            parse("").docks(&[OutputRole::Center]),
+            [(OutputRole::Center, Side::Left)]
         );
-    }
-
-    #[test]
-    fn a_direction_that_means_nothing_is_ignored() {
-        let config = parse("[dock.screens]\nleft = \"diagonal\"\ncenter = 3\n");
-
+        // What means nothing is the usual left edge.
         assert_eq!(
-            config.docks(&[]),
-            [(OutputRole::Left, Orientation::Vertical(Side::Left))]
+            parse("[dock.screens]\nleft = \"off\"\n").docks(&[OutputRole::Left]),
+            [(OutputRole::Left, Side::Left)]
         );
-    }
-
-    #[test]
-    fn a_laptop_has_its_dock_on_its_lone_screen() {
-        let center = [OutputRole::Center];
-
-        assert_eq!(
-            parse("").docks(&center),
-            [(OutputRole::Center, Orientation::Vertical(Side::Left))]
-        );
-        assert_eq!(
-            parse("[dock.screens]\ncenter = \"horizontal\"\n").docks(&center),
-            [(OutputRole::Center, Orientation::Horizontal)]
-        );
-        assert!(
-            parse("[dock.screens]\ncenter = \"off\"\n")
-                .docks(&center)
-                .is_empty()
-        );
-    }
-
-    #[test]
-    fn every_dock_can_be_turned_off() {
-        assert!(
-            parse("[dock.screens]\nleft = \"off\"\n")
-                .docks(&[])
-                .is_empty()
-        );
-    }
-
-    #[test]
-    fn the_height_of_the_launcher_is_read_and_written() {
-        assert_eq!(parse("[drawer]\nheight = 520\n").drawer_height, Some(520));
-        assert_eq!(parse(FILE).drawer_height, None);
-
-        let changed = with_drawer_height(FILE, 512).unwrap();
-
-        assert_eq!(parse(&changed).drawer_height, Some(512));
-        assert_eq!(parse(&changed).pinned, ["firefox", "mpv"]);
     }
 
     #[test]
     fn an_empty_file_gives_an_empty_dock() {
         let config = parse("");
 
-        assert!(config.favorites.is_empty() && config.pinned.is_empty());
-        assert_eq!((config.theme, config.drawer_width), (None, None));
-    }
-
-    #[test]
-    fn without_pinned_applications_the_drawer_shows_the_favorites() {
-        let config = parse("[dock]\nfavorites = [\"kitty\"]\n");
-
-        assert_eq!(config.pinned, ["kitty"]);
+        assert!(config.favorites.is_empty());
+        assert_eq!(config.theme, None);
     }
 
     #[test]
@@ -389,7 +230,6 @@ pinned = ["firefox", "mpv"]
         let changed = with_favorites(FILE, &names(&["discord", "kitty", "firefox"])).unwrap();
 
         assert_eq!(parse(&changed).favorites, ["discord", "kitty", "firefox"]);
-        assert_eq!(parse(&changed).pinned, ["firefox", "mpv"]);
         for kept in [
             "# Ma configuration.",
             "# sombre le soir",

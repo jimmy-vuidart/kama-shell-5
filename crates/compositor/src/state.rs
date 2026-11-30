@@ -6,9 +6,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::Instant;
 
-use coquille_model::{
-    AppMemory, OutputId, OutputRole, Point as ModelPoint, Proportions, Rect, Scale, WindowId,
-};
+use coquille_model::{OutputId, OutputRole, Point as ModelPoint, Rect, Scale, WindowId};
 use smithay::backend::egl::EGLDevice;
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::renderer::{ImportDma, ImportMemWl};
@@ -47,12 +45,12 @@ use tracing::{info, warn};
 use crate::animation::Pace;
 use crate::app_theme::AppTheme;
 use crate::backend::Backend;
-use crate::config::{GlassConfig, IdleConfig, LayoutConfig, WallpaperConfig};
+use crate::config::{GlassConfig, IdleConfig, WallpaperConfig};
 use crate::cursor::CursorImages;
 use crate::decoration::layout::TitlebarButton;
 use crate::decoration::naming::Applications;
 use crate::decoration::paint::Painter;
-use crate::game::{ModTap, StickyEdges};
+use crate::game::ModTap;
 use crate::idle::IdleController;
 use crate::input::{Gesture, ScreenshotMode};
 use crate::ipc::Ipc;
@@ -60,7 +58,7 @@ use crate::keyboard_layout::KeyboardLayout;
 use crate::lock::SessionLock;
 use crate::render::glass::GlassCache;
 use crate::render::scene::Cursor;
-use crate::shell::{CapsuleHit, ScreenInfo, Shell};
+use crate::shell::{ScreenInfo, Shell};
 use crate::shortcuts::ModKey;
 use crate::switcher::Switcher;
 use crate::theme::{Rgba, Theme, ThemeKind};
@@ -86,20 +84,12 @@ pub struct Options {
     pub terminal: String,
     /// Optional command of the screen locker (`Mod+L` / dock lock button).
     pub lock_command: Option<String>,
-    /// Where habits are kept between sessions; `None` keeps nothing.
-    pub state_dir: Option<PathBuf>,
-    /// How long the pointer is held at the edge of a game's screen.
-    pub sticky_edges_ms: u64,
     /// Screen idle and DPMS power management settings.
     pub idle: IdleConfig,
     pub glass: GlassConfig,
     pub wallpaper: WallpaperConfig,
-    /// How each screen arranges the windows tidied into it.
-    pub layout: LayoutConfig,
     /// Whether animations run, and how fast.
     pub pace: Pace,
-    /// Spatial mode: windows open maximized edge-to-edge on each screen.
-    pub spatial: bool,
 }
 
 /// A screen as clients see it.
@@ -174,9 +164,6 @@ pub struct State {
     /// Nested: where the host said its pointer was last, to tell clients
     /// how far it went.
     pub last_absolute: Option<Point<f64, Logical>>,
-    /// Holds the pointer on the screen of the game being played.
-    pub sticky_edges: StickyEdges,
-    pub sticky_edges_ms: u64,
     pub terminal: String,
     pub lock_command: Option<String>,
     /// The layout of the keyboard in use, and whether the configuration
@@ -203,8 +190,6 @@ pub struct State {
     pub app_theme: Option<AppTheme>,
     /// The title bar button under the pointer.
     pub hover: Option<(WindowId, TitlebarButton)>,
-    /// The capsule under the pointer.
-    pub capsule_hover: Option<CapsuleHit>,
     /// The window switcher, while Alt is held after Tab.
     pub switcher: Option<Switcher>,
     /// The panel the user clicked to type in: it has the keyboard until a
@@ -212,8 +197,6 @@ pub struct State {
     pub panel_focus: Option<LayerSurface>,
     /// What the left mouse button is doing since it went down.
     pub gesture: Option<Gesture>,
-    /// The last press on a title bar of the shell, for double-clicks.
-    pub last_bar_press: Option<crate::input::BarPress>,
     /// An interactive screenshot selection in progress.
     pub screenshot_mode: Option<ScreenshotMode>,
     /// Pre-captured screen freeze for interactive region screenshot.
@@ -221,12 +204,6 @@ pub struct State {
     /// The left button went down for the shell: its release is not for a
     /// client either.
     pub swallowed_press: bool,
-
-    /// Where habits are kept between sessions, and what was written last.
-    pub state_dir: Option<PathBuf>,
-    pub saved_habits: AppMemory,
-    /// The widths of the columns as written last.
-    pub saved_proportions: Proportions,
 
     /// The client surface under the pointer, with its corner, as of the
     /// last move: a locked pointer does not look for it again.
@@ -276,7 +253,7 @@ impl State {
 
         let compositor_state = CompositorState::new::<Self>(dh);
         let xdg_shell_state = XdgShellState::new::<Self>(dh);
-        // Panels of the shell: the dock and its drawer.
+        // Panels of the shell: the side bars and the launchers of the dock.
         let layer_shell_state = WlrLayerShellState::new::<Self>(dh);
         let decoration_state = XdgDecorationState::new::<Self>(dh);
         let shm_state = ShmState::new::<Self>(dh, renderer.shm_formats());
@@ -351,18 +328,6 @@ impl State {
             infos.push(info);
         }
 
-        let habits = options
-            .state_dir
-            .as_deref()
-            .map(crate::persist::load)
-            .unwrap_or_default();
-        info!(habits = habits.len(), "habits loaded");
-        let proportions = options
-            .state_dir
-            .as_deref()
-            .map(crate::persist::load_proportions)
-            .unwrap_or_default();
-
         let mut state = Self {
             start_time: Instant::now(),
             display_handle,
@@ -408,8 +373,6 @@ impl State {
             pointer_freed: None,
             constraint_refusal: None,
             last_absolute: None,
-            sticky_edges: StickyEdges::default(),
-            sticky_edges_ms: options.sticky_edges_ms,
             terminal: options.terminal,
             lock_command: options.lock_command,
             keyboard: options.keyboard,
@@ -418,16 +381,7 @@ impl State {
             config_path: options.config_path,
             outputs,
             backend,
-            shell: Shell::new(
-                infos,
-                habits.clone(),
-                &proportions,
-                &options.layout,
-                options.spatial,
-            ),
-            state_dir: options.state_dir,
-            saved_habits: habits,
-            saved_proportions: proportions,
+            shell: Shell::new(infos),
             theme: match options.accent {
                 Some(accent) => Theme::new(options.theme).with_accent(accent),
                 None => Theme::new(options.theme),
@@ -438,11 +392,9 @@ impl State {
             ipc: None,
             app_theme: None,
             hover: None,
-            capsule_hover: None,
             switcher: None,
             panel_focus: None,
             gesture: None,
-            last_bar_press: None,
             screenshot_mode: None,
             screenshot_freeze: None,
             swallowed_press: false,

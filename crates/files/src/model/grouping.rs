@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use chrono::{Datelike, NaiveDate, Weekday};
 use serde::{Deserialize, Serialize};
 
-use crate::model::entry::{FileEntry, SortBy, sort_entries};
+use crate::model::entry::{FileCategory, FileEntry, SortBy, sort_entries};
 
 /// Criterion used to group files in both List and Grid views.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -132,22 +132,50 @@ fn bucket_for(
             },
             String::new(),
         ),
-        GroupBy::Type => {
-            let order = entry.category as u32;
-            let label = entry.category.label().to_owned();
-            (
-                GroupKey {
-                    order,
-                    id: format!("cat-{order}"),
-                },
-                label,
-            )
-        }
+        GroupBy::Type => type_bucket(entry),
         GroupBy::Date => date_bucket(entry.modified.map(|d| d.date_naive()), today),
         GroupBy::Name => name_bucket(entry, dirs_first),
         GroupBy::Size => size_bucket(entry),
         GroupBy::Extension => extension_bucket(entry),
     }
+}
+
+/// One group per category, except the catch-all categories (code and text,
+/// others), which are split by extension so that `.rs` files are not mixed
+/// with `.json` ones. Their groups stay in the category's place, sorted by
+/// extension, files without one last.
+fn type_bucket(entry: &FileEntry) -> (GroupKey, String) {
+    let order = entry.category as u32;
+    let label = entry.category.label();
+    if !matches!(
+        entry.category,
+        FileCategory::CodeAndText | FileCategory::Other
+    ) {
+        return (
+            GroupKey {
+                order,
+                id: format!("cat-{order}"),
+            },
+            label.to_owned(),
+        );
+    }
+    if entry.extension.is_empty() {
+        return (
+            GroupKey {
+                order,
+                // `~` sorts after every extension.
+                id: format!("cat-{order}-~none"),
+            },
+            format!("{label} · sans extension"),
+        );
+    }
+    (
+        GroupKey {
+            order,
+            id: format!("cat-{order}-{}", entry.extension),
+        },
+        format!("{label} · {}", entry.extension.to_uppercase()),
+    )
 }
 
 fn date_bucket(date: Option<NaiveDate>, today: NaiveDate) -> (GroupKey, String) {
@@ -424,7 +452,6 @@ mod tests {
     use chrono::{Local, TimeZone};
 
     use super::*;
-    use crate::model::entry::FileCategory;
 
     fn entry(
         name: &str,
@@ -598,5 +625,41 @@ mod tests {
         let by_ext = build_groups(&items, GroupBy::Extension, SortBy::Name, true, true, today);
         let ext_labels: Vec<&str> = by_ext.iter().filter_map(|g| g.label.as_deref()).collect();
         assert_eq!(ext_labels, vec![".MKV", ".RS", "Sans extension"]);
+    }
+
+    #[test]
+    fn type_grouping_splits_code_and_others_by_extension() {
+        let today = NaiveDate::from_ymd_opt(2026, 11, 28).unwrap();
+        let items = vec![
+            entry("b.rs", false, 10, FileCategory::CodeAndText, ".rs", today),
+            entry("Makefile", false, 10, FileCategory::CodeAndText, "", today),
+            entry(
+                "a.json",
+                false,
+                10,
+                FileCategory::CodeAndText,
+                ".json",
+                today,
+            ),
+            entry("c.rs", false, 10, FileCategory::CodeAndText, ".rs", today),
+            entry("x.bin", false, 10, FileCategory::Other, ".bin", today),
+            entry("blob", false, 10, FileCategory::Other, "", today),
+            entry("pic.png", false, 10, FileCategory::Image, ".png", today),
+            entry("pic.jpg", false, 10, FileCategory::Image, ".jpg", today),
+        ];
+        let groups = build_groups(&items, GroupBy::Type, SortBy::Name, true, true, today);
+        let labels: Vec<&str> = groups.iter().filter_map(|g| g.label.as_deref()).collect();
+        assert_eq!(
+            labels,
+            vec![
+                "Images",
+                "Code et texte · .JSON",
+                "Code et texte · .RS",
+                "Code et texte · sans extension",
+                "Autres · .BIN",
+                "Autres · sans extension",
+            ]
+        );
+        assert_eq!(groups[2].entries.len(), 2);
     }
 }

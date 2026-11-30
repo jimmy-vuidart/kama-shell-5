@@ -1,4 +1,4 @@
-//! Informational Liquid Glass cards for the spatial launcher:
+//! Informational Liquid Glass cards of the launcher:
 //! « Vie quotidienne », « Tâches des projets », « Jeux » (with inline editable notes),
 //! and « Agenda · 7 jours ».
 
@@ -23,13 +23,13 @@ use crate::ui::style::{self, Palette};
 
 /// Text input identifier for the inline game note editor, used to auto-focus
 /// when `Message::GameNoteEdit` is handled.
-pub const GAME_NOTE_INPUT: &str = "spatial-game-note";
+pub const GAME_NOTE_INPUT: &str = "game-note";
 
 /// Rows of tiles a paginated card shows on one page.
 const GAMES_ROWS: usize = 2;
 const CALENDAR_ROWS: usize = 3;
 
-/// The paginated cards of the spatial launcher.
+/// The paginated cards of the launcher.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CardKind {
     Games,
@@ -59,7 +59,7 @@ fn card_pager<'a>(
             .padding(0)
             .style(style::flat(palette.hover, 7.0));
         let btn = match target {
-            Some(page) => btn.on_press(Message::SpatialCardPage(card, page)),
+            Some(page) => btn.on_press(Message::CardPage(card, page)),
             None => btn,
         };
         // On metal, the arrows are little buttons of their own.
@@ -649,7 +649,7 @@ fn game_tile<'a>(dock: &'a Dock, game: StartedGame, palette: Palette) -> Element
                 left: 8.0,
             }),
     )
-    .on_press(Message::SpatialLaunchGame(game.key.clone()));
+    .on_press(Message::LaunchGame(game.key.clone()));
 
     let note_zone = game_note_zone(dock, &game.key, game.note, palette);
 

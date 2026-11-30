@@ -249,7 +249,7 @@ pub fn level_sizes(size: Size<i32, BufferCoord>, passes: usize) -> Vec<Size<i32,
 }
 
 /// Textures are allocated by steps of this many pixels, so that an element
-/// that grows or shrinks a little (a dock that unfolds, a window resized)
+/// that grows or shrinks a little (a panel that slides in, a window resized)
 /// keeps its textures.
 const ALLOCATION_STEP: i32 = 64;
 
@@ -1140,7 +1140,7 @@ mod tests {
         assert!(fits(allocated, (260, 472).into()));
         assert!(
             fits(allocated, (300, 500).into()),
-            "a dock that unfolds a little"
+            "a panel that grows a little"
         );
         assert!(!fits(allocated, (330, 472).into()), "too small");
         assert!(!fits(allocated, (40, 40).into()), "too wasteful");

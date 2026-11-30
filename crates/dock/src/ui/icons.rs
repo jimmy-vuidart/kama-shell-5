@@ -12,7 +12,9 @@ use iced::widget::{container, image, space, stack, svg, text};
 use iced::{Color, ContentFit, Element, Length};
 
 use super::style::{self, Palette};
+use crate::app::Dock;
 use crate::model::Identity;
+use crate::model::tray::TrayItem;
 
 /// The image of an icon, ready to be drawn.
 #[derive(Debug, Clone)]
@@ -182,6 +184,84 @@ fn initial<'a, Message: 'a>(name: &str, key: &str, size: f32) -> Element<'a, Mes
 pub fn tile_color(key: &str) -> Color {
     let [r, g, b] = coquille_theme::badge_rgb(key);
     Color::from_rgb8(r, g, b)
+}
+
+/// The icon of a tray item: its own picture, its icon file, its themed
+/// icon, else its initial on a tile of its color.
+pub fn tray_icon_element<'a, Message: 'a>(
+    dock: &'a Dock,
+    item: &'a TrayItem,
+    size: f32,
+) -> Element<'a, Message> {
+    if let Some(pixmap) = &item.pixmap {
+        return image(image::Handle::from_rgba(
+            pixmap.width,
+            pixmap.height,
+            pixmap.pixels.clone(),
+        ))
+        .width(size)
+        .height(size)
+        .content_fit(ContentFit::Contain)
+        .into();
+    }
+    // The item's own folder comes first: Electron names its icons
+    // `status_icon_N`, which no theme has.
+    if let Some(path) = &item.icon_file {
+        if path.extension().is_some_and(|ext| ext == "svg") {
+            return svg(svg::Handle::from_path(path))
+                .width(size)
+                .height(size)
+                .into();
+        }
+        return image(image::Handle::from_path(path))
+            .width(size)
+            .height(size)
+            .content_fit(ContentFit::Contain)
+            .into();
+    }
+    if let Some(icon_name) = &item.icon_name {
+        if let Some(icon) = dock.icons.get(icon_name) {
+            return match icon {
+                Icon::Vector(handle) => svg(handle.clone()).width(size).height(size).into(),
+                Icon::Raster(handle) => image(handle.clone())
+                    .width(size)
+                    .height(size)
+                    .content_fit(ContentFit::Contain)
+                    .into(),
+            };
+        }
+        if let Some(path) = coquille_apps::find_icon(icon_name, dock.icons.theme()) {
+            let is_svg = path.extension().is_some_and(|ext| ext == "svg");
+            if is_svg {
+                return svg(svg::Handle::from_path(path))
+                    .width(size)
+                    .height(size)
+                    .into();
+            } else {
+                return image(image::Handle::from_path(path))
+                    .width(size)
+                    .height(size)
+                    .content_fit(ContentFit::Contain)
+                    .into();
+            }
+        }
+    }
+    let letter = item
+        .title
+        .chars()
+        .next()
+        .or_else(|| item.id.chars().next())
+        .map_or('?', |c| c.to_ascii_uppercase());
+    let label = text(letter.to_string())
+        .size(size * 0.5)
+        .font(style::BOLD)
+        .color(Color::WHITE);
+    let color = tile_color(&item.id);
+    container(label)
+        .center_x(Length::Fixed(size))
+        .center_y(Length::Fixed(size))
+        .style(move |_| style::fill(color, size * 0.26))
+        .into()
 }
 
 #[cfg(test)]
