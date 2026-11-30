@@ -2,20 +2,12 @@
 
 use std::path::{Path, PathBuf};
 
-use coquille_model::{LayoutKind, OutputRole, Scale};
+use coquille_model::{OutputRole, Scale};
 use serde::Deserialize;
 use tracing::{info, warn};
 
 use crate::outputs::RoleConfig;
 use crate::theme::{Rgba, ThemeKind};
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ShellMode {
-    #[default]
-    Classic,
-    Spatial,
-}
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -25,21 +17,15 @@ pub struct Config {
     pub keyboard: KeyboardConfig,
     pub mouse: MouseConfig,
     pub touchpad: TouchpadConfig,
-    /// How each screen arranges the windows tidied into it.
-    pub layout: LayoutConfig,
     /// How much bigger each screen draws everything.
     pub scale: ScaleConfig,
     pub theme: Option<ThemeKind>,
     /// The accent color, as `#rrggbb`; by default, the one of the theme.
     pub accent: Option<String>,
-    /// Window management mode: classic (slots) or spatial (always-maximized).
-    pub mode: Option<ShellMode>,
     /// Sections of the dock, which reads the same file: not for the
     /// compositor, but no reason to reject the whole file either.
     pub dock: Ignored,
-    pub drawer: Ignored,
     pub audio: Ignored,
-    pub widgets: Ignored,
     pub spatial: Ignored,
     /// Command of the terminal opened by the shortcut.
     pub terminal: Option<String>,
@@ -56,10 +42,6 @@ pub struct Config {
 }
 
 impl Config {
-    pub fn is_spatial(&self) -> bool {
-        self.mode == Some(ShellMode::Spatial)
-    }
-
     /// The accent the user chose, when it is a color.
     pub fn accent(&self) -> Option<Rgba> {
         let text = self.accent.as_deref()?;
@@ -138,26 +120,6 @@ impl IdleConfig {
 
     pub fn wake_on_motion(&self) -> bool {
         self.wake_on_motion.unwrap_or(true)
-    }
-}
-
-/// The layout of each screen; the default of its role where none is named.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct LayoutConfig {
-    pub left: Option<LayoutKind>,
-    pub center: Option<LayoutKind>,
-    pub right: Option<LayoutKind>,
-}
-
-impl LayoutConfig {
-    pub fn of(&self, role: OutputRole) -> LayoutKind {
-        let named = match role {
-            OutputRole::Left => self.left,
-            OutputRole::Center => self.center,
-            OutputRole::Right => self.right,
-        };
-        named.unwrap_or(LayoutKind::default_for(role))
     }
 }
 
@@ -499,10 +461,10 @@ mod tests {
 
             [dock]
             favorites = ["firefox", "discord"]
+            icon_size = 28
 
-            [drawer]
-            pinned = ["firefox"]
-            columns = 6
+            [dock.screens]
+            left = "right"
 
             [game]
             vrr = false
@@ -639,13 +601,12 @@ mod tests {
 
     #[test]
     fn what_the_settings_screen_writes_is_accepted() {
-        use coquille_config::{Change, DockPlace, PerScreen, ShellMode as ConfigShellMode, apply};
+        use coquille_config::{Change, DockPlace, PerScreen, apply};
         use coquille_ipc::ThemeName;
 
         let changes = [
             Change::Theme(ThemeName::Gold),
             Change::Theme(ThemeName::Dark),
-            Change::ShellMode(ConfigShellMode::Spatial),
             Change::Accent(Some("#ff8800".into())),
             Change::Terminal(Some("foot".into())),
             Change::Xwayland(false),
@@ -664,11 +625,9 @@ mod tests {
             Change::IdleScreenOff(900),
             Change::IdleWakeOnMotion(false),
             Change::Animations(false),
-            Change::Dock(OutputRole::Center, DockPlace::Horizontal),
-            Change::Dock(OutputRole::Right, DockPlace::VerticalRight),
+            Change::Dock(OutputRole::Center, DockPlace::Left),
+            Change::Dock(OutputRole::Right, DockPlace::Right),
             Change::DockIconSize(32),
-            Change::Layout(OutputRole::Left, LayoutKind::MainSide),
-            Change::Layout(OutputRole::Center, LayoutKind::ThreeColumns),
             Change::Scale(OutputRole::Center, Scale::new(1.75)),
             Change::MouseAccelSpeed(0.2),
             Change::MouseAccelProfile(coquille_config::MouseAccelProfile::Flat),
@@ -703,7 +662,6 @@ mod tests {
                 | Change::Accent(_)
                 | Change::Terminal(_)
                 | Change::Xwayland(_)
-                | Change::ShellMode(_)
                 | Change::Outputs(_)
                 | Change::Keyboard { .. }
                 | Change::StickyEdges(_)
@@ -713,7 +671,6 @@ mod tests {
                 | Change::IdleWakeOnMotion(_)
                 | Change::Animations(_)
                 | Change::Dock(_, _)
-                | Change::Layout(_, _)
                 | Change::Scale(_, _)
                 | Change::DockIconSize(_)
                 | Change::MouseAccelSpeed(_)
@@ -744,7 +701,6 @@ mod tests {
         let config = parse(&text).unwrap();
 
         assert_eq!(config.theme, Some(ThemeKind::Dark));
-        assert!(config.is_spatial());
         assert_eq!(config.accent(), Some(Rgba::rgb(0xff_88_00)));
         assert_eq!(config.terminal.as_deref(), Some("foot"));
         assert_eq!(config.xwayland, Some(false));
@@ -764,12 +720,6 @@ mod tests {
         assert_eq!(config.wallpaper.left.as_deref(), Some("/path/to/left.png"));
         assert_eq!(config.wallpaper.mode(), WallpaperMode::Fit);
         assert_eq!(config.wallpaper.definition(), WallpaperDefinition::Uhd);
-        assert_eq!(config.layout.of(OutputRole::Left), LayoutKind::MainSide);
-        assert_eq!(
-            config.layout.of(OutputRole::Center),
-            LayoutKind::ThreeColumns
-        );
-        assert_eq!(config.layout.of(OutputRole::Right), LayoutKind::TwoColumns);
         assert_eq!(config.scale.of(OutputRole::Center).get(), 1.75);
         assert_eq!(config.scale.of(OutputRole::Left), Scale::ONE);
         assert!(!config.touchpad.tap() && !config.touchpad.tap_drag());
@@ -795,16 +745,6 @@ mod tests {
         assert_eq!(config.scale.of(OutputRole::Center).get(), 1.25);
         assert_eq!(config.scale.of(OutputRole::Right).get(), 3.0);
         assert!(parse("[scale]\nmiddle = 2.0\n").is_err());
-    }
-
-    #[test]
-    fn each_screen_has_the_layout_of_its_role_unless_told_otherwise() {
-        let config = parse("[layout]\nright = \"full\"\n").unwrap();
-
-        assert_eq!(config.layout.of(OutputRole::Left), LayoutKind::TwoColumns);
-        assert_eq!(config.layout.of(OutputRole::Center), LayoutKind::Full);
-        assert_eq!(config.layout.of(OutputRole::Right), LayoutKind::Full);
-        assert!(parse("[layout]\nleft = \"rows\"\n").is_err());
     }
 
     #[test]
@@ -863,21 +803,10 @@ mod tests {
     }
 
     #[test]
-    fn mode_and_widgets_settings_are_parsed() {
-        let default_cfg = parse("").unwrap();
-        assert!(!default_cfg.is_spatial());
-        assert_eq!(default_cfg.mode, None);
+    fn the_tokens_of_the_launcher_are_left_to_the_dock() {
+        let config = parse("[spatial]\ntasks_token = \"kama_abc\"\nfoundry_token = \"kma_def\"\n");
 
-        let classic = parse("mode = \"classic\"").unwrap();
-        assert!(!classic.is_spatial());
-        assert_eq!(classic.mode, Some(ShellMode::Classic));
-
-        let spatial = parse(
-            "mode = \"spatial\"\n[widgets]\nclock = true\n[spatial]\ntasks_token = \"kama_abc\"\nfoundry_token = \"kma_def\"\n",
-        )
-        .unwrap();
-        assert!(spatial.is_spatial());
-        assert_eq!(spatial.mode, Some(ShellMode::Spatial));
+        assert!(config.is_ok());
     }
 
     #[test]

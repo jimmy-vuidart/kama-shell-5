@@ -1,4 +1,5 @@
-//! Permanent full-height Liquid Glass vertical sidebar for spatial mode.
+//! The side bar of a screen: a column of frosted glass from top to bottom,
+//! on its left or its right edge, never folded.
 
 use chrono::{DateTime, Datelike, Local, Timelike, Weekday};
 use coquille_model::OutputRole;
@@ -10,23 +11,28 @@ use iced::widget::{
 };
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
-use crate::app::{BarState, Dock, Message, SpatialPopoverKind};
-use crate::model::bar::{Entry, SpatialIndicator, spatial_indicator};
+use crate::app::{BarState, Dock, Message, PopoverKind};
+use crate::model::Side;
+use crate::model::bar::{Entry, Indicator, indicator};
 use crate::model::battery::Charge;
 use crate::model::syncthing::SyncthingState;
-use crate::model::{Orientation, Side};
-use crate::ui::bar::{MAX_ICON_SIZE, MIN_ICON_SIZE, tray_icon_element};
-use crate::ui::icons::{self, Glyph};
+use crate::ui::icons::{self, Glyph, tray_icon_element};
 use crate::ui::style::{self, Palette};
 
+/// The icon size of the bar when the configuration names none, and the
+/// range it is kept in.
+pub const DEFAULT_ICON_SIZE: u32 = 24;
+pub const MIN_ICON_SIZE: u32 = 16;
+pub const MAX_ICON_SIZE: u32 = 64;
+
 /// Extra transparent width on the inner side of the surface so hover tooltips
-/// render cleanly without unfolding the bar.
+/// render cleanly beside the bar.
 pub const TOOLTIP_REACH: u32 = 240;
 
 const SEP_HEIGHT: f32 = 1.0;
 const TOOLTIP_GAP: f32 = 10.0;
 
-/// Layout metrics of the permanent spatial vertical sidebar, derived from the
+/// Layout metrics of the side bar, derived from the
 /// configured taskbar icon size.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Metrics {
@@ -61,8 +67,8 @@ pub struct Metrics {
 }
 
 impl Metrics {
-    /// Computes spatial sidebar metrics for the given taskbar `icon_size`.
-    /// At `32 px`, this matches the original 56 px sidebar dimensions.
+    /// The metrics of the side bar for the given taskbar `icon_size`: a bar
+    /// 56 px wide at `32 px`.
     pub fn new(icon_size: u32) -> Self {
         let tile_icon = icon_size.clamp(MIN_ICON_SIZE, MAX_ICON_SIZE) as f32;
         let fallback_side = (tile_icon * 0.78).round();
@@ -193,13 +199,6 @@ impl Metrics {
     }
 }
 
-fn side_of(orientation: Orientation) -> Side {
-    match orientation {
-        Orientation::Vertical(side) => side,
-        Orientation::Horizontal => Side::Left,
-    }
-}
-
 /// Formats `now` as a short uppercase French weekday + day number (e.g. `"VEN 27"`).
 pub fn format_short_date(now: DateTime<Local>) -> String {
     let day = match now.weekday() {
@@ -214,12 +213,12 @@ pub fn format_short_date(now: DateTime<Local>) -> String {
     format!("{day} {}", now.day())
 }
 
-/// Renders the permanent Liquid Glass vertical sidebar and its optional
+/// Renders the side bar and its optional
 /// hover tooltip inside the `TOOLTIP_REACH` area.
 pub fn view<'a>(dock: &'a Dock, bar: &'a BarState, palette: Palette) -> Element<'a, Message> {
-    let metrics = dock.spatial_metrics();
-    let side = side_of(bar.orientation);
-    let launcher_visible = dock.spatial_launcher_visible_on(bar.screen);
+    let metrics = dock.metrics();
+    let side = bar.side;
+    let launcher_visible = dock.launcher_visible_on(bar.screen);
 
     let top_block = column![
         launcher_button(bar.screen, side, launcher_visible, metrics, palette),
@@ -465,17 +464,17 @@ fn app_tile<'a>(
     palette: Palette,
 ) -> Element<'a, Message> {
     let hovered = bar.hover_entry == Some(index);
-    let indicator = spatial_indicator(entry, bar.screen, launcher_visible);
+    let indicator = indicator(entry, bar.screen, launcher_visible);
 
     let bg = if hovered {
         palette.hover
     } else {
         match indicator {
-            SpatialIndicator::ActiveHere => palette.card,
-            SpatialIndicator::Here | SpatialIndicator::Elsewhere => {
+            Indicator::ActiveHere => palette.card,
+            Indicator::Here | Indicator::Elsewhere => {
                 style::alpha(palette.card, palette.card.a * 0.65)
             }
-            SpatialIndicator::None => Color::TRANSPARENT,
+            Indicator::None => Color::TRANSPARENT,
         }
     };
 
@@ -492,14 +491,14 @@ fn app_tile<'a>(
         .center_x(metrics.btn_size)
         .center_y(metrics.btn_size)
         .style(move |_| {
-            if indicator == SpatialIndicator::ActiveHere {
+            if indicator == Indicator::ActiveHere {
                 style::outlined(bg, palette.rim, metrics.btn_radius)
             } else {
                 style::fill(bg, metrics.btn_radius)
             }
         });
 
-    let unread = dock.spatial_unread_for(entry);
+    let unread = dock.unread_for(entry);
     let tile_with_badge: Element<'a, Message> = if unread > 0 {
         let badge_el = container(unread_badge(unread, metrics))
             .width(metrics.btn_size)
@@ -520,8 +519,8 @@ fn app_tile<'a>(
         .on_middle_press(Message::EntryMiddle(bar.id, index));
 
     let (mark, inset) = match indicator {
-        SpatialIndicator::ActiveHere => (Some(outer_edge_bar(side, palette.accent)), 0.0),
-        SpatialIndicator::Here => (
+        Indicator::ActiveHere => (Some(outer_edge_bar(side, palette.accent)), 0.0),
+        Indicator::Here => (
             Some(
                 container(space().width(5).height(5))
                     .style(move |_| style::fill(style::alpha(palette.accent, 0.85), 2.5))
@@ -529,7 +528,7 @@ fn app_tile<'a>(
             ),
             2.0,
         ),
-        SpatialIndicator::Elsewhere => (
+        Indicator::Elsewhere => (
             Some(
                 container(space().width(6).height(6))
                     .style(move |_| container::Style {
@@ -545,7 +544,7 @@ fn app_tile<'a>(
             ),
             2.0,
         ),
-        SpatialIndicator::None => (None, 0.0),
+        Indicator::None => (None, 0.0),
     };
 
     wrap_with_outer_mark(interactive.into(), mark, side, inset, metrics)
@@ -634,13 +633,13 @@ fn split_pill<'a>(
     palette: Palette,
 ) -> Element<'a, Message> {
     let open_kind = dock
-        .spatial_popover
+        .popover
         .as_ref()
         .filter(|p| p.screen == bar.screen)
         .map(|p| p.kind);
 
-    let notif_open = open_kind == Some(SpatialPopoverKind::Notifications);
-    let ctrl_open = open_kind == Some(SpatialPopoverKind::Controls);
+    let notif_open = open_kind == Some(PopoverKind::Notifications);
+    let ctrl_open = open_kind == Some(PopoverKind::Controls);
 
     let bell_color = if notif_open {
         palette.accent
@@ -649,7 +648,7 @@ fn split_pill<'a>(
     };
     let bell_icon = icons::glyph(Glyph::Bell, metrics.bell_size, bell_color);
     let bell_box = metrics.bell_size + 4.0;
-    let bell_content: Element<'a, Message> = if dock.spatial_visible_unread() > 0 {
+    let bell_content: Element<'a, Message> = if dock.visible_unread() > 0 {
         let dot = container(
             container(space().width(7).height(7)).style(|_| style::fill(style::DANGER, 3.5)),
         )
@@ -675,9 +674,9 @@ fn split_pill<'a>(
     )
     .width(metrics.btn_size)
     .padding(0)
-    .on_press(Message::SpatialPopoverToggle(
+    .on_press(Message::PopoverToggle(
         bar.screen,
-        SpatialPopoverKind::Notifications,
+        PopoverKind::Notifications,
     ))
     .style(pill_zone_style(
         notif_open,
@@ -751,10 +750,7 @@ fn split_pill<'a>(
     )
     .width(metrics.btn_size)
     .padding(0)
-    .on_press(Message::SpatialPopoverToggle(
-        bar.screen,
-        SpatialPopoverKind::Controls,
-    ))
+    .on_press(Message::PopoverToggle(bar.screen, PopoverKind::Controls))
     .style(pill_zone_style(
         ctrl_open,
         palette,

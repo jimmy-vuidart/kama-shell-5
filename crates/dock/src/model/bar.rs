@@ -1,21 +1,10 @@
 //! The bar: which applications it shows, in what order, with what marks,
 //! and what a click on one of them does.
 
-use coquille_ipc::{Habit, Screen, Window};
+use coquille_ipc::Window;
 use coquille_model::OutputRole;
 
 use super::Identity;
-
-/// The mark left of an icon.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Indicator {
-    /// The application is not running.
-    None,
-    /// It has a window on the screen of the dock: an accent bar.
-    Here,
-    /// Its windows are on other screens: a grey dot.
-    Elsewhere,
-}
 
 /// One application of the bar.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,26 +15,17 @@ pub struct Entry {
     pub pinned: bool,
     /// Its windows, the one focused last first.
     pub windows: Vec<Window>,
-    pub indicator: Indicator,
-    /// Shown under the name when the bar is unfolded.
-    pub subtitle: String,
-    /// Where the user tidied it, with the name the habit is kept under.
-    pub habit: Option<Habit>,
 }
 
 /// What the bar needs to know of the world.
 pub struct World<'a> {
     pub favorites: &'a [String],
     pub windows: &'a [Window],
-    pub screens: &'a [Screen],
-    pub habits: &'a [Habit],
-    /// The screen the dock is on.
-    pub here: OutputRole,
 }
 
 /// The applications of the bar: the favorites in the order of the
 /// configuration, then the other applications open on any screen, by name.
-/// There is one dock for the three screens: it shows them all.
+/// Every bar shows the applications of the three screens.
 pub fn entries(world: &World<'_>, identify: &dyn Fn(&str) -> Identity) -> Vec<Entry> {
     let mut entries: Vec<Entry> = Vec::new();
     for favorite in world.favorites {
@@ -72,28 +52,7 @@ pub fn entries(world: &World<'_>, identify: &dyn Fn(&str) -> Identity) -> Vec<En
             }
         }
     }
-    entries[pinned..].sort_by_key(|entry| super::drawer::fold(&entry.identity.name));
-
-    for entry in &mut entries {
-        let has = |name: &str| {
-            entry
-                .identity
-                .names
-                .iter()
-                .any(|own| own.eq_ignore_ascii_case(name))
-        };
-        entry.habit = world.habits.iter().find(|habit| has(&habit.app)).cloned();
-        let here = entry
-            .windows
-            .iter()
-            .any(|window| window.screen == world.here);
-        entry.indicator = match (entry.windows.is_empty(), here) {
-            (true, _) => Indicator::None,
-            (false, true) => Indicator::Here,
-            (false, false) => Indicator::Elsewhere,
-        };
-        entry.subtitle = subtitle(entry, world);
-    }
+    entries[pinned..].sort_by_key(|entry| super::launcher::fold(&entry.identity.name));
     entries
 }
 
@@ -102,72 +61,15 @@ fn blank(identity: Identity, pinned: bool) -> Entry {
         identity,
         pinned,
         windows: Vec::new(),
-        indicator: Indicator::None,
-        subtitle: String::new(),
-        habit: None,
     }
 }
 
-/// Where an application is, then what is worth knowing about it: "Ici",
-/// "Écran droit · 2 fenêtres", "Écran central · en jeu".
-fn subtitle(entry: &Entry, world: &World<'_>) -> String {
-    let Some(latest) = entry.windows.first() else {
-        return "Fermé".to_owned();
-    };
-    let here = entry
-        .windows
-        .iter()
-        .any(|window| window.screen == world.here);
-    let place = if here { "Ici" } else { latest.screen.label() };
-    let playing = world
-        .screens
-        .iter()
-        .any(|screen| screen.role == latest.screen && screen.anchored);
-    let detail = if !here && playing && entry.identity.game {
-        Some("en jeu".to_owned())
-    } else if !entry.pinned {
-        Some("non épinglée".to_owned())
-    } else if entry.windows.iter().all(|window| window.minimized) {
-        Some("réduite".to_owned())
-    } else if entry.windows.len() > 1 {
-        Some(format!("{} fenêtres", entry.windows.len()))
-    } else {
-        None
-    };
-    match detail {
-        Some(detail) => format!("{place} · {detail}"),
-        None => place.to_owned(),
-    }
-}
-
-/// What a left click on an application does.
+/// The mark of an application on the bar of a screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Click {
-    /// It is not running: start it.
-    Launch,
-    /// Show this window, restoring it if it was hidden.
-    Activate(u64),
-}
-
-/// A click starts an application that is closed, and shows the window used
-/// last of one that is open. When that window already has the focus, the
-/// click goes on to the next one, so that repeated clicks visit them all.
-pub fn left_click(entry: &Entry) -> Click {
-    match (entry.windows.first(), entry.windows.last()) {
-        (Some(latest), Some(oldest)) if latest.active && !latest.minimized => {
-            Click::Activate(oldest.id)
-        }
-        (Some(latest), _) => Click::Activate(latest.id),
-        _ => Click::Launch,
-    }
-}
-
-/// The mark of an application in spatial mode.
-#[allow(dead_code)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SpatialIndicator {
+pub enum Indicator {
     None,
-    /// Active maximized window on this screen (and launcher is not covering it).
+    /// Its window is the one this screen shows, and the launcher does not
+    /// cover it.
     ActiveHere,
     /// Open on this screen, but behind another window or minimized.
     Here,
@@ -175,32 +77,27 @@ pub enum SpatialIndicator {
     Elsewhere,
 }
 
-/// What a left click on an application does in spatial mode.
-#[allow(dead_code)]
+/// What a left click on an application does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SpatialClick {
+pub enum Click {
     Launch,
     /// Bring an inactive or minimized window on THIS screen to the front.
     Activate(u64),
     /// Teleport a window currently on ANOTHER screen to THIS screen.
     Teleport(u64),
-    /// Clicked the already-active window on this screen: toggle spatial launcher overlay.
+    /// Clicked the window this screen already shows: the launcher opens
+    /// over it, or closes.
     ToggleLauncher,
 }
 
-/// Computes the spatial indicator for an entry on `here`.
-#[allow(dead_code)]
-pub fn spatial_indicator(
-    entry: &Entry,
-    here: OutputRole,
-    launcher_visible: bool,
-) -> SpatialIndicator {
+/// The mark of an entry on the bar of `here`.
+pub fn indicator(entry: &Entry, here: OutputRole, launcher_visible: bool) -> Indicator {
     if entry.windows.is_empty() {
-        return SpatialIndicator::None;
+        return Indicator::None;
     }
     let has_here = entry.windows.iter().any(|window| window.screen == here);
     if !has_here {
-        return SpatialIndicator::Elsewhere;
+        return Indicator::Elsewhere;
     }
     let active_here = !launcher_visible
         && entry
@@ -208,17 +105,18 @@ pub fn spatial_indicator(
             .iter()
             .any(|window| window.screen == here && window.active && !window.minimized);
     if active_here {
-        SpatialIndicator::ActiveHere
+        Indicator::ActiveHere
     } else {
-        SpatialIndicator::Here
+        Indicator::Here
     }
 }
 
-/// Computes the spatial left-click action for an entry on `here`.
-#[allow(dead_code)]
-pub fn spatial_left_click(entry: &Entry, here: OutputRole, launcher_visible: bool) -> SpatialClick {
+/// What a left click on an entry of the bar of `here` does: start it,
+/// show its window here (the next one when that one shows already), bring
+/// it from another screen, or open the launcher over it.
+pub fn left_click(entry: &Entry, here: OutputRole, launcher_visible: bool) -> Click {
     let Some(latest) = entry.windows.first() else {
-        return SpatialClick::Launch;
+        return Click::Launch;
     };
     let latest_visible_here = entry
         .windows
@@ -231,16 +129,16 @@ pub fn spatial_left_click(entry: &Entry, here: OutputRole, launcher_visible: boo
             .rev()
             .find(|window| window.screen == here && window.id != active.id)
         {
-            return SpatialClick::Activate(other.id);
+            return Click::Activate(other.id);
         }
-        return SpatialClick::ToggleLauncher;
+        return Click::ToggleLauncher;
     }
     if let Some(local) =
         latest_visible_here.or_else(|| entry.windows.iter().find(|window| window.screen == here))
     {
-        return SpatialClick::Activate(local.id);
+        return Click::Activate(local.id);
     }
-    SpatialClick::Teleport(latest.id)
+    Click::Teleport(latest.id)
 }
 
 /// The screen the launcher opens on when its shortcut is pressed: the one
@@ -276,8 +174,6 @@ pub enum MenuAction {
     },
     Pin,
     Unpin,
-    /// Forget where the application was tidied: it reopens floating.
-    Forget,
     /// Close the window used last.
     Close(u64),
 }
@@ -287,7 +183,7 @@ pub struct Menu {
     pub title: String,
     pub subtitle: String,
     /// The screen that stands out among the "open on" tiles: where the
-    /// application is, else where it would reopen.
+    /// application is.
     pub current: Option<OutputRole>,
     pub actions: Vec<MenuAction>,
 }
@@ -320,18 +216,13 @@ pub fn menu(entry: &Entry, screens: &[OutputRole]) -> Menu {
     } else {
         MenuAction::Pin
     });
-    if entry.habit.is_some() {
-        actions.push(MenuAction::Forget);
-    }
     if let Some(window) = latest {
         actions.push(MenuAction::Close(window.id));
     }
     Menu {
         title: entry.identity.name.clone(),
         subtitle,
-        current: latest
-            .map(|window| window.screen)
-            .or(entry.habit.as_ref().map(|habit| habit.screen)),
+        current: latest.map(|window| window.screen),
         actions,
     }
 }
@@ -341,7 +232,7 @@ pub fn menu(entry: &Entry, screens: &[OutputRole]) -> Menu {
 /// window, which the menu already offers.
 fn desktop_actions(entry: &Entry) -> impl Iterator<Item = MenuAction> + '_ {
     let new_window = |name: &str| {
-        let name = crate::model::drawer::fold(name);
+        let name = crate::model::launcher::fold(name);
         name == "nouvelle fenetre" || name == "new window"
     };
     let offered = entry.identity.command.is_some();
@@ -416,45 +307,16 @@ mod tests {
             app: app.into(),
             title: String::new(),
             screen,
-            slot: None,
             active: false,
             minimized: false,
         }
     }
 
-    fn screen(role: OutputRole, anchored: bool) -> Screen {
-        Screen {
-            name: format!("{role:?}"),
-            role,
-            x: 0,
-            y: 0,
-            width: 1920,
-            height: 1080,
-            layout: coquille_model::LayoutKind::TwoColumns,
-            anchored,
-            scale: Default::default(),
-            pixel_width: 1920,
-            pixel_height: 1080,
-        }
-    }
-
     fn bar(favorites: &[&str], windows: &[Window]) -> Vec<Entry> {
-        bar_with(favorites, windows, &[], &[])
-    }
-
-    fn bar_with(
-        favorites: &[&str],
-        windows: &[Window],
-        screens: &[Screen],
-        habits: &[Habit],
-    ) -> Vec<Entry> {
         let favorites: Vec<String> = favorites.iter().map(|name| (*name).to_owned()).collect();
         let world = World {
             favorites: &favorites,
             windows,
-            screens,
-            habits,
-            here: HERE,
         };
         entries(&world, &identity)
     }
@@ -496,143 +358,11 @@ mod tests {
     }
 
     #[test]
-    fn an_application_open_on_another_screen_says_which_one() {
-        let entries = bar(&[], &[window(3, "mpv", OutputRole::Right)]);
-
-        assert_eq!(entries[0].indicator, Indicator::Elsewhere);
-        assert_eq!(entries[0].subtitle, "Écran droit · non épinglée");
-    }
-
-    #[test]
-    fn several_windows_on_another_screen_are_counted() {
-        let windows = [
-            window(1, "firefox", OutputRole::Right),
-            window(2, "firefox", OutputRole::Right),
-        ];
-
-        let entries = bar(&["firefox"], &windows);
-
-        assert_eq!(entries[0].subtitle, "Écran droit · 2 fenêtres");
-    }
-
-    #[test]
-    fn a_window_hidden_on_another_screen_is_said_to_be() {
-        let mut hidden = window(1, "kitty", OutputRole::Center);
-        hidden.minimized = true;
-
-        let entries = bar(&["kitty"], &[hidden]);
-
-        assert_eq!(entries[0].subtitle, "Écran central · réduite");
-    }
-
-    #[test]
-    fn a_closed_favorite_has_no_mark() {
-        let entries = bar(&["kitty"], &[]);
-
-        assert_eq!(entries[0].indicator, Indicator::None);
-        assert_eq!(entries[0].subtitle, "Fermé");
-    }
-
-    #[test]
-    fn an_application_open_here_has_the_accent_bar() {
-        let entries = bar(&["discord"], &[window(1, "discord", HERE)]);
-
-        assert_eq!(entries[0].indicator, Indicator::Here);
-        assert_eq!(entries[0].subtitle, "Ici");
-    }
-
-    #[test]
-    fn an_application_open_on_another_screen_has_the_grey_dot() {
-        let entries = bar(&["firefox"], &[window(1, "firefox", OutputRole::Right)]);
-
-        assert_eq!(entries[0].indicator, Indicator::Elsewhere);
-        assert_eq!(entries[0].subtitle, "Écran droit");
-    }
-
-    #[test]
-    fn a_window_here_wins_over_windows_elsewhere() {
-        let windows = [
-            window(1, "firefox", OutputRole::Right),
-            window(2, "firefox", HERE),
-        ];
-
-        let entries = bar(&["firefox"], &windows);
-
-        assert_eq!(entries[0].indicator, Indicator::Here);
-        assert_eq!(entries[0].subtitle, "Ici · 2 fenêtres");
-    }
-
-    #[test]
-    fn a_game_being_played_says_so() {
-        let windows = [window(1, "steam_app_7", OutputRole::Center)];
-        let screens = [screen(OutputRole::Center, true)];
-
-        let entries = bar_with(&["steam_app_7"], &windows, &screens, &[]);
-
-        assert_eq!(entries[0].subtitle, "Écran central · en jeu");
-    }
-
-    #[test]
-    fn an_application_that_is_not_a_favorite_says_so() {
-        let entries = bar(&[], &[window(1, "obsidian", HERE)]);
-
-        assert_eq!(entries[0].subtitle, "Ici · non épinglée");
-    }
-
-    #[test]
-    fn a_hidden_window_is_said_to_be() {
-        let mut hidden = window(1, "kitty", HERE);
-        hidden.minimized = true;
-
-        let entries = bar(&["kitty"], &[hidden]);
-
-        assert_eq!(entries[0].subtitle, "Ici · réduite");
-        assert_eq!(entries[0].indicator, Indicator::Here);
-    }
-
-    #[test]
     fn windows_and_favorites_meet_whatever_the_case_of_their_names() {
         let entries = bar(&["code"], &[window(1, "Code", HERE)]);
 
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].windows.len(), 1);
-    }
-
-    #[test]
-    fn a_click_on_a_closed_application_starts_it() {
-        let entries = bar(&["kitty"], &[]);
-
-        assert_eq!(left_click(&entries[0]), Click::Launch);
-    }
-
-    #[test]
-    fn a_click_shows_the_window_used_last() {
-        let windows = [window(4, "kitty", HERE), window(2, "kitty", HERE)];
-
-        let entries = bar(&["kitty"], &windows);
-
-        assert_eq!(left_click(&entries[0]), Click::Activate(4));
-    }
-
-    #[test]
-    fn a_click_on_the_application_in_use_goes_to_its_next_window() {
-        let mut focused = window(4, "kitty", HERE);
-        focused.active = true;
-        let windows = [focused, window(2, "kitty", HERE), window(9, "kitty", HERE)];
-
-        let entries = bar(&["kitty"], &windows);
-
-        assert_eq!(left_click(&entries[0]), Click::Activate(9));
-    }
-
-    #[test]
-    fn a_click_restores_a_hidden_window() {
-        let mut hidden = window(4, "kitty", HERE);
-        hidden.minimized = true;
-
-        let entries = bar(&["kitty"], &[hidden]);
-
-        assert_eq!(left_click(&entries[0]), Click::Activate(4));
     }
 
     #[test]
@@ -748,24 +478,6 @@ mod tests {
     }
 
     #[test]
-    fn forgetting_a_place_is_offered_only_when_there_is_one() {
-        let habit = Habit {
-            app: "Discord".into(),
-            screen: OutputRole::Right,
-            slot: 1,
-        };
-
-        let without = bar(&["discord"], &[]);
-        let with = bar_with(&["discord"], &[], &[], std::slice::from_ref(&habit));
-
-        assert!(!menu(&without[0], &[]).actions.contains(&MenuAction::Forget));
-        assert!(menu(&with[0], &[]).actions.contains(&MenuAction::Forget));
-        assert_eq!(with[0].habit, Some(habit));
-        // Closed, the tile of the screen it would reopen on stands out.
-        assert_eq!(menu(&with[0], &[]).current, Some(OutputRole::Right));
-    }
-
-    #[test]
     fn the_launcher_opens_on_the_screen_of_the_pointer_when_it_has_a_dock() {
         let docks = [(OutputRole::Left, false), (OutputRole::Right, false)];
 
@@ -855,59 +567,38 @@ mod tests {
     }
 
     #[test]
-    fn spatial_indicator_distinguishes_none_active_here_and_elsewhere() {
+    fn the_mark_distinguishes_none_active_here_and_elsewhere() {
         let closed = bar(&["kitty"], &[]);
-        assert_eq!(
-            spatial_indicator(&closed[0], HERE, false),
-            SpatialIndicator::None
-        );
+        assert_eq!(indicator(&closed[0], HERE, false), Indicator::None);
 
         let elsewhere = bar(&["kitty"], &[window(1, "kitty", OutputRole::Right)]);
-        assert_eq!(
-            spatial_indicator(&elsewhere[0], HERE, false),
-            SpatialIndicator::Elsewhere
-        );
+        assert_eq!(indicator(&elsewhere[0], HERE, false), Indicator::Elsewhere);
 
         let mut active = window(1, "kitty", HERE);
         active.active = true;
         let active_here = bar(&["kitty"], &[active.clone()]);
         assert_eq!(
-            spatial_indicator(&active_here[0], HERE, false),
-            SpatialIndicator::ActiveHere
+            indicator(&active_here[0], HERE, false),
+            Indicator::ActiveHere
         );
-        assert_eq!(
-            spatial_indicator(&active_here[0], HERE, true),
-            SpatialIndicator::Here
-        );
+        assert_eq!(indicator(&active_here[0], HERE, true), Indicator::Here);
 
         let mut minimized = active;
         minimized.minimized = true;
         let min_here = bar(&["kitty"], &[minimized]);
-        assert_eq!(
-            spatial_indicator(&min_here[0], HERE, false),
-            SpatialIndicator::Here
-        );
+        assert_eq!(indicator(&min_here[0], HERE, false), Indicator::Here);
 
         let inactive_here = bar(&["kitty"], &[window(2, "kitty", HERE)]);
-        assert_eq!(
-            spatial_indicator(&inactive_here[0], HERE, false),
-            SpatialIndicator::Here
-        );
+        assert_eq!(indicator(&inactive_here[0], HERE, false), Indicator::Here);
     }
 
     #[test]
-    fn spatial_left_click_covers_launch_activate_cycle_toggle_and_teleport() {
+    fn a_click_launches_activates_cycles_toggles_or_teleports() {
         let closed = bar(&["kitty"], &[]);
-        assert_eq!(
-            spatial_left_click(&closed[0], HERE, false),
-            SpatialClick::Launch
-        );
+        assert_eq!(left_click(&closed[0], HERE, false), Click::Launch);
 
         let elsewhere = bar(&["kitty"], &[window(10, "kitty", OutputRole::Right)]);
-        assert_eq!(
-            spatial_left_click(&elsewhere[0], HERE, false),
-            SpatialClick::Teleport(10)
-        );
+        assert_eq!(left_click(&elsewhere[0], HERE, false), Click::Teleport(10));
 
         let inactive_here = bar(
             &["kitty"],
@@ -917,29 +608,26 @@ mod tests {
             ],
         );
         assert_eq!(
-            spatial_left_click(&inactive_here[0], HERE, false),
-            SpatialClick::Activate(5)
+            left_click(&inactive_here[0], HERE, false),
+            Click::Activate(5)
         );
 
         let mut minimized = window(7, "kitty", HERE);
         minimized.minimized = true;
         minimized.active = true;
         let min_entry = bar(&["kitty"], &[minimized]);
-        assert_eq!(
-            spatial_left_click(&min_entry[0], HERE, false),
-            SpatialClick::Activate(7)
-        );
+        assert_eq!(left_click(&min_entry[0], HERE, false), Click::Activate(7));
 
         let mut active = window(8, "kitty", HERE);
         active.active = true;
         let single_active = bar(&["kitty"], &[active.clone()]);
         assert_eq!(
-            spatial_left_click(&single_active[0], HERE, false),
-            SpatialClick::ToggleLauncher
+            left_click(&single_active[0], HERE, false),
+            Click::ToggleLauncher
         );
         assert_eq!(
-            spatial_left_click(&single_active[0], HERE, true),
-            SpatialClick::Activate(8)
+            left_click(&single_active[0], HERE, true),
+            Click::Activate(8)
         );
 
         let multi_active = bar(
@@ -951,8 +639,8 @@ mod tests {
             ],
         );
         assert_eq!(
-            spatial_left_click(&multi_active[0], HERE, false),
-            SpatialClick::Activate(9)
+            left_click(&multi_active[0], HERE, false),
+            Click::Activate(9)
         );
     }
 }

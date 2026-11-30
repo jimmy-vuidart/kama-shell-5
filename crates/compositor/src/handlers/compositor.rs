@@ -156,7 +156,7 @@ impl State {
         }
         if let Some(managed) = self.shell.by_surface(&root) {
             let geometry = managed.geometry;
-            // A hidden window (another tab, minimized, under a game) shows
+            // A hidden window (behind another, minimized, under a game) shows
             // nothing of what it draws.
             if geometry.visible && !geometry.minimized {
                 let frame = managed.frame();

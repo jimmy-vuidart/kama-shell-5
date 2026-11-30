@@ -30,7 +30,7 @@ OPTIONS
       --release      compile en release (plus long, plus fluide)
   -h, --help         cette aide
 
-Dans la fenêtre, Alt remplace Super : Alt seul ouvre le tiroir,
+Dans la fenêtre, Alt remplace Super : Alt seul ouvre le lanceur,
 Alt+Maj+E quitte. RUST_LOG règle le journal.
 HELP
 }
@@ -66,9 +66,9 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ "$screen" == three ]]; then
-    layout=(--three-screens)
+    screens=(--three-screens)
 else
-    layout=(--role "$screen")
+    screens=(--role "$screen")
 fi
 
 # The dock opens the settings screen built next to it.
@@ -95,4 +95,4 @@ done
 
 # Smithay is talkative at `info`: only coquille and its dock say everything.
 export RUST_LOG="${RUST_LOG:-warn,wgpu_hal=error,usvg=error,svgtree=error,layershellev=error,coquille=debug,coquille_dock=debug}"
-exec "$bin/coquille" --backend nested "${layout[@]}" "${fullscreen[@]}" "${spawn[@]}" "${extra[@]}"
+exec "$bin/coquille" --backend nested "${screens[@]}" "${fullscreen[@]}" "${spawn[@]}" "${extra[@]}"

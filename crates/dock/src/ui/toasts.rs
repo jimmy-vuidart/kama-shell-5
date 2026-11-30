@@ -1,6 +1,6 @@
-//! Toasts: capsules of the dock's matter, thickness and roundness, piled up
-//! in the bottom corner of the screen on the dock's side (geometry in the
-//! model, `toast_geometry`). The newest sits in the corner.
+//! Toasts: capsules of liquid glass, piled up in the bottom corner of the
+//! screen beside its side bar (geometry in the model, `toast_geometry`).
+//! The newest sits in the corner.
 
 use iced::widget::text::Wrapping;
 use iced::widget::{Column, Row, button, column, container, image, mouse_area, row, text};
@@ -9,11 +9,38 @@ use iced::{Alignment, ContentFit, Element, Length, Padding};
 use super::icons::{self, Glyph, Icon as ThemeIcon};
 use super::style::{self, Palette};
 use crate::app::{Dock, Message, ToastSurface};
-use crate::model::Orientation;
 use crate::model::notify::{self, Icon, Notice};
 
 /// Buttons a capsule shows besides its cross; the others wait for the app.
 const ACTIONS: usize = 2;
+
+/// The measures of a capsule, from the icon size of the configuration: as
+/// thick as the bar of a dock of that size, with its roundness.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Metrics {
+    pub icon_size: f32,
+    /// How thick a capsule is.
+    pub thickness: f32,
+    /// The roundness of its corners.
+    pub radius: f32,
+    /// The roundness of its buttons.
+    pub tile_radius: f32,
+}
+
+impl Metrics {
+    pub fn new(icon_size: u32) -> Self {
+        use super::sidebar::{MAX_ICON_SIZE, MIN_ICON_SIZE};
+        let icon = icon_size.clamp(MIN_ICON_SIZE, MAX_ICON_SIZE) as f32;
+        let slot = icon + 12.0;
+        let thickness = slot + 8.0;
+        Self {
+            icon_size: icon,
+            thickness,
+            radius: ((thickness - 16.0) / 2.0).clamp(10.0, 24.0),
+            tile_radius: (slot * 0.28).round(),
+        }
+    }
+}
 
 pub fn view<'a>(dock: &'a Dock, surface: &ToastSurface) -> Element<'a, Message> {
     let palette = dock.palette();
@@ -23,7 +50,7 @@ pub fn view<'a>(dock: &'a Dock, surface: &ToastSurface) -> Element<'a, Message> 
     let capsules = notices
         .into_iter()
         .rev()
-        .map(|notice| capsule(dock, notice, surface.orientation, palette));
+        .map(|notice| capsule(dock, notice, palette));
     let pile = Column::with_children(capsules).spacing(notify::TOAST_GAP as f32);
     let (top, right, bottom, left) = surface.geometry.padding;
     container(pile)
@@ -41,14 +68,9 @@ pub fn view<'a>(dock: &'a Dock, surface: &ToastSurface) -> Element<'a, Message> 
 
 /// One notice, as the dock bar looks: its icon where a dock icon would be,
 /// the summary over a line of body, its buttons and a cross.
-fn capsule<'a>(
-    dock: &'a Dock,
-    notice: &'a Notice,
-    orientation: Orientation,
-    palette: Palette,
-) -> Element<'a, Message> {
-    let metrics = dock.metrics();
-    let (thickness, radius) = metrics.thickness(orientation);
+fn capsule<'a>(dock: &'a Dock, notice: &'a Notice, palette: Palette) -> Element<'a, Message> {
+    let metrics = dock.toast_metrics();
+    let (thickness, radius) = (metrics.thickness, metrics.radius);
     let id = notice.id;
     let picture = notice_icon(dock, notice, metrics.icon_size);
 
@@ -177,5 +199,21 @@ fn themed<'a>(icon: ThemeIcon, size: f32) -> Element<'a, Message> {
             .height(size)
             .content_fit(ContentFit::Contain)
             .into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_capsule_is_as_thick_as_its_icon_and_round_with_it() {
+        let usual = Metrics::new(24);
+        assert_eq!(
+            (usual.thickness, usual.radius, usual.tile_radius),
+            (44.0, 14.0, 10.0)
+        );
+        let large = Metrics::new(48);
+        assert_eq!((large.thickness, large.radius), (68.0, 24.0));
     }
 }

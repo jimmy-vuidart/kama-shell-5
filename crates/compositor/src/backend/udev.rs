@@ -951,12 +951,8 @@ impl State {
                 )
             } else {
                 self.flush_configures();
-                self.shell.refresh_chrome(
-                    &mut self.painter,
-                    &self.theme,
-                    self.hover,
-                    self.capsule_hover,
-                );
+                self.shell
+                    .refresh_chrome(&mut self.painter, &self.theme, self.hover);
                 let dnd_icon = self.dnd_cursor(scale);
                 self.refresh_switcher();
                 let overlay = self.overlay();

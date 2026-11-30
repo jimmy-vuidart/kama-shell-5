@@ -1,23 +1,23 @@
-//! Pure layout and filtering rules for the spatial launcher overlay.
+//! The launcher: always there on a screen without window, over the
+//! window of its screen when asked for. How it lays out its cards and its
+//! grid of applications, and how the applications are sorted, paged and
+//! searched.
 
 use coquille_apps::App;
 use coquille_ipc::{Snapshot, Window};
 use coquille_model::OutputRole;
 
-use super::drawer::fold;
-
-pub const SIDEBAR_WIDTH: u32 = 56;
 pub const MAX_CONTENT_WIDTH: f32 = 1440.0;
 pub const MAX_APPS_WIDTH: f32 = 1140.0;
 pub const SEARCH_MAX_WIDTH: f32 = 460.0;
-/// Fixed height of one application tile in the spatial launcher grid.
+/// Fixed height of one application tile in the grid.
 pub const APP_TILE_HEIGHT: f32 = 104.0;
 /// Vertical gap between application grid rows.
 pub const APP_ROW_GAP: f32 = 10.0;
 
-/// Responsive column/row counts and horizontal padding for the spatial launcher.
+/// Responsive column/row counts and horizontal padding of the launcher.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SpatialLayout {
+pub struct Layout {
     pub two_columns: bool,
     pub game_columns: usize,
     pub calendar_columns: usize,
@@ -26,11 +26,7 @@ pub struct SpatialLayout {
     pub padding_x: f32,
 }
 
-impl SpatialLayout {
-    pub fn for_width(usable_width: f32) -> Self {
-        Self::for_size(usable_width, 1080.0)
-    }
-
+impl Layout {
     pub fn for_size(usable_width: f32, usable_height: f32) -> Self {
         let two_columns = usable_width >= 1080.0;
         let overhead = if two_columns { 668.0 } else { 980.0 };
@@ -69,7 +65,7 @@ pub fn screen_has_visible_window(windows: &[Window], screen: OutputRole) -> bool
         .any(|window| window.screen == screen && !window.minimized)
 }
 
-/// Whether `screen` shows the spatial home: nothing covers it (no window
+/// Whether `screen` shows the launcher always there: nothing covers it (no window
 /// that is not minimized) and no game holds it. Elsewhere its surface is
 /// closed, and opened again when the screen empties.
 pub fn shows_home(snapshot: &Snapshot, screen: OutputRole) -> bool {
@@ -78,6 +74,88 @@ pub fn shows_home(snapshot: &Snapshot, screen: OutputRole) -> bool {
         .iter()
         .any(|known| known.role == screen && known.anchored);
     !held && !screen_has_visible_window(&snapshot.windows, screen)
+}
+
+/// A text as it is compared: without case nor accents, so that "editeur"
+/// finds "Éditeur".
+pub fn fold(text: &str) -> String {
+    let mut folded = String::with_capacity(text.len());
+    for character in text.chars().flat_map(char::to_lowercase) {
+        let plain = match character {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => "a",
+            'ç' => "c",
+            'è' | 'é' | 'ê' | 'ë' => "e",
+            'ì' | 'í' | 'î' | 'ï' => "i",
+            'ñ' => "n",
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' => "o",
+            'ù' | 'ú' | 'û' | 'ü' => "u",
+            'ý' | 'ÿ' => "y",
+            'œ' => "oe",
+            'æ' => "ae",
+            'ß' => "ss",
+            other => {
+                folded.push(other);
+                continue;
+            }
+        };
+        folded.push_str(plain);
+    }
+    folded
+}
+
+/// From A to Z, whatever the case and the accents.
+pub fn sort_by_name<T>(items: &mut [T], name: impl Fn(&T) -> &str) {
+    items.sort_by(|a, b| {
+        let folded = fold(name(a)).cmp(&fold(name(b)));
+        folded.then_with(|| name(a).cmp(name(b)))
+    });
+}
+
+/// How many pages `count` applications take, `size` to a page; an empty
+/// launcher still has one.
+pub fn page_count(count: usize, size: usize) -> usize {
+    count.div_ceil(size.max(1)).max(1)
+}
+
+/// How many page buttons the pager shows at most.
+pub const PAGE_BUTTONS: usize = 5;
+
+/// The pages that have a button: all of them when they are few, else the
+/// ones around `page`, as many on each side when the ends allow.
+pub fn page_buttons(page: usize, pages: usize) -> std::ops::Range<usize> {
+    if pages <= PAGE_BUTTONS {
+        return 0..pages;
+    }
+    let first = page
+        .saturating_sub(PAGE_BUTTONS / 2)
+        .min(pages - PAGE_BUTTONS);
+    first..first + PAGE_BUTTONS
+}
+
+/// The applications of a page, numbered from 0, `size` to a page. A page
+/// past the last one is the last one.
+pub fn page<T>(items: &[T], page: usize, size: usize) -> &[T] {
+    let size = size.max(1);
+    let page = page.min(page_count(items.len(), size) - 1);
+    let start = page * size;
+    &items[start.min(items.len())..(start + size).min(items.len())]
+}
+
+/// The page shown after a notch of the wheel, or a swipe.
+pub fn turn_page(current: usize, count: usize, size: usize, forward: bool) -> usize {
+    let last = page_count(count, size) - 1;
+    if forward {
+        (current + 1).min(last)
+    } else {
+        current.min(last).saturating_sub(1)
+    }
+}
+
+/// The line under the title of the grid: "47 · de A à Z · page 1 sur 3".
+pub fn summary(count: usize, page: usize, size: usize) -> String {
+    let pages = page_count(count, size);
+    let page = page.min(pages - 1) + 1;
+    format!("{count} · de A à Z · page {page} sur {pages}")
 }
 
 /// Filters applications using accent-insensitive, case-insensitive matching
@@ -124,10 +202,88 @@ mod tests {
             app: "app".into(),
             title: String::new(),
             screen,
-            slot: None,
             active: false,
             minimized,
         }
+    }
+
+    const PAGE: usize = 18;
+
+    fn names(count: usize) -> Vec<String> {
+        (0..count).map(|index| format!("app {index:02}")).collect()
+    }
+
+    #[test]
+    fn the_pager_shows_the_pages_around_the_current_one() {
+        assert_eq!(page_buttons(0, 3), 0..3);
+        assert_eq!(page_buttons(0, 18), 0..5);
+        assert_eq!(page_buttons(1, 18), 0..5);
+        assert_eq!(page_buttons(7, 18), 5..10);
+        assert_eq!(page_buttons(17, 18), 13..18);
+    }
+
+    #[test]
+    fn folding_drops_case_and_accents() {
+        assert_eq!(fold("Éditeur de code"), "editeur de code");
+        assert_eq!(fold("ÇA Où Œuvre"), "ca ou oeuvre");
+        assert_eq!(fold("Straße"), "strasse");
+    }
+
+    #[test]
+    fn applications_are_sorted_as_a_dictionary_would() {
+        let mut apps = vec!["navigateur", "Éditeur", "agenda", "Zoom", "editeur"];
+
+        sort_by_name(&mut apps, |name| name);
+
+        assert_eq!(apps, ["agenda", "editeur", "Éditeur", "navigateur", "Zoom"]);
+    }
+
+    #[test]
+    fn forty_seven_applications_take_three_pages() {
+        let apps = names(47);
+
+        assert_eq!(page_count(apps.len(), PAGE), 3);
+        assert_eq!(page(&apps, 0, PAGE).len(), 18);
+        assert_eq!(page(&apps, 1, PAGE).first().unwrap(), "app 18");
+        assert_eq!(page(&apps, 2, PAGE).len(), 11);
+        assert_eq!(page(&apps, 2, PAGE).last().unwrap(), "app 46");
+    }
+
+    #[test]
+    fn a_full_last_page_does_not_add_an_empty_one() {
+        assert_eq!(page_count(36, PAGE), 2);
+        assert_eq!(page_count(37, PAGE), 3);
+    }
+
+    #[test]
+    fn an_empty_launcher_has_one_empty_page() {
+        let apps = names(0);
+
+        assert_eq!(page_count(0, PAGE), 1);
+        assert!(page(&apps, 0, PAGE).is_empty());
+    }
+
+    #[test]
+    fn a_page_past_the_end_is_the_last_one() {
+        let apps = names(20);
+
+        assert_eq!(page(&apps, 7, PAGE), ["app 18", "app 19"]);
+    }
+
+    #[test]
+    fn the_wheel_turns_pages_and_stops_at_both_ends() {
+        assert_eq!(turn_page(0, 47, PAGE, true), 1);
+        assert_eq!(turn_page(2, 47, PAGE, true), 2);
+        assert_eq!(turn_page(1, 47, PAGE, false), 0);
+        assert_eq!(turn_page(0, 47, PAGE, false), 0);
+        assert_eq!(turn_page(9, 47, PAGE, false), 1);
+    }
+
+    #[test]
+    fn the_summary_counts_applications_and_pages() {
+        assert_eq!(summary(47, 0, PAGE), "47 · de A à Z · page 1 sur 3");
+        assert_eq!(summary(47, 2, PAGE), "47 · de A à Z · page 3 sur 3");
+        assert_eq!(summary(0, 0, PAGE), "0 · de A à Z · page 1 sur 1");
     }
 
     #[test]
@@ -155,7 +311,6 @@ mod tests {
             y: 0,
             width: 1920,
             height: 1080,
-            layout: coquille_model::LayoutKind::Full,
             anchored: true,
             scale: coquille_model::Scale::ONE,
             pixel_width: 1920,
@@ -165,42 +320,42 @@ mod tests {
     }
 
     #[test]
-    fn spatial_layout_adapts_to_screen_widths() {
-        let ultrawide = SpatialLayout::for_width(3440.0);
+    fn the_layout_adapts_to_screen_widths() {
+        let ultrawide = Layout::for_size(3440.0, 1080.0);
         assert!(ultrawide.two_columns);
         assert_eq!(ultrawide.game_columns, 3);
         assert_eq!(ultrawide.calendar_columns, 2);
         assert_eq!(ultrawide.app_columns, 8);
         assert_eq!(ultrawide.padding_x, 40.0);
 
-        let full_hd = SpatialLayout::for_width(1920.0);
+        let full_hd = Layout::for_size(1920.0, 1080.0);
         assert_eq!(full_hd, ultrawide);
 
-        let laptop = SpatialLayout::for_width(1280.0);
+        let laptop = Layout::for_size(1280.0, 1080.0);
         assert!(laptop.two_columns);
         assert_eq!(laptop.game_columns, 3);
         assert_eq!(laptop.calendar_columns, 2);
         assert_eq!(laptop.app_columns, 8);
         assert_eq!(laptop.padding_x, 40.0);
 
-        let medium = SpatialLayout::for_width(960.0);
+        let medium = Layout::for_size(960.0, 1080.0);
         assert!(!medium.two_columns);
         assert_eq!(medium.game_columns, 3);
         assert_eq!(medium.calendar_columns, 2);
         assert_eq!(medium.app_columns, 6);
         assert_eq!(medium.padding_x, 20.0);
 
-        let narrow = SpatialLayout::for_width(640.0);
+        let narrow = Layout::for_size(640.0, 1080.0);
         assert!(!narrow.two_columns);
         assert_eq!(narrow.game_columns, 1);
         assert_eq!(narrow.calendar_columns, 1);
         assert_eq!(narrow.app_columns, 4);
         assert_eq!(narrow.padding_x, 20.0);
 
-        assert_eq!(SpatialLayout::for_size(1600.0, 900.0).app_rows, 2);
-        assert_eq!(SpatialLayout::for_size(1920.0, 1080.0).app_rows, 3);
-        assert_eq!(SpatialLayout::for_size(3440.0, 1440.0).app_rows, 5);
-        assert_eq!(SpatialLayout::for_size(1280.0, 720.0).app_rows, 1);
+        assert_eq!(Layout::for_size(1600.0, 900.0).app_rows, 2);
+        assert_eq!(Layout::for_size(1920.0, 1080.0).app_rows, 3);
+        assert_eq!(Layout::for_size(3440.0, 1440.0).app_rows, 5);
+        assert_eq!(Layout::for_size(1280.0, 720.0).app_rows, 1);
     }
 
     #[test]

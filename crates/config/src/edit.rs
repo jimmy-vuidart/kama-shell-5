@@ -278,11 +278,11 @@ favorites = ["firefox", "discord"]
     fn a_section_inside_another_gets_one_title() {
         let path = ["dock", "screens", "right"];
 
-        let alone = with_value("", &path, "horizontal".into()).unwrap();
-        let beside = with_value(FILE, &path, "horizontal".into()).unwrap();
+        let alone = with_value("", &path, "right".into()).unwrap();
+        let beside = with_value(FILE, &path, "right".into()).unwrap();
 
-        assert_eq!(alone, "[dock.screens]\nright = \"horizontal\"\n");
-        assert_eq!(value_of(&beside, &path).unwrap(), "\"horizontal\"");
+        assert_eq!(alone, "[dock.screens]\nright = \"right\"\n");
+        assert_eq!(value_of(&beside, &path).unwrap(), "\"right\"");
         assert_eq!(beside.matches("[dock]").count(), 1);
         assert!(beside.contains("favorites = [\"firefox\", \"discord\"]"));
     }

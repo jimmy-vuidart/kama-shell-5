@@ -1,14 +1,10 @@
 //! The system tray: applications showing their state, tooltips, and
 //! menus through the StatusNotifierItem (SNI) and DBusMenu protocols.
-//! Every placement rule and metric calculation lives here, tested.
 
 use std::path::{Path, PathBuf};
 
 use system_tray::item::{IconPixmap, StatusNotifierItem};
 use system_tray::menu::TrayMenu;
-
-pub const ICON_SIZE: f32 = 16.0;
-pub const GAP: f32 = 3.0;
 
 /// An icon image ready to be drawn by iced, with RGBA pixels.
 #[derive(Clone, PartialEq, Eq)]
@@ -192,18 +188,16 @@ impl TrayItem {
     }
 }
 
-/// Where a bar's surface sits on its screen, anchored to one edge: against
-/// it, centered along it, as layer-shell places it.
+/// Where a side bar's surface sits on its screen, anchored to one edge:
+/// against it, centered along it, as layer-shell places it.
 pub fn surface_origin(
-    orientation: super::Orientation,
+    side: super::Side,
     (screen_w, screen_h): (i32, i32),
     (surface_w, surface_h): (i32, i32),
 ) -> (i32, i32) {
-    use super::{Orientation, Side};
-    match orientation {
-        Orientation::Vertical(Side::Left) => (0, (screen_h - surface_h) / 2),
-        Orientation::Vertical(Side::Right) => (screen_w - surface_w, (screen_h - surface_h) / 2),
-        Orientation::Horizontal => ((screen_w - surface_w) / 2, screen_h - surface_h),
+    match side {
+        super::Side::Left => (0, (screen_h - surface_h) / 2),
+        super::Side::Right => (screen_w - surface_w, (screen_h - surface_h) / 2),
     }
 }
 
@@ -237,51 +231,9 @@ impl TrayItem {
     }
 }
 
-/// Number of columns required for `count` items arranged in 2 lines.
-pub fn horizontal_columns(count: usize) -> usize {
-    count.div_ceil(2)
-}
-
-/// Dimensions `(width, height)` of the horizontal tray for `count` items in 2 lines.
-pub fn horizontal_size(count: usize) -> (f32, f32) {
-    if count == 0 {
-        return (0.0, 0.0);
-    }
-    let cols = horizontal_columns(count);
-    let width = cols as f32 * ICON_SIZE + (cols.saturating_sub(1)) as f32 * GAP;
-    let height = 2.0 * ICON_SIZE + GAP;
-    (width, height)
-}
-
-/// Grid coordinate `(col, row)` of item `index` in the horizontal 2-line layout.
-pub fn horizontal_coord(index: usize) -> (usize, usize) {
-    (index / 2, index % 2)
-}
-
-/// Number of rows required for `count` items arranged in 2 columns.
-pub fn vertical_rows(count: usize) -> usize {
-    count.div_ceil(2)
-}
-
-/// Dimensions `(width, height)` of the vertical tray for `count` items in 2 columns.
-pub fn vertical_size(count: usize) -> (f32, f32) {
-    if count == 0 {
-        return (0.0, 0.0);
-    }
-    let rows = vertical_rows(count);
-    let width = 2.0 * ICON_SIZE + GAP;
-    let height = rows as f32 * ICON_SIZE + (rows.saturating_sub(1)) as f32 * GAP;
-    (width, height)
-}
-
-/// Grid coordinate `(col, row)` of item `index` in the vertical 2-column layout.
-pub fn vertical_coord(index: usize) -> (usize, usize) {
-    (index % 2, index / 2)
-}
-
 #[cfg(test)]
 mod tests {
-    use crate::model::{Orientation, Side};
+    use crate::model::Side;
 
     /// A folder of its own under the system's temporary folder, emptied.
     fn scratch(name: &str) -> std::path::PathBuf {
@@ -321,19 +273,9 @@ mod tests {
     #[test]
     fn a_bar_surface_is_centered_along_its_edge() {
         let screen = (1920, 1080);
-        let upright = (80, 600);
-        assert_eq!(
-            surface_origin(Orientation::Vertical(Side::Left), screen, upright),
-            (0, 240)
-        );
-        assert_eq!(
-            surface_origin(Orientation::Vertical(Side::Right), screen, upright),
-            (1840, 240)
-        );
-        assert_eq!(
-            surface_origin(Orientation::Horizontal, screen, (800, 90)),
-            (560, 990)
-        );
+        let bar = (80, 600);
+        assert_eq!(surface_origin(Side::Left, screen, bar), (0, 240));
+        assert_eq!(surface_origin(Side::Right, screen, bar), (1840, 240));
     }
 
     #[test]
@@ -344,50 +286,6 @@ mod tests {
     }
 
     use super::*;
-
-    #[test]
-    fn horizontal_tray_metrics_in_two_lines() {
-        assert_eq!(horizontal_columns(0), 0);
-        assert_eq!(horizontal_columns(1), 1);
-        assert_eq!(horizontal_columns(2), 1);
-        assert_eq!(horizontal_columns(3), 2);
-        assert_eq!(horizontal_columns(4), 2);
-        assert_eq!(horizontal_columns(5), 3);
-
-        assert_eq!(horizontal_size(0), (0.0, 0.0));
-        assert_eq!(horizontal_size(1), (16.0, 35.0));
-        assert_eq!(horizontal_size(2), (16.0, 35.0));
-        assert_eq!(horizontal_size(3), (16.0 * 2.0 + 3.0, 35.0));
-        assert_eq!(horizontal_size(4), (35.0, 35.0));
-
-        assert_eq!(horizontal_coord(0), (0, 0));
-        assert_eq!(horizontal_coord(1), (0, 1));
-        assert_eq!(horizontal_coord(2), (1, 0));
-        assert_eq!(horizontal_coord(3), (1, 1));
-        assert_eq!(horizontal_coord(4), (2, 0));
-    }
-
-    #[test]
-    fn vertical_tray_metrics_in_two_columns() {
-        assert_eq!(vertical_rows(0), 0);
-        assert_eq!(vertical_rows(1), 1);
-        assert_eq!(vertical_rows(2), 1);
-        assert_eq!(vertical_rows(3), 2);
-        assert_eq!(vertical_rows(4), 2);
-        assert_eq!(vertical_rows(5), 3);
-
-        assert_eq!(vertical_size(0), (0.0, 0.0));
-        assert_eq!(vertical_size(1), (35.0, 16.0));
-        assert_eq!(vertical_size(2), (35.0, 16.0));
-        assert_eq!(vertical_size(3), (35.0, 16.0 * 2.0 + 3.0));
-        assert_eq!(vertical_size(4), (35.0, 35.0));
-
-        assert_eq!(vertical_coord(0), (0, 0));
-        assert_eq!(vertical_coord(1), (1, 0));
-        assert_eq!(vertical_coord(2), (0, 1));
-        assert_eq!(vertical_coord(3), (1, 1));
-        assert_eq!(vertical_coord(4), (0, 2));
-    }
 
     #[test]
     fn pixmap_argb_to_rgba_conversion() {

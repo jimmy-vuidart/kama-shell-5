@@ -1,6 +1,6 @@
 [package]
 name = "coquille-model"
-description = "Pure placement logic of the coquille shell: screens, layouts, slots, rules, memory."
+description = "Pure placement logic of the coquille shell: screens, windows, rules."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

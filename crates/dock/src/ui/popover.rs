@@ -1,9 +1,10 @@
-//! Decoupled notifications-only and control-center-only popovers (+ mixer) for spatial mode.
+//! The popovers beside the side bar: the notifications, or the control
+//! center with its mixer.
 
 use iced::widget::{Row, container, mouse_area, space, stack};
 use iced::{Alignment, Color, Element, Length, Padding};
 
-use crate::app::{Dock, Message, SpatialPopover, SpatialPopoverKind};
+use crate::app::{Dock, Message, Popover, PopoverKind};
 use crate::model::Side;
 use crate::ui::controls::{self, ControlView};
 use crate::ui::opaque::opaque;
@@ -19,8 +20,8 @@ pub const MIXER_GAP: f32 = 10.0;
 const POPOVER_RADIUS: f32 = 18.0;
 const POPOVER_PADDING: f32 = 14.0;
 
-/// Returns the left-to-right visual order of panels inside the spatial popover
-/// row for the given sidebar `side` and `mixer_open` state.
+/// Returns the left-to-right visual order of panels inside the popover row
+/// for the given side bar `side` and `mixer_open` state.
 #[cfg(test)]
 pub fn popover_order(side: Side, mixer_open: bool) -> &'static [&'static str] {
     match (side, mixer_open) {
@@ -30,34 +31,30 @@ pub fn popover_order(side: Side, mixer_open: bool) -> &'static [&'static str] {
     }
 }
 
-/// Renders the full-screen transparent backdrop and the decoupled spatial
+/// Renders the full-screen transparent backdrop and the
 /// popover (notifications or control center, plus optional per-app mixer).
-pub fn view<'a>(
-    dock: &'a Dock,
-    popover: &'a SpatialPopover,
-    palette: Palette,
-) -> Element<'a, Message> {
+pub fn view<'a>(dock: &'a Dock, popover: &'a Popover, palette: Palette) -> Element<'a, Message> {
     let backdrop = mouse_area(
         container(space())
             .width(Length::Fill)
             .height(Length::Fill)
             .style(|_| style::fill(Color::TRANSPARENT, 0.0)),
     )
-    .on_press(Message::CloseSpatialPopover);
+    .on_press(Message::ClosePopover);
 
     let body: Element<'a, Message> = match popover.kind {
-        SpatialPopoverKind::Notifications => {
+        PopoverKind::Notifications => {
             let height = if dock.notify.history.is_empty() {
                 EMPTY_NOTIFICATIONS_HEIGHT
             } else {
                 NOTIFICATIONS_HEIGHT
             };
-            container(controls::notifications_body(dock, palette))
+            container(controls::notifications(dock, palette))
                 .height(height)
                 .max_height(NOTIFICATIONS_HEIGHT)
                 .into()
         }
-        SpatialPopoverKind::Controls => {
+        PopoverKind::Controls => {
             let view = ControlView {
                 side: popover.side,
                 show_mixer_toggle: true,
@@ -66,7 +63,7 @@ pub fn view<'a>(
                 screenshot_prompt: popover.screenshot_prompt,
                 note: popover.note.as_deref(),
             };
-            controls::control_center_body(dock, view, palette)
+            controls::control_center(dock, view, palette)
         }
     };
 
@@ -82,7 +79,7 @@ pub fn view<'a>(
         POPOVER_RADIUS,
     ));
 
-    let show_mixer = popover.kind == SpatialPopoverKind::Controls && popover.mixer;
+    let show_mixer = popover.kind == PopoverKind::Controls && popover.mixer;
     let content: Element<'a, Message> = if show_mixer {
         let mixer = opaque(controls::mixer_panel(dock, palette));
         let items = match popover.side {

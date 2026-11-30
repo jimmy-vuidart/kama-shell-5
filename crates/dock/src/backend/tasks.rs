@@ -1,4 +1,5 @@
-//! HTTP client for the spatial launcher's daily tasks API.
+//! HTTP client for the daily tasks API of the « Vie quotidienne » card of
+//! the launcher.
 //!
 //! Currently only `GET /api/kama/public/tasks` is implemented on the server,
 //! authenticated with `X-API-Key: <token>`.

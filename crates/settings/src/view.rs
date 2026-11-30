@@ -2,11 +2,11 @@
 //! the chosen one on the right, each in a card.
 
 use coquille_config::{
-    Change, DockPlace, MouseAccelProfile, PerScreen, ShellMode, TouchpadClick, WallpaperDefinition,
-    WallpaperMode, effective_dock_place,
+    Change, DockPlace, MouseAccelProfile, PerScreen, TouchpadClick, WallpaperDefinition,
+    WallpaperMode,
 };
 use coquille_ipc::ThemeName;
-use coquille_model::{LayoutKind, OutputRole};
+use coquille_model::OutputRole;
 use coquille_ui::glyph::{Glyph, glyph};
 use coquille_ui::shine;
 use coquille_ui::style::{self, Palette, parse_color};
@@ -265,7 +265,7 @@ fn appearance<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
             if locked {
                 "L'or est l'accent de ce thème."
             } else {
-                "L'anneau de la fenêtre active et les repères du dock."
+                "Les repères de la barre latérale et du lanceur."
             },
             palette
         ),
@@ -275,34 +275,14 @@ fn appearance<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
 
     let effects = vec![setting(
         "Animations",
-        "Les fenêtres glissent vers leur place, grandissent en s'ouvrant et rejoignent le \
-         dock quand on les réduit, au lieu d'apparaître d'un coup.",
+        "Les fenêtres glissent vers leur écran, grandissent en s'ouvrant et rejoignent la \
+         barre latérale quand on les réduit, au lieu d'apparaître d'un coup.",
         None,
         switch(
             app.file.animations(),
             |on| Message::Change(Change::Animations(on)),
             palette,
         ),
-        palette,
-    )];
-
-    let mode = app.file.shell_mode();
-    let modes = [
-        (ShellMode::Classic, ShellMode::Classic.label()),
-        (ShellMode::Spatial, ShellMode::Spatial.label()),
-    ];
-    let mode_choice = segmented(
-        &modes,
-        mode,
-        |mode| Message::Change(Change::ShellMode(mode)),
-        palette,
-    );
-    let mode_rows = vec![setting(
-        "Mode de bureau",
-        "Classique : colonnes et dock flottant. Spatial : fenêtres maximisées, barre latérale \
-         permanente et lanceur spatial.",
-        Some("Au prochain démarrage"),
-        mode_choice,
         palette,
     )];
 
@@ -328,41 +308,33 @@ fn appearance<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
 
     let mut dock_rows = vec![setting(
         "Taille des icônes",
-        "La taille des icônes de la barre des tâches du dock (en pixels).",
+        "La taille des icônes de la barre latérale (en pixels).",
         None,
         icon_size,
         palette,
     )];
 
-    if mode != ShellMode::Spatial {
-        let shown = model::shown_roles(app.snapshot.as_ref());
-        let places = [
-            (DockPlace::Vertical, "À gauche"),
-            (DockPlace::VerticalRight, "À droite"),
-            (DockPlace::Horizontal, "En bas"),
-            (DockPlace::Off, "Aucun"),
-        ];
-        for &role in &shown {
-            let raw_dock = *app.file.docks_on(&shown).get(role);
-            let dock = segmented(
-                &places,
-                raw_dock,
-                move |place| Message::Change(Change::Dock(role, place)),
-                palette,
-            );
-            let title = if shown.len() == 1 {
-                "Dock"
-            } else {
-                model::screen_title(role, shown.len())
-            };
-            dock_rows.push(setting(
-                title,
-                "Une colonne sur le bord gauche ou droit, ou une rangée sur le bord bas.",
-                None,
-                dock,
-                palette,
-            ));
-        }
+    let shown = model::shown_roles(app.snapshot.as_ref());
+    let places = DockPlace::ALL.map(|place| (place, place.label()));
+    for &role in &shown {
+        let side = segmented(
+            &places,
+            app.file.dock(role),
+            move |place| Message::Change(Change::Dock(role, place)),
+            palette,
+        );
+        let title = if shown.len() == 1 {
+            "Côté"
+        } else {
+            model::screen_title(role, shown.len())
+        };
+        dock_rows.push(setting(
+            title,
+            "Le bord où se tient la barre latérale de cet écran.",
+            None,
+            side,
+            palette,
+        ));
     }
 
     column![
@@ -372,8 +344,7 @@ fn appearance<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
             palette,
         ),
         section("Effets", card(effects, palette), palette),
-        section("Mode de bureau", card(mode_rows, palette), palette),
-        section("Dock", card(dock_rows, palette), palette),
+        section("Barre latérale", card(dock_rows, palette), palette),
     ]
     .spacing(18)
     .into()
@@ -775,8 +746,6 @@ fn screens<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
     let choices = model::connector_choices(&app.file, snapshot);
     let simulated = snapshot.is_some_and(|snapshot| snapshot.simulated);
     let shown = model::shown_roles(snapshot);
-    let mode = app.file.shell_mode();
-    let spatial = mode == ShellMode::Spatial;
 
     let mut content: Column<'_, Message> =
         column![drawing(app, &cards, &shown, palette)].spacing(18);
@@ -801,7 +770,7 @@ fn screens<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
             120.0,
             palette,
         );
-        let mut rows = vec![
+        let rows = vec![
             setting(
                 "Mise à l'échelle",
                 "La taille de tout ce qui s'affiche. Les applis X11 la prennent au prochain démarrage.",
@@ -817,22 +786,6 @@ fn screens<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
                 palette,
             ),
         ];
-        if !spatial {
-            let layouts = LayoutKind::ALL.map(|kind| (kind, kind.label()));
-            let layout = segmented(
-                &layouts,
-                app.file.layout(role),
-                move |kind| Message::Change(Change::Layout(role, kind)),
-                palette,
-            );
-            rows.push(setting(
-                "Disposition",
-                "Combien de colonnes les fenêtres rangées se partagent au plus.",
-                None,
-                layout,
-                palette,
-            ));
-        }
         let title = row![
             text(model::screen_title(role, shown.len()))
                 .size(14)
@@ -849,14 +802,13 @@ fn screens<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
 }
 
 /// The three screens side by side, in their proportions, each with its
-/// columns and its dock.
+/// side bar.
 fn drawing<'a>(
     app: &'a App,
     cards: &PerScreen<ScreenCard>,
     shown: &[OutputRole],
     palette: Palette,
 ) -> Element<'a, Message> {
-    let mode = app.file.shell_mode();
     let sizes = model::drawing(cards, shown, DRAWING);
     let mut line: Row<'_, Message> = row![].spacing(8).align_y(Alignment::Start);
     for &role in shown {
@@ -869,27 +821,21 @@ fn drawing<'a>(
         };
         let name = container(text(name).size(12).font(style::MEDIUM).color(palette.muted))
             .center(Length::Fill);
-        let layout = if mode == ShellMode::Spatial {
-            LayoutKind::Full
-        } else {
-            app.file.layout(role)
+        let tint = Color {
+            a: 0.14,
+            ..palette.accent
         };
-        let label = stack![columns(layout, palette), name];
-        let dock = |width: Length, height: Length| {
-            container(space().width(width).height(height))
-                .style(move |_| style::fill(palette.accent, 2.0))
+        let window = container(space())
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(move |_| style::fill(tint, 3.0));
+        let label = stack![container(window).padding(2), name];
+        let bar = container(space().width(4.0).height(Length::Fill))
+            .style(move |_| style::fill(palette.accent, 2.0));
+        let inside: Element<'a, Message> = match app.file.dock(role) {
+            DockPlace::Left => row![bar, label].into(),
+            DockPlace::Right => row![label, bar].into(),
         };
-        let inside: Element<'a, Message> =
-            match effective_dock_place(*app.file.docks_on(shown).get(role), mode) {
-                DockPlace::Vertical => row![dock(4.0.into(), Length::Fill), label].into(),
-                DockPlace::VerticalRight => row![label, dock(4.0.into(), Length::Fill)].into(),
-                DockPlace::Horizontal => {
-                    let lying =
-                        container(dock((width * 0.45).into(), 4.0.into())).center_x(Length::Fill);
-                    column![label, lying].into()
-                }
-                DockPlace::Off => label.into(),
-            };
         let screen = container(inside)
             .width(width)
             .height(height)
@@ -902,30 +848,6 @@ fn drawing<'a>(
         .padding(Padding::from([18.0, 16.0]))
         .style(move |_| style::outlined(palette.card, palette.rim, 10.0))
         .into()
-}
-
-/// The columns of a layout, at the widths they start with, as blocks tinted
-/// with the accent.
-fn columns<'a>(kind: LayoutKind, palette: Palette) -> Element<'a, Message> {
-    let tint = Color {
-        a: 0.14,
-        ..palette.accent
-    };
-    let portions: &[u16] = match kind {
-        LayoutKind::Full => &[1],
-        LayoutKind::TwoColumns => &[1, 1],
-        LayoutKind::ThreeColumns => &[1, 1, 1],
-        LayoutKind::MainSide => &[2, 1],
-    };
-    let mut line: Row<'_, Message> = row![].spacing(3);
-    for portion in portions {
-        let column = container(space())
-            .width(Length::FillPortion(*portion))
-            .height(Length::Fill)
-            .style(move |_| style::fill(tint, 3.0));
-        line = line.push(column);
-    }
-    container(line).padding(2).into()
 }
 
 fn audio<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {

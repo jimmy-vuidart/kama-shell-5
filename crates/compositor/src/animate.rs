@@ -31,10 +31,6 @@ impl State {
             Some(Gesture::Moving { window, .. } | Gesture::Resizing { window, .. }) => Some(window),
             _ => None,
         };
-        let splitting = match self.gesture {
-            Some(Gesture::Splitting { output, .. }) => Some(output),
-            _ => None,
-        };
         // Screens where a window grows over the others: those it covers stay
         // drawn under it until it is there.
         let covering: Vec<OutputId> = self
@@ -65,10 +61,6 @@ impl State {
                 *motion = Default::default();
                 continue;
             }
-            if old.focused != new.focused {
-                let tween = pace.tween(now, durations::RING, Curve::EaseOut);
-                motion.ring(new.focused, tween);
-            }
             let screen = screens.iter().find(|screen| screen.id == new.output);
             let dock = || {
                 let screen = screen.map_or(frame, |screen| screen.rect);
@@ -84,9 +76,7 @@ impl State {
             } else if old.visible && new.visible && *old_frame != frame {
                 // A floating window that stays so moves at the pointer or at
                 // its client's will: it follows at once.
-                let steady = (old.floating && new.floating)
-                    || held == Some(managed.id)
-                    || splitting == Some(new.output);
+                let steady = (old.floating && new.floating) || held == Some(managed.id);
                 let tween = (!steady)
                     .then(|| pace.tween(now, durations::MOVE, Curve::Settle))
                     .flatten();

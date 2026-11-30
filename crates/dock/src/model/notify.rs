@@ -5,7 +5,7 @@ use coquille_model::OutputRole;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use super::{Orientation, Side};
+use super::Side;
 
 /// Client timeout omitted (`-1`): hide the toast after this many milliseconds.
 pub const DEFAULT_EXPIRE_MS: u32 = 5_000;
@@ -148,16 +148,16 @@ impl NotifyState {
     /// First bar still on a non-anchored screen, left → center → right.
     pub fn toast_bar(
         &self,
-        bars: &[(OutputRole, Orientation)],
+        bars: &[(OutputRole, Side)],
         anchored: &[OutputRole],
-    ) -> Option<(OutputRole, Orientation)> {
+    ) -> Option<(OutputRole, Side)> {
         let order = [OutputRole::Left, OutputRole::Center, OutputRole::Right];
         for role in order {
             if anchored.contains(&role) {
                 continue;
             }
-            if let Some((_, orientation)) = bars.iter().find(|(bar, _)| *bar == role) {
-                return Some((role, *orientation));
+            if let Some((_, side)) = bars.iter().find(|(bar, _)| *bar == role) {
+                return Some((role, *side));
             }
         }
         None
@@ -166,7 +166,7 @@ impl NotifyState {
     pub fn ingest(
         &mut self,
         mut notice: Notice,
-        bars: &[(OutputRole, Orientation)],
+        bars: &[(OutputRole, Side)],
         anchored: &[OutputRole],
     ) -> ToastDecision {
         notice = notice.sanitize();
@@ -365,11 +365,10 @@ impl NotifyState {
     }
 }
 
-/// Toasts are capsules of the dock's matter and thickness, in the bottom
-/// corner of the screen on the dock's side: under an upright bar, beside a
-/// lying one (which lies centered). They pile up from that corner.
+/// Toasts are capsules of liquid glass in the bottom corner of the screen,
+/// beside its side bar. They pile up from that corner.
 pub const TOAST_WIDTH: u32 = 360;
-/// Between two capsules, and between the pile and an upright bar.
+/// Between two capsules.
 pub const TOAST_GAP: u32 = 8;
 /// From the screen's edges: the dock's own margin.
 pub const TOAST_EDGE: u32 = 8;
@@ -396,14 +395,14 @@ pub struct ToastGeometry {
     pub pile: (u32, u32, u32, u32),
 }
 
-/// The overlay holding `count` capsules `thickness` high, for a bar of
-/// `orientation`.
-pub fn toast_geometry(orientation: Orientation, count: usize, thickness: u32) -> ToastGeometry {
+/// The overlay holding `count` capsules `thickness` high, in the bottom
+/// corner beside the side bar on `side`.
+pub fn toast_geometry(side: Side, count: usize, thickness: u32) -> ToastGeometry {
     let count = count.clamp(1, MAX_VISIBLE) as u32;
     let pile_height = thickness * count + TOAST_GAP * (count - 1);
-    let anchor = match orientation {
-        Orientation::Vertical(Side::Left) => ToastAnchor::BottomLeft,
-        Orientation::Vertical(Side::Right) | Orientation::Horizontal => ToastAnchor::BottomRight,
+    let anchor = match side {
+        Side::Left => ToastAnchor::BottomLeft,
+        Side::Right => ToastAnchor::BottomRight,
     };
     let (left, right) = match anchor {
         ToastAnchor::BottomLeft => (TOAST_EDGE, TOAST_SHADOW),
@@ -417,24 +416,6 @@ pub fn toast_geometry(orientation: Orientation, count: usize, thickness: u32) ->
         padding: (top, right, bottom, left),
         pile: (left, top, TOAST_WIDTH, pile_height),
     }
-}
-
-/// How many capsules fit under an upright bar of `bar_height`, centered on
-/// a screen of `screen_height`, without touching it; at least one, at most
-/// `MAX_VISIBLE`. Beside a lying bar, the corner is free: all of them.
-pub fn toasts_that_fit(
-    orientation: Orientation,
-    screen_height: Option<u32>,
-    bar_height: u32,
-    thickness: u32,
-) -> usize {
-    let (Orientation::Vertical(_), Some(screen)) = (orientation, screen_height) else {
-        return MAX_VISIBLE;
-    };
-    let below = screen.saturating_sub(bar_height) / 2;
-    let room = below.saturating_sub(TOAST_GAP + TOAST_EDGE) + TOAST_GAP;
-    let fit = room / (thickness + TOAST_GAP);
-    (fit as usize).clamp(1, MAX_VISIBLE)
 }
 
 /// What `sync_toasts` should do to the overlay surface.
@@ -732,11 +713,8 @@ mod tests {
         }
     }
 
-    fn left_bar() -> Vec<(OutputRole, Orientation)> {
-        vec![(
-            OutputRole::Left,
-            Orientation::Vertical(super::super::Side::Left),
-        )]
+    fn left_bar() -> Vec<(OutputRole, Side)> {
+        vec![(OutputRole::Left, Side::Left)]
     }
 
     #[test]
@@ -782,14 +760,11 @@ mod tests {
     fn anchored_screen_falls_back_to_another_bar() {
         let state = NotifyState::new();
         let bars = vec![
-            (
-                OutputRole::Left,
-                Orientation::Vertical(super::super::Side::Left),
-            ),
-            (OutputRole::Center, Orientation::Horizontal),
+            (OutputRole::Left, Side::Left),
+            (OutputRole::Center, Side::Right),
         ];
         let bar = state.toast_bar(&bars, &[OutputRole::Left]);
-        assert_eq!(bar, Some((OutputRole::Center, Orientation::Horizontal)));
+        assert_eq!(bar, Some((OutputRole::Center, Side::Right)));
     }
 
     #[test]
@@ -807,23 +782,17 @@ mod tests {
     fn toast_bar_prefers_left_then_center() {
         let state = NotifyState::new();
         let bars = vec![
-            (OutputRole::Right, Orientation::Horizontal),
-            (OutputRole::Center, Orientation::Horizontal),
-            (
-                OutputRole::Left,
-                Orientation::Vertical(super::super::Side::Left),
-            ),
+            (OutputRole::Right, Side::Right),
+            (OutputRole::Center, Side::Right),
+            (OutputRole::Left, Side::Left),
         ];
         assert_eq!(
             state.toast_bar(&bars, &[]),
-            Some((
-                OutputRole::Left,
-                Orientation::Vertical(super::super::Side::Left)
-            ))
+            Some((OutputRole::Left, Side::Left))
         );
         assert_eq!(
             state.toast_bar(&bars, &[OutputRole::Left]),
-            Some((OutputRole::Center, Orientation::Horizontal))
+            Some((OutputRole::Center, Side::Right))
         );
     }
 
@@ -850,18 +819,15 @@ mod tests {
     fn ingest_with_one_anchored_bar_is_history_only() {
         let mut state = NotifyState::new();
         let bars = vec![
-            (
-                OutputRole::Left,
-                Orientation::Vertical(super::super::Side::Left),
-            ),
-            (OutputRole::Center, Orientation::Horizontal),
+            (OutputRole::Left, Side::Left),
+            (OutputRole::Center, Side::Right),
         ];
         let decision = state.ingest(notice(0, "game"), &bars, &[OutputRole::Left]);
         assert_eq!(decision, ToastDecision::HistoryOnly);
         assert!(state.visible.is_empty());
         assert_eq!(
             state.toast_bar(&bars, &[OutputRole::Left]),
-            Some((OutputRole::Center, Orientation::Horizontal))
+            Some((OutputRole::Center, Side::Right))
         );
     }
 
@@ -1073,7 +1039,7 @@ mod tests {
 
     #[test]
     fn toasts_sit_in_the_bottom_corner_on_the_dock_side() {
-        let left = toast_geometry(Orientation::Vertical(Side::Left), 2, 44);
+        let left = toast_geometry(Side::Left, 2, 44);
         assert_eq!(left.anchor, ToastAnchor::BottomLeft);
         // The pile keeps the dock's margin from the edges, the shadow room
         // on the inner sides.
@@ -1088,7 +1054,7 @@ mod tests {
         assert_eq!(left.width, TOAST_EDGE + TOAST_WIDTH + TOAST_SHADOW);
         assert_eq!(left.height, TOAST_SHADOW + 96 + TOAST_EDGE);
 
-        let right = toast_geometry(Orientation::Vertical(Side::Right), 1, 44);
+        let right = toast_geometry(Side::Right, 1, 44);
         assert_eq!(right.anchor, ToastAnchor::BottomRight);
         assert_eq!(
             right.padding,
@@ -1096,39 +1062,15 @@ mod tests {
         );
         assert_eq!(right.pile.0, TOAST_SHADOW);
 
-        let lying = toast_geometry(Orientation::Horizontal, 1, 44);
-        assert_eq!(lying.anchor, ToastAnchor::BottomRight);
-        assert_eq!(lying, right);
-
-        let capped = toast_geometry(Orientation::Horizontal, 9, 44);
-        assert_eq!(
-            capped,
-            toast_geometry(Orientation::Horizontal, MAX_VISIBLE, 44)
-        );
-    }
-
-    #[test]
-    fn only_the_toasts_that_fit_under_an_upright_bar_show() {
-        let upright = Orientation::Vertical(Side::Left);
-        // 1080 high, a 500 bar: 290 below it, room for three.
-        assert_eq!(toasts_that_fit(upright, Some(1080), 500, 44), 3);
-        // 900 high, a 600 bar: 150 below, minus 16 of margins: two.
-        assert_eq!(toasts_that_fit(upright, Some(900), 600, 44), 2);
-        // No room at all: one anyway, rather than nothing.
-        assert_eq!(toasts_that_fit(upright, Some(900), 900, 44), 1);
-        // Screen unknown, or a lying bar: all of them.
-        assert_eq!(toasts_that_fit(upright, None, 500, 44), MAX_VISIBLE);
-        assert_eq!(
-            toasts_that_fit(Orientation::Horizontal, Some(900), 900, 44),
-            MAX_VISIBLE
-        );
+        let capped = toast_geometry(Side::Right, 9, 44);
+        assert_eq!(capped, toast_geometry(Side::Right, MAX_VISIBLE, 44));
     }
 
     #[test]
     fn toast_surface_plan_opens_resizes_relocates_and_closes() {
-        let one = toast_geometry(Orientation::Vertical(Side::Left), 1, 44);
-        let two = toast_geometry(Orientation::Vertical(Side::Left), 2, 44);
-        let mirrored = toast_geometry(Orientation::Vertical(Side::Right), 1, 44);
+        let one = toast_geometry(Side::Left, 1, 44);
+        let two = toast_geometry(Side::Left, 2, 44);
+        let mirrored = toast_geometry(Side::Right, 1, 44);
         let left = OutputRole::Left;
         assert_eq!(toast_surface_plan(None, None), ToastSurfacePlan::Keep);
         assert_eq!(

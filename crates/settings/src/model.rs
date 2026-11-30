@@ -58,10 +58,10 @@ impl Page {
     pub fn summary(self) -> &'static str {
         match self {
             Self::Appearance => {
-                "Le thème, la couleur d'accent, les animations, le mode de bureau et le dock."
+                "Le thème, la couleur d'accent, les animations et la barre latérale."
             }
             Self::Wallpaper => "L'image derrière les fenêtres, et sa définition.",
-            Self::Screens => "Quel écran est lequel, sa mise à l'échelle et sa disposition.",
+            Self::Screens => "Quel écran est lequel, et sa mise à l'échelle.",
             Self::Audio => {
                 "Les périphériques de sortie, leurs surnoms et leur présence dans le lanceur."
             }
@@ -680,8 +680,8 @@ pub const SHORTCUT_GROUPS: [ShortcutGroup; 4] = [
         title: "Lanceur et applications",
         entries: &[
             ShortcutEntry {
-                title: "Tiroir d'applications",
-                detail: "Ouvre ou ferme le tiroir du dock (flèches et Page suiv./préc. pour naviguer, Échap pour fermer).",
+                title: "Lanceur",
+                detail: "Ouvre ou ferme le lanceur par-dessus la fenêtre de l'écran (Page suiv./préc. pour tourner les pages, Échap pour fermer).",
                 keys: &["Super"],
             },
             ShortcutEntry {
@@ -715,29 +715,9 @@ pub const SHORTCUT_GROUPS: [ShortcutGroup; 4] = [
                 keys: &["Alt", "Maj", "Tab"],
             },
             ShortcutEntry {
-                title: "Onglet suivant",
-                detail: "Affiche la fenêtre suivante dans la pile de l'emplacement actif.",
-                keys: &["Super", "Page suiv."],
-            },
-            ShortcutEntry {
-                title: "Onglet précédent",
-                detail: "Affiche la fenêtre précédente dans la pile de l'emplacement actif.",
-                keys: &["Super", "Page préc."],
-            },
-            ShortcutEntry {
                 title: "Restaurer une fenêtre réduite",
                 detail: "Ramène la dernière fenêtre qui a été réduite.",
                 keys: &["Super", "R"],
-            },
-            ShortcutEntry {
-                title: "Ranger une fenêtre",
-                detail: "Affiche les emplacements des écrans pour y déposer la fenêtre (Échap pendant un glisser annule).",
-                keys: &["Super", "Glisser"],
-            },
-            ShortcutEntry {
-                title: "Redimensionner les colonnes",
-                detail: "Ajuste la largeur de deux colonnes sur leur séparation.",
-                keys: &["Super", "Glisser"],
             },
         ],
     },
@@ -751,7 +731,7 @@ pub const SHORTCUT_GROUPS: [ShortcutGroup; 4] = [
             },
             ShortcutEntry {
                 title: "Libérer le pointeur",
-                detail: "Libère le curseur retenu par le jeu et ouvre le tiroir jusqu'au prochain clic dans le jeu.",
+                detail: "Libère le curseur retenu par le jeu et ouvre le lanceur jusqu'au prochain clic dans le jeu.",
                 keys: &["Super"],
             },
         ],
@@ -821,7 +801,6 @@ pub const SHORTCUT_GROUPS: [ShortcutGroup; 4] = [
 #[cfg(test)]
 mod tests {
     use coquille_ipc::Screen;
-    use coquille_model::LayoutKind;
 
     use super::*;
 
@@ -839,7 +818,6 @@ mod tests {
             y: 0,
             width,
             height,
-            layout: LayoutKind::Full,
             anchored: false,
             scale: Default::default(),
             pixel_width: width,
@@ -1042,7 +1020,6 @@ mod tests {
             y: 0,
             width: 1920,
             height: 1080,
-            layout: LayoutKind::Full,
             anchored: false,
             scale: Scale::new(2.0),
             pixel_width: 3840,
