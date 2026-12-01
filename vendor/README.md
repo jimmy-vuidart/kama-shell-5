@@ -26,19 +26,8 @@ alpha has 2 bits: a translucent veil or shadow loses its alpha but keeps its
 premultiplied colors, and the compositor adds them to what is behind (the
 dock turned white).
 
-A second change, marked `coquille:`: every renderer of an `Engine` (every
-surface of a program: the dock has a bar, a drawer, toasts… on each screen)
-shares one image cache (`Engine::image_cache`, in `src/engine.rs`) instead
-of creating its own. Each cache held an atlas texture of 2048×2048 (16 MiB of
-video memory, more once it grows), an upload thread and its own copy of the
-system fonts for SVG text. Since a surface may be drawn once a minute, an
-image is now evicted when no surface used it for 90 seconds
-(`image::KEEP`, `src/image/raster.rs`, `src/image/vector.rs`), not when the
-frame drawn last did not use it.
-
 The root `Cargo.toml` substitutes this copy with `[patch.crates-io]`. Delete
-the directory and the patch once iced picks such a format itself and shares
-its image cache.
+the directory and the patch once iced picks such a format itself.
 
 ## `smithay` 0.7.0, commit `19c16d3` (MIT)
 

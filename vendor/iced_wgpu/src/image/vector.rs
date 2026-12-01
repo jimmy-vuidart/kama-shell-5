@@ -4,11 +4,10 @@ use crate::image::atlas::{self, Atlas};
 
 use resvg::tiny_skia;
 use resvg::usvg;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::fs;
 use std::panic;
 use std::sync::Arc;
-use std::time::Instant;
 
 /// Entry in cache corresponding to an svg handle
 pub enum Svg {
@@ -37,10 +36,8 @@ impl Svg {
 pub struct Cache {
     svgs: FxHashMap<u64, Svg>,
     rasterized: FxHashMap<(u64, u32, u32, ColorFilter), atlas::Entry>,
-    // coquille: when each was last used, the cache being shared by every
-    // surface (see `raster::Cache`).
-    svg_hits: FxHashMap<u64, Instant>,
-    rasterized_hits: FxHashMap<(u64, u32, u32, ColorFilter), Instant>,
+    svg_hits: FxHashSet<u64>,
+    rasterized_hits: FxHashSet<(u64, u32, u32, ColorFilter)>,
     should_trim: bool,
     fontdb: Option<Arc<usvg::fontdb::Database>>,
 }
@@ -120,8 +117,8 @@ impl Cache {
         // as heck. A GPU rasterizer like `pathfinder` may perform better.
         // It would be cool to be able to smooth resize the `svg` example.
         if self.rasterized.contains_key(&key) {
-            let _ = self.svg_hits.insert(id, Instant::now());
-            let _ = self.rasterized_hits.insert(key, Instant::now());
+            let _ = self.svg_hits.insert(id);
+            let _ = self.rasterized_hits.insert(key);
 
             return self.rasterized.get(&key);
         }
@@ -188,8 +185,8 @@ impl Cache {
 
                 log::debug!("allocating {id} {width}x{height}");
 
-                let _ = self.svg_hits.insert(id, Instant::now());
-                let _ = self.rasterized_hits.insert(key, Instant::now());
+                let _ = self.svg_hits.insert(id);
+                let _ = self.rasterized_hits.insert(key);
                 let _ = self.rasterized.insert(key, allocation);
                 self.should_trim = true;
 
@@ -208,12 +205,9 @@ impl Cache {
         let svg_hits = &self.svg_hits;
         let rasterized_hits = &self.rasterized_hits;
 
-        let recent = |used: Option<&Instant>| {
-            used.is_some_and(|used| used.elapsed() < crate::image::KEEP)
-        };
-        self.svgs.retain(|k, _| recent(svg_hits.get(k)));
+        self.svgs.retain(|k, _| svg_hits.contains(k));
         self.rasterized.retain(|k, entry| {
-            let retain = recent(rasterized_hits.get(k));
+            let retain = rasterized_hits.contains(k);
 
             if !retain {
                 atlas.remove(entry);
@@ -221,9 +215,8 @@ impl Cache {
 
             retain
         });
-        let (svgs, rasterized) = (&self.svgs, &self.rasterized);
-        self.svg_hits.retain(|k, _| svgs.contains_key(k));
-        self.rasterized_hits.retain(|k, _| rasterized.contains_key(k));
+        self.svg_hits.clear();
+        self.rasterized_hits.clear();
         self.should_trim = false;
     }
 }

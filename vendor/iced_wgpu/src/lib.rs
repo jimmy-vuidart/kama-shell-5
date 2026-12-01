@@ -90,7 +90,7 @@ pub struct Renderer {
 
     // TODO: Centralize all the image feature handling
     #[cfg(any(feature = "svg", feature = "image"))]
-    image_cache: std::sync::Arc<std::sync::Mutex<image::Cache>>,
+    image_cache: std::cell::RefCell<image::Cache>,
 
     staging_belt: wgpu::util::StagingBelt,
 }
@@ -118,7 +118,7 @@ impl Renderer {
             image: image::State::new(),
 
             #[cfg(any(feature = "svg", feature = "image"))]
-            image_cache: engine.image_cache(),
+            image_cache: std::cell::RefCell::new(engine.create_image_cache()),
 
             // TODO: Resize belt smartly (?)
             // It would be great if the `StagingBelt` API exposed methods
@@ -156,7 +156,7 @@ impl Renderer {
         #[cfg(any(feature = "svg", feature = "image"))]
         {
             self.image.trim();
-            self.image_cache.lock().expect("image cache should be lockable").trim();
+            self.image_cache.borrow_mut().trim();
         }
 
         encoder
@@ -386,7 +386,7 @@ impl Renderer {
                     &self.engine.device,
                     &mut self.staging_belt,
                     encoder,
-                    &mut self.image_cache.lock().expect("image cache should be lockable"),
+                    &mut self.image_cache.borrow_mut(),
                     &layer.images,
                     viewport.projection(),
                     scale_factor,
@@ -709,8 +709,7 @@ impl core::Renderer for Renderer {
     ) {
         #[cfg(feature = "image")]
         self.image_cache
-            .lock()
-            .expect("image cache should be lockable")
+            .get_mut()
             .allocate_image(_handle, _callback);
     }
 }
@@ -793,7 +792,7 @@ impl core::image::Renderer for Renderer {
         &self,
         handle: &Self::Handle,
     ) -> Result<core::image::Allocation, core::image::Error> {
-        self.image_cache.lock().expect("image cache should be lockable").load_image(
+        self.image_cache.borrow_mut().load_image(
             &self.engine.device,
             &self.engine.queue,
             handle,
@@ -801,7 +800,7 @@ impl core::image::Renderer for Renderer {
     }
 
     fn measure_image(&self, handle: &Self::Handle) -> Option<core::Size<u32>> {
-        self.image_cache.lock().expect("image cache should be lockable").measure_image(handle)
+        self.image_cache.borrow_mut().measure_image(handle)
     }
 
     fn draw_image(
@@ -818,7 +817,7 @@ impl core::image::Renderer for Renderer {
 #[cfg(feature = "svg")]
 impl core::svg::Renderer for Renderer {
     fn measure_svg(&self, handle: &core::svg::Handle) -> core::Size<u32> {
-        self.image_cache.lock().expect("image cache should be lockable").measure_svg(handle)
+        self.image_cache.borrow_mut().measure_svg(handle)
     }
 
     fn draw_svg(
