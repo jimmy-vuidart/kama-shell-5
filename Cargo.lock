@@ -1057,6 +1057,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "coquille-win"
+version = "0.1.0"
+dependencies = [
+ "coquille-model",
+ "coquille-theme",
+ "iced",
+ "raw-window-handle",
+ "tracing",
+ "tracing-subscriber",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "core-foundation"
 version = "0.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"

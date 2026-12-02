@@ -13,6 +13,7 @@ members = [
     "crates/files",
     "crates/keyring",
     "crates/polkit",
+    "crates/win",
 ]
 exclude = ["vendor"]
 
