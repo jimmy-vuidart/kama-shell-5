@@ -53,6 +53,7 @@ pub struct Manager {
     elevated_logged: HashSet<u32>,
     dragging: Option<isize>,
     theme: ThemeName,
+    accent: Option<String>,
 }
 
 impl Manager {
@@ -91,6 +92,7 @@ impl Manager {
         let steam = SteamIndex::discover();
         info!(steam_games = steam.len(), "Steam index loaded");
 
+        let (theme, accent) = read_config_appearance();
         let mut mgr = Self {
             config,
             own_pid,
@@ -103,7 +105,8 @@ impl Manager {
             by_id: HashMap::new(),
             elevated_logged: HashSet::new(),
             dragging: None,
-            theme: ThemeName::Dark,
+            theme,
+            accent,
         };
 
         mgr.scan_existing_windows();
@@ -558,7 +561,13 @@ impl Manager {
             })
             .collect();
 
-        let accent = Tokens::new(self.theme.into()).accent.hex();
+        let accent = if self.theme == ThemeName::Gold {
+            Tokens::new(self.theme.into()).accent.hex()
+        } else {
+            self.accent
+                .clone()
+                .unwrap_or_else(|| Tokens::new(self.theme.into()).accent.hex())
+        };
         Snapshot {
             theme: self.theme,
             accent,
@@ -609,9 +618,14 @@ impl Manager {
             Command::SetTheme { theme } => {
                 self.theme = theme;
             }
+            Command::ReloadConfig => {
+                let (theme, accent) = read_config_appearance();
+                info!(?theme, ?accent, "Reloaded appearance from config.toml");
+                self.theme = theme;
+                self.accent = accent;
+            }
             Command::Quit => return true,
             Command::ToggleLauncher
-            | Command::ReloadConfig
             | Command::Screenshot { .. }
             | Command::Lock
             | Command::SetGlass { .. }
@@ -637,4 +651,12 @@ impl Manager {
         // Dropping `appbars` calls `ABM_REMOVE` and `DestroyWindow` for each bar.
         self.appbars.clear();
     }
+}
+
+fn read_config_appearance() -> (ThemeName, Option<String>) {
+    let text = coquille_config::default_path()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .unwrap_or_default();
+    let settings = coquille_config::Settings::parse(&text);
+    (settings.theme(), settings.accent)
 }

@@ -33,6 +33,17 @@ fn load_audio_sinks() -> Task<Message> {
     )
 }
 
+fn ipc_endpoint() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        coquille_ipc::default_endpoint()
+    }
+    #[cfg(not(windows))]
+    {
+        coquille_ipc::socket_from_env()
+    }
+}
+
 /// How the settings screen was started.
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -375,7 +386,7 @@ impl App {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        match coquille_ipc::socket_from_env() {
+        match ipc_endpoint() {
             Some(socket) => compositor::subscription(socket).map(Message::Compositor),
             None => Subscription::none(),
         }
@@ -387,9 +398,9 @@ impl App {
 
     pub fn style(&self, _theme: &iced::Theme) -> iced::theme::Style {
         let palette = self.palette();
-        let connected = self.connected() || coquille_ipc::socket_from_env().is_some();
+        let translucent = !cfg!(windows) && (self.connected() || ipc_endpoint().is_some());
         iced::theme::Style {
-            background_color: view::backdrop(palette, connected),
+            background_color: view::backdrop(palette, translucent),
             text_color: palette.text,
         }
     }

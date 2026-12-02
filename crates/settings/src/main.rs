@@ -18,6 +18,7 @@ use crate::model::Page;
 
 /// What windows of this program are called: the name of its desktop entry,
 /// which gives its title bar a name and an icon.
+#[cfg(target_os = "linux")]
 const APP_ID: &str = "coquille-settings";
 
 /// Les paramètres de coquille : apparence, écrans et dock, mode jeu, système.
@@ -53,6 +54,14 @@ fn main() -> iced::Result {
         page: cli.page,
     };
 
+    #[cfg(target_os = "linux")]
+    let platform_specific = window::settings::PlatformSpecific {
+        application_id: APP_ID.to_owned(),
+        ..Default::default()
+    };
+    #[cfg(not(target_os = "linux"))]
+    let platform_specific = window::settings::PlatformSpecific::default();
+
     let mut application =
         iced::application(move || App::new(options.clone()), App::update, App::view)
             .title("Paramètres")
@@ -64,11 +73,8 @@ fn main() -> iced::Result {
             .window(window::Settings {
                 size: iced::Size::new(900.0, 640.0),
                 min_size: Some(iced::Size::new(720.0, 480.0)),
-                transparent: true,
-                platform_specific: window::settings::PlatformSpecific {
-                    application_id: APP_ID.to_owned(),
-                    ..Default::default()
-                },
+                transparent: !cfg!(windows),
+                platform_specific,
                 ..window::Settings::default()
             });
     for font in style::FIGTREE {

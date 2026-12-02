@@ -631,21 +631,28 @@ impl PactlSinks {
 
 /// Asks `pactl` for the audio outputs. Blocking: never call it on the UI thread.
 pub fn query_audio_sinks() -> PactlSinks {
-    let default_sink = std::process::Command::new("pactl")
-        .args(["-f", "json", "info"])
-        .output()
-        .ok()
-        .and_then(|out| {
-            let info: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
-            info["default_sink_name"].as_str().map(str::to_owned)
-        });
-    let json = std::process::Command::new("pactl")
-        .args(["-f", "json", "list", "sinks"])
-        .output()
-        .ok()
-        .and_then(|out| String::from_utf8(out.stdout).ok())
-        .unwrap_or_default();
-    PactlSinks { json, default_sink }
+    #[cfg(windows)]
+    {
+        PactlSinks::default()
+    }
+    #[cfg(not(windows))]
+    {
+        let default_sink = std::process::Command::new("pactl")
+            .args(["-f", "json", "info"])
+            .output()
+            .ok()
+            .and_then(|out| {
+                let info: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+                info["default_sink_name"].as_str().map(str::to_owned)
+            });
+        let json = std::process::Command::new("pactl")
+            .args(["-f", "json", "list", "sinks"])
+            .output()
+            .ok()
+            .and_then(|out| String::from_utf8(out.stdout).ok())
+            .unwrap_or_default();
+        PactlSinks { json, default_sink }
+    }
 }
 
 /// A group of keyboard shortcuts shown on the shortcuts page.
