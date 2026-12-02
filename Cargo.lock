@@ -1060,10 +1060,13 @@ dependencies = [
 name = "coquille-win"
 version = "0.1.0"
 dependencies = [
+ "coquille-config",
+ "coquille-ipc",
  "coquille-model",
  "coquille-theme",
  "iced",
  "raw-window-handle",
+ "tokio",
  "tracing",
  "tracing-subscriber",
  "windows 0.62.2",

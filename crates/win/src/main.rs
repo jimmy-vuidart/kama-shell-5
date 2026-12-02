@@ -9,6 +9,8 @@ mod steam;
 #[cfg(windows)]
 mod appbar;
 #[cfg(windows)]
+mod ipc_server;
+#[cfg(windows)]
 mod manager;
 #[cfg(windows)]
 mod monitors;
@@ -31,17 +33,18 @@ fn main() {
 #[cfg(windows)]
 mod win_main {
     use crate::appbar;
+    use crate::ipc_server::{IpcServer, WM_IPC_COMMAND};
     use crate::manager::{Config, Manager};
     use crate::monitors::enable_per_monitor_dpi_v2;
     use std::cell::RefCell;
     use std::fs::{self, OpenOptions};
-    use std::path::PathBuf;
     use std::time::{Duration, Instant};
     use tracing::{info, warn};
     use tracing_subscriber::EnvFilter;
     use tracing_subscriber::layer::SubscriberExt;
     use tracing_subscriber::util::SubscriberInitExt;
     use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey,
@@ -74,6 +77,19 @@ mod win_main {
         );
 
         let mgr = Manager::new(args.config)?;
+        let initial_snapshot = mgr.snapshot();
+        // SAFETY: `GetCurrentThreadId` has no preconditions.
+        #[allow(unsafe_code)]
+        let ui_thread_id = unsafe { GetCurrentThreadId() };
+        let ipc = coquille_ipc::default_endpoint().and_then(|pipe| {
+            match IpcServer::start(pipe, initial_snapshot, ui_thread_id) {
+                Ok(server) => Some(server),
+                Err(err) => {
+                    warn!(error = %err, "IPC server disabled");
+                    None
+                }
+            }
+        });
         MANAGER.with(|cell| *cell.borrow_mut() = Some(mgr));
 
         // Register emergency exit hotkey: Ctrl+Alt+Shift+Escape.
@@ -124,6 +140,26 @@ mod win_main {
                     info!("Emergency exit hotkey pressed");
                     unsafe { PostQuitMessage(0) };
                 }
+                WM_IPC_COMMAND => {
+                    if let Some(ipc) = ipc.as_ref() {
+                        let cmds = ipc.drain_commands();
+                        let mut quit = false;
+                        MANAGER.with(|cell| {
+                            if let Some(mgr) = cell.borrow_mut().as_mut() {
+                                for cmd in cmds {
+                                    if mgr.handle_command(cmd) {
+                                        quit = true;
+                                        break;
+                                    }
+                                }
+                            }
+                        });
+                        if quit {
+                            info!("Quit requested over IPC");
+                            unsafe { PostQuitMessage(0) };
+                        }
+                    }
+                }
                 WM_TIMER if deadline.is_some_and(|t| Instant::now() >= t) => {
                     info!("--exit-after timer elapsed");
                     unsafe { PostQuitMessage(0) };
@@ -139,6 +175,14 @@ mod win_main {
                 MANAGER.with(|cell| {
                     if let Some(mgr) = cell.borrow_mut().as_mut() {
                         mgr.handle_appbar_events(bar_events);
+                    }
+                });
+            }
+
+            if let Some(ipc) = ipc.as_ref() {
+                MANAGER.with(|cell| {
+                    if let Some(mgr) = cell.borrow().as_ref() {
+                        ipc.publish(mgr.snapshot());
                     }
                 });
             }
@@ -224,9 +268,7 @@ mod win_main {
         let filter = EnvFilter::try_from_default_env()
             .unwrap_or_else(|_| EnvFilter::new("info,coquille_win=debug"));
 
-        let log_path = std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .map(|p| p.join("coquille").join("win.log"));
+        let log_path = coquille_config::paths::state_dir().map(|p| p.join("win.log"));
 
         if let Some(path) = log_path
             && let Some(parent) = path.parent()

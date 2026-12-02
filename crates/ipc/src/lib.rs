@@ -275,6 +275,9 @@ pub fn decode<T: DeserializeOwned>(line: &str) -> Result<T, DecodeError> {
     Ok(serde_json::from_str(line.trim())?)
 }
 
+/// Default Windows named pipe path used by `coquille-win`.
+pub const WINDOWS_PIPE_NAME: &str = r"\\.\pipe\coquille";
+
 /// Where a compositor listens, given its Wayland display.
 pub fn socket_path(runtime_dir: &Path, wayland_display: &str) -> PathBuf {
     runtime_dir.join(format!("coquille-{wayland_display}.sock"))
@@ -283,6 +286,24 @@ pub fn socket_path(runtime_dir: &Path, wayland_display: &str) -> PathBuf {
 /// The socket of the compositor this program runs in, if it is coquille.
 pub fn socket_from_env() -> Option<PathBuf> {
     std::env::var_os(SOCKET_ENV).map(PathBuf::from)
+}
+
+/// Default IPC endpoint for the current platform: `$COQUILLE_SOCKET` if set,
+/// otherwise the Windows named pipe on Windows or `$XDG_RUNTIME_DIR/coquille-$WAYLAND_DISPLAY.sock` on Unix.
+pub fn default_endpoint() -> Option<PathBuf> {
+    if let Some(path) = socket_from_env() {
+        return Some(path);
+    }
+    #[cfg(windows)]
+    {
+        Some(PathBuf::from(WINDOWS_PIPE_NAME))
+    }
+    #[cfg(not(windows))]
+    {
+        let runtime = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?);
+        let display = std::env::var("WAYLAND_DISPLAY").ok()?;
+        Some(socket_path(&runtime, &display))
+    }
 }
 
 /// Turns what arrives on a socket, in pieces of any size, into lines.

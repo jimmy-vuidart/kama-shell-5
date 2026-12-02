@@ -4,7 +4,7 @@
 #![cfg(windows)]
 
 use std::path::PathBuf;
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
 };
@@ -17,11 +17,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetCursorPos,
     GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowRect, GetWindowTextLengthW,
     GetWindowTextW, GetWindowThreadProcessId, HWND_TOP, IsHungAppWindow, IsIconic, IsWindow,
-    IsWindowVisible, IsZoomed, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SWP_ASYNCWINDOWPOS,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos, ShowWindowAsync,
-    WINDOW_EX_STYLE, WINDOW_STYLE, WS_CAPTION, WS_CHILD, WS_DISABLED, WS_EX_APPWINDOW,
-    WS_EX_DLGMODALFRAME, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_MAXIMIZEBOX, WS_POPUP,
-    WS_THICKFRAME,
+    IsWindowVisible, IsZoomed, PostMessageW, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
+    SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
+    SetWindowPos, ShowWindowAsync, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WS_CAPTION, WS_CHILD,
+    WS_DISABLED, WS_EX_APPWINDOW, WS_EX_DLGMODALFRAME, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_MAXIMIZEBOX, WS_POPUP, WS_THICKFRAME,
 };
 use windows::core::{BOOL, PWSTR};
 
@@ -302,6 +302,33 @@ pub fn apply_minimized(hwnd: HWND) {
 pub fn restore_window(hwnd: HWND) {
     if is_valid_window(hwnd) && !is_hung(hwnd) && (is_zoomed(hwnd) || is_iconic(hwnd)) {
         show_async(hwnd, SW_RESTORE);
+    }
+}
+
+/// Gives input focus to `hwnd` (restoring it first if minimized).
+pub fn focus_window(hwnd: HWND) {
+    if !is_valid_window(hwnd) || is_hung(hwnd) {
+        return;
+    }
+    if is_iconic(hwnd) {
+        show_async(hwnd, SW_RESTORE);
+    }
+    // SAFETY: `SetForegroundWindow` is safe on any valid HWND.
+    #[allow(unsafe_code)]
+    unsafe {
+        let _ = SetForegroundWindow(hwnd);
+    }
+}
+
+/// Politely asks `hwnd` to close via `WM_CLOSE` (never kills the process).
+pub fn close_window_politely(hwnd: HWND) {
+    if !is_valid_window(hwnd) {
+        return;
+    }
+    // SAFETY: `PostMessageW` is non-blocking and safe on any valid HWND.
+    #[allow(unsafe_code)]
+    unsafe {
+        let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
     }
 }
 

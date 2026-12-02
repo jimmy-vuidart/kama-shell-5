@@ -1,14 +1,13 @@
 //! The link to the coquille compositor: its state comes in, commands go
 //! out. When the compositor is not there (yet), the program keeps trying.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use coquille_ipc::{Command, Event, decode, encode};
 use iced::Subscription;
 use iced::futures::{SinkExt, Stream};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::UnixStream;
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tracing::{debug, warn};
 
@@ -27,13 +26,23 @@ pub fn subscription(socket: PathBuf) -> Subscription<Update> {
     Subscription::run_with(socket, |socket| link(socket.clone()))
 }
 
+#[cfg(unix)]
+async fn connect(socket: &Path) -> std::io::Result<impl AsyncRead + AsyncWrite> {
+    tokio::net::UnixStream::connect(socket).await
+}
+
+#[cfg(windows)]
+async fn connect(socket: &Path) -> std::io::Result<impl AsyncRead + AsyncWrite> {
+    tokio::net::windows::named_pipe::ClientOptions::new().open(socket)
+}
+
 fn link(socket: PathBuf) -> impl Stream<Item = Update> {
     iced::stream::channel(64, async move |mut output| {
         loop {
-            match UnixStream::connect(&socket).await {
+            match connect(&socket).await {
                 Ok(stream) => {
                     debug!(socket = %socket.display(), "connected to the compositor");
-                    let (reader, mut writer) = stream.into_split();
+                    let (reader, mut writer) = tokio::io::split(stream);
                     let (sender, mut commands) = unbounded_channel::<Command>();
                     let _ = output.send(Update::Connected(sender)).await;
                     let mut lines = BufReader::new(reader).lines();

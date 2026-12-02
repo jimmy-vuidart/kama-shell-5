@@ -9,11 +9,13 @@ use crate::monitors::{
 use crate::steam::SteamIndex;
 use crate::win32::{
     FilterResult, WindowMeta, apply_floating_position, apply_maximized, apply_minimized,
-    cursor_pos, enum_top_level_windows, foreground_window, inspect_window,
-    is_borderless_fullscreen, is_iconic, is_valid_window, is_zoomed, raise_no_activate,
-    restore_window, window_title,
+    close_window_politely, cursor_pos, enum_top_level_windows, focus_window, foreground_window,
+    inspect_window, is_borderless_fullscreen, is_iconic, is_valid_window, is_zoomed,
+    raise_no_activate, restore_window, window_title,
 };
-use coquille_model::{AppKey, Desk, Metrics, OpenRequest, OutputId, WindowId};
+use coquille_ipc::{Command, Screen as IpcScreen, Snapshot, ThemeName, Window as IpcWindow};
+use coquille_model::{AppKey, Desk, Metrics, OpenRequest, OutputId, OutputRole, Scale, WindowId};
+use coquille_theme::Tokens;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 use tracing::{debug, info, warn};
@@ -50,6 +52,7 @@ pub struct Manager {
     by_id: HashMap<WindowId, isize>,
     elevated_logged: HashSet<u32>,
     dragging: Option<isize>,
+    theme: ThemeName,
 }
 
 impl Manager {
@@ -100,6 +103,7 @@ impl Manager {
             by_id: HashMap::new(),
             elevated_logged: HashSet::new(),
             dragging: None,
+            theme: ThemeName::Dark,
         };
 
         mgr.scan_existing_windows();
@@ -502,6 +506,124 @@ impl Manager {
                 raise_no_activate(HWND(raw_hwnd as *mut _));
             }
         }
+    }
+
+    /// Builds the full `coquille_ipc::Snapshot` representing the current `Desk` state.
+    pub fn snapshot(&self) -> Snapshot {
+        let screens = self
+            .monitors
+            .iter()
+            .map(|m| {
+                let logical = m.logical_size();
+                let anchored = self
+                    .desk
+                    .screen(m.id)
+                    .is_some_and(|s| s.anchored().is_some());
+                IpcScreen {
+                    name: m.device_name.clone(),
+                    role: m.role,
+                    x: (m.monitor_rect.left as f64 / m.scale).round() as i32,
+                    y: (m.monitor_rect.top as f64 / m.scale).round() as i32,
+                    width: logical.w,
+                    height: logical.h,
+                    anchored,
+                    scale: Scale::new(m.scale),
+                    pixel_width: m.monitor_rect.right - m.monitor_rect.left,
+                    pixel_height: m.monitor_rect.bottom - m.monitor_rect.top,
+                }
+            })
+            .collect();
+
+        let arrangement = self.desk.arrangement();
+        let focused = self.desk.focused();
+        let windows = self
+            .desk
+            .recent_windows()
+            .filter_map(|id| {
+                let rec = self.desk.window(id)?;
+                let geom = arrangement.iter().find(|g| g.id == id)?;
+                let screen = self.desk.screen(geom.output)?.role();
+                Some(IpcWindow {
+                    id: id.0,
+                    app: rec
+                        .app
+                        .as_ref()
+                        .map(|a| a.as_str().to_owned())
+                        .unwrap_or_default(),
+                    title: rec.title.clone(),
+                    screen,
+                    active: focused == Some(id),
+                    minimized: geom.minimized,
+                })
+            })
+            .collect();
+
+        let accent = Tokens::new(self.theme.into()).accent.hex();
+        Snapshot {
+            theme: self.theme,
+            accent,
+            simulated: false,
+            screens,
+            windows,
+            x11_scale: Scale::ONE,
+            touchpad: false,
+        }
+    }
+
+    /// Executes an incoming IPC command. Returns `true` when `Command::Quit` was requested.
+    pub fn handle_command(&mut self, command: Command) -> bool {
+        debug!(?command, "Handling IPC command");
+        match command {
+            Command::Activate { window } => {
+                let id = WindowId(window);
+                if self.desk.bring(id).is_ok() {
+                    self.apply_arrangement();
+                    if let Some(&raw_hwnd) = self.by_id.get(&id) {
+                        focus_window(HWND(raw_hwnd as *mut _));
+                    }
+                }
+            }
+            Command::Close { window } => {
+                if let Some(&raw_hwnd) = self.by_id.get(&WindowId(window)) {
+                    close_window_politely(HWND(raw_hwnd as *mut _));
+                }
+            }
+            Command::Minimize { window } => {
+                if self.desk.minimize(WindowId(window)).is_ok() {
+                    self.apply_arrangement();
+                }
+            }
+            Command::MoveToScreen { window, screen } => {
+                if let Some(target) = self.output_for_role(screen)
+                    && self.desk.move_to_screen(WindowId(window), target).is_ok()
+                {
+                    self.apply_arrangement();
+                }
+            }
+            Command::OpenOn { apps, screen } => {
+                if let Some(target) = self.output_for_role(screen) {
+                    let keys = apps.into_iter().map(AppKey::new).collect();
+                    let _ = self.desk.open_next_on(keys, target);
+                }
+            }
+            Command::SetTheme { theme } => {
+                self.theme = theme;
+            }
+            Command::Quit => return true,
+            Command::ToggleLauncher
+            | Command::ReloadConfig
+            | Command::Screenshot { .. }
+            | Command::Lock
+            | Command::SetGlass { .. }
+            | Command::StartFileDrag { .. } => {
+                debug!(?command, "Command not yet implemented in coquille-win PoC");
+            }
+        }
+        false
+    }
+
+    fn output_for_role(&self, role: OutputRole) -> Option<OutputId> {
+        self.monitors.iter().find(|m| m.role == role).map(|m| m.id)
     }
 
     /// Clean shutdown: optionally restores windows and unregisters all AppBars.

@@ -15,8 +15,11 @@ name = "coquille-win-glass"
 path = "src/bin/glass_poc.rs"
 
 [target.'cfg(windows)'.dependencies]
+coquille-config.workspace = true
+coquille-ipc.workspace = true
 coquille-model.workspace = true
 coquille-theme.workspace = true
+tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 iced = { version = "0.14", default-features = false, features = ["wgpu", "crisp", "web-colors", "tokio", "advanced"] }
