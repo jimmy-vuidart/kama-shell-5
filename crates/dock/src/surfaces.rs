@@ -321,8 +321,12 @@ mod platform {
         let work_h = ((mon.work_rect.bottom - mon.work_rect.top) as f32 / s).max(100.0);
 
         let (pos, size, level, round) = match spec.role {
-            SurfaceRole::SideBar { side, width, .. } => {
-                let w = width as f32;
+            SurfaceRole::SideBar {
+                side, exclusive, ..
+            } => {
+                // On Windows, the AppBar window is strictly the bar's exclusive width
+                // (no 240px Wayland click-through tooltip lane).
+                let w = exclusive.max(1) as f32;
                 let x = match side {
                     Side::Left => work_x,
                     Side::Right => work_x + work_w - w,
@@ -499,8 +503,10 @@ mod platform {
         apply_acrylic(hwnd, dark);
 
         match role {
-            SurfaceRole::SideBar { side, width, .. } => {
-                register_appbar(id, hwnd, side, width, monitor_rect, scale);
+            SurfaceRole::SideBar {
+                side, exclusive, ..
+            } => {
+                register_appbar(id, hwnd, side, exclusive.max(1) as u32, monitor_rect, scale);
             }
             SurfaceRole::Home => {
                 // SAFETY: `hwnd` is a live window owned by this thread.
