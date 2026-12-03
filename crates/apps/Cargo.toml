@@ -8,8 +8,10 @@ publish.workspace = true
 
 [dependencies]
 coquille-theme.workspace = true
-freedesktop-icons = "0.4"
 tracing.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+freedesktop-icons = "0.4"
 
 [lints]
 workspace = true

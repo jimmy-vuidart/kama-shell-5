@@ -23,10 +23,24 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 iced.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
 iced_layershell = "0.19.1"
 system-tray = { version = "0.8.9", default-features = false, features = ["data"] }
 zbus = { version = "5", default-features = false, features = ["tokio"] }
 x11rb = { version = "0.13", features = ["composite", "damage"] }
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [lints]
 workspace = true

@@ -10,11 +10,14 @@ pub mod compositor;
 pub mod foundry;
 pub mod installed;
 pub mod mock;
+#[cfg(target_os = "linux")]
 pub mod notify;
 pub mod services;
 pub mod syncthing;
 pub mod tasks;
+#[cfg(target_os = "linux")]
 pub mod tray;
+#[cfg(target_os = "linux")]
 pub mod xembed;
 
 use tokio::sync::mpsc::UnboundedSender;
@@ -99,6 +102,7 @@ pub struct Audio {
 
 /// What a backend tells the dock.
 #[derive(Debug, Clone)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub enum Update {
     /// The backend is ready to take requests.
     Link(Backend, UnboundedSender<Request>),

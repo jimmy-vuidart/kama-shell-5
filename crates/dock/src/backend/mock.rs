@@ -158,6 +158,13 @@ pub fn unread(favorites: &[String]) -> Vec<(String, u32)> {
 }
 
 /// Simulated system tray items for trying the tray without running applications.
+#[cfg(not(target_os = "linux"))]
+pub fn tray() -> Vec<crate::model::tray::TrayItem> {
+    Vec::new()
+}
+
+/// Simulated system tray items for trying the tray without running applications.
+#[cfg(target_os = "linux")]
 pub fn tray() -> Vec<crate::model::tray::TrayItem> {
     use crate::model::tray::TrayItem;
     use system_tray::menu::{MenuItem, MenuType, TrayMenu};

@@ -1,10 +1,17 @@
 //! The system tray: applications showing their state, tooltips, and
 //! menus through the StatusNotifierItem (SNI) and DBusMenu protocols.
 
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+
 use std::path::{Path, PathBuf};
 
+#[cfg(target_os = "linux")]
 use system_tray::item::{IconPixmap, StatusNotifierItem};
+#[cfg(target_os = "linux")]
 use system_tray::menu::TrayMenu;
+
+#[cfg(not(target_os = "linux"))]
+pub type TrayMenu = ();
 
 /// An icon image ready to be drawn by iced, with RGBA pixels.
 #[derive(Clone, PartialEq, Eq)]
@@ -25,6 +32,7 @@ impl std::fmt::Debug for TrayPixmap {
 }
 
 /// Converts the network-byte-order ARGB32 pixmap from the SNI spec to RGBA8.
+#[cfg(target_os = "linux")]
 pub fn parse_pixmap(pixmap: &IconPixmap) -> Option<TrayPixmap> {
     if pixmap.width <= 0 || pixmap.height <= 0 {
         return None;
@@ -94,6 +102,7 @@ pub fn find_in_theme_path(dir: &Path, name: &str) -> Option<PathBuf> {
 
 /// Selects the best pixmap for our tray icon size (16px).
 /// Prefers sizes closest to 16px, or the smallest one >= 16px.
+#[cfg(target_os = "linux")]
 pub fn select_best_pixmap(pixmaps: &[IconPixmap]) -> Option<TrayPixmap> {
     if pixmaps.is_empty() {
         return None;
@@ -149,6 +158,7 @@ impl PartialEq for TrayItem {
     }
 }
 
+#[cfg(target_os = "linux")]
 impl TrayItem {
     pub fn from_sni(address: String, sni: &StatusNotifierItem, menu: Option<TrayMenu>) -> Self {
         let id = sni.id.clone();
@@ -209,6 +219,7 @@ pub fn x11_window(address: &str) -> Option<u32> {
     address.strip_prefix(X11_PREFIX)?.parse().ok()
 }
 
+#[cfg(target_os = "linux")]
 impl TrayItem {
     /// An icon of the X11 tray (Wine, Proton): it draws its own menu. Wine
     /// names none of its icons, and they all belong to `explorer.exe`: no
