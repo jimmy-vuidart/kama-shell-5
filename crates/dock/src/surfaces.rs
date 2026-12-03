@@ -250,6 +250,7 @@ mod platform {
     use windows::Win32::Graphics::Gdi::{
         EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW,
     };
+    use windows::Win32::System::Console::SetConsoleCtrlHandler;
     use windows::Win32::UI::Controls::MARGINS;
     use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
     use windows::Win32::UI::Shell::{
@@ -257,8 +258,10 @@ mod platform {
         SHAppBarMessage,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        GWL_STYLE, GetWindowLongW, HWND_BOTTOM, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-        SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongW, SetWindowPos, WM_APP, WS_SYSMENU,
+        GWL_EXSTYLE, GWL_STYLE, GetWindowLongW, HWND_BOTTOM, HWND_TOPMOST, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongW, SetWindowPos, WM_APP,
+        WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        WS_POPUP, WS_SYSMENU, WS_VISIBLE,
     };
     use windows::core::BOOL;
 
@@ -409,21 +412,28 @@ mod platform {
         let role = spec.role;
         let mon_rect = mon.monitor_rect;
         let mon_scale = mon.scale;
-        let setup = open_task.then(move |opened_id| {
-            window::run(opened_id, move |w| {
-                configure_win32_surface(opened_id, w, role, mon_rect, mon_scale, dark)
+        let setup = open_task
+            .then(move |opened_id| {
+                window::run(opened_id, move |w| {
+                    configure_win32_surface(opened_id, w, role, mon_rect, mon_scale, dark)
+                })
+                .then(move |placed| {
+                    if let Some((raw_hwnd, rc)) = placed {
+                        // Re-assert exact AppBar rect after Explorer's async SPI_SETWORKAREA
+                        // settles, so the bar stays locked inside its reserved band.
+                        Task::perform(
+                            async move {
+                                tokio::time::sleep(std::time::Duration::from_millis(180)).await;
+                                force_window_rect(HWND(raw_hwnd as *mut c_void), rc);
+                            },
+                            |()| (),
+                        )
+                    } else {
+                        Task::none()
+                    }
+                })
             })
-            .then(move |placed| {
-                if let Some((x, y, w, h)) = placed {
-                    Task::batch([
-                        window::move_to(opened_id, Point::new(x, y)),
-                        window::resize(opened_id, Size::new(w, h)),
-                    ])
-                } else {
-                    Task::none()
-                }
-            })
-        });
+            .discard();
         (id, setup)
     }
 
@@ -503,7 +513,8 @@ mod platform {
         monitor_rect: RECT,
         scale: f64,
         dark: bool,
-    ) -> Option<(f32, f32, f32, f32)> {
+    ) -> Option<(isize, RECT)> {
+        install_ctrl_handler_once();
         let Some(hwnd) = hwnd_of(win) else {
             warn!("Could not obtain Win32 HWND for dock surface");
             return None;
@@ -532,6 +543,40 @@ mod platform {
             }
             _ => None,
         }
+    }
+
+    fn force_window_rect(hwnd: HWND, rc: RECT) {
+        // SAFETY: `SetWindowPos` with `SWP_NOACTIVATE` repositions our own AppBar HWND.
+        #[allow(unsafe_code)]
+        unsafe {
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                rc.left,
+                rc.top,
+                rc.right - rc.left,
+                rc.bottom - rc.top,
+                SWP_NOACTIVATE,
+            );
+        }
+    }
+
+    fn install_ctrl_handler_once() {
+        use std::sync::Once;
+        static ONCE: Once = Once::new();
+        ONCE.call_once(|| {
+            // SAFETY: Registers a standard Win32 console Ctrl-C handler to unregister AppBars.
+            #[allow(unsafe_code)]
+            unsafe {
+                let _ = SetConsoleCtrlHandler(Some(ctrl_handler), true);
+            }
+        });
+    }
+
+    #[allow(unsafe_code)]
+    unsafe extern "system" fn ctrl_handler(_ctrl_type: u32) -> BOOL {
+        cleanup_all();
+        BOOL(0)
     }
 
     fn apply_acrylic(hwnd: HWND, dark: bool) {
@@ -583,12 +628,24 @@ mod platform {
         width: u32,
         monitor_rect: RECT,
         scale: f64,
-    ) -> Option<(f32, f32, f32, f32)> {
+    ) -> Option<(isize, RECT)> {
         let edge = match side {
             Side::Left => ABE_LEFT,
             Side::Right => ABE_RIGHT,
         };
         let width_px = (f64::from(width) * scale).round() as i32;
+
+        // Convert the winit window to a pure popup tool window so Windows/Explorer
+        // never shifts it out of the AppBar band when `rcWork` updates.
+        // SAFETY: `hwnd` is our own live window on the UI thread.
+        #[allow(unsafe_code)]
+        unsafe {
+            let popup_style = (WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS).0 as i32;
+            let _ = SetWindowLongW(hwnd, GWL_STYLE, popup_style);
+            let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+            let new_ex = ex | WS_EX_TOOLWINDOW.0 | WS_EX_TOPMOST.0 | WS_EX_NOACTIVATE.0;
+            let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, new_ex as i32);
+        }
 
         let mut abd = APPBARDATA {
             cbSize: std::mem::size_of::<APPBARDATA>() as u32,
@@ -620,7 +677,7 @@ mod platform {
                 abd.rc.top,
                 abd.rc.right - abd.rc.left,
                 abd.rc.bottom - abd.rc.top,
-                SWP_NOACTIVATE,
+                SWP_NOACTIVATE | SWP_FRAMECHANGED,
             );
         }
 
@@ -633,13 +690,7 @@ mod platform {
             rc = ?(abd.rc.left, abd.rc.top, abd.rc.right, abd.rc.bottom),
             "Registered iced dock AppBar"
         );
-        let s = scale as f32;
-        Some((
-            abd.rc.left as f32 / s,
-            abd.rc.top as f32 / s,
-            ((abd.rc.right - abd.rc.left) as f32 / s).max(1.0),
-            ((abd.rc.bottom - abd.rc.top) as f32 / s).max(1.0),
-        ))
+        Some((hwnd.0 as isize, abd.rc))
     }
 
     fn unregister_appbar(hwnd: HWND) {
