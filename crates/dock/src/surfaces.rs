@@ -409,13 +409,21 @@ mod platform {
         let role = spec.role;
         let mon_rect = mon.monitor_rect;
         let mon_scale = mon.scale;
-        let setup = open_task
-            .then(move |opened_id| {
-                window::run(opened_id, move |w| {
-                    configure_win32_surface(opened_id, w, role, mon_rect, mon_scale, dark);
-                })
+        let setup = open_task.then(move |opened_id| {
+            window::run(opened_id, move |w| {
+                configure_win32_surface(opened_id, w, role, mon_rect, mon_scale, dark)
             })
-            .discard();
+            .then(move |placed| {
+                if let Some((x, y, w, h)) = placed {
+                    Task::batch([
+                        window::move_to(opened_id, Point::new(x, y)),
+                        window::resize(opened_id, Size::new(w, h)),
+                    ])
+                } else {
+                    Task::none()
+                }
+            })
+        });
         (id, setup)
     }
 
@@ -495,19 +503,17 @@ mod platform {
         monitor_rect: RECT,
         scale: f64,
         dark: bool,
-    ) {
+    ) -> Option<(f32, f32, f32, f32)> {
         let Some(hwnd) = hwnd_of(win) else {
             warn!("Could not obtain Win32 HWND for dock surface");
-            return;
+            return None;
         };
         apply_acrylic(hwnd, dark);
 
         match role {
             SurfaceRole::SideBar {
                 side, exclusive, ..
-            } => {
-                register_appbar(id, hwnd, side, exclusive.max(1) as u32, monitor_rect, scale);
-            }
+            } => register_appbar(id, hwnd, side, exclusive.max(1) as u32, monitor_rect, scale),
             SurfaceRole::Home => {
                 // SAFETY: `hwnd` is a live window owned by this thread.
                 #[allow(unsafe_code)]
@@ -522,8 +528,9 @@ mod platform {
                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
                     );
                 }
+                None
             }
-            _ => {}
+            _ => None,
         }
     }
 
@@ -576,7 +583,7 @@ mod platform {
         width: u32,
         monitor_rect: RECT,
         scale: f64,
-    ) {
+    ) -> Option<(f32, f32, f32, f32)> {
         let edge = match side {
             Side::Left => ABE_LEFT,
             Side::Right => ABE_RIGHT,
@@ -597,7 +604,7 @@ mod platform {
         unsafe {
             if SHAppBarMessage(ABM_NEW, &mut abd) == 0 {
                 warn!(hwnd = ?hwnd.0, "SHAppBarMessage(ABM_NEW) returned 0");
-                return;
+                return None;
             }
             SHAppBarMessage(ABM_QUERYPOS, &mut abd);
             if edge == ABE_LEFT {
@@ -620,7 +627,19 @@ mod platform {
         if let Ok(mut map) = APPBARS.lock() {
             map.insert(id, hwnd.0 as isize);
         }
-        info!(hwnd = ?hwnd.0, ?side, width_px, "Registered iced dock AppBar");
+        info!(
+            hwnd = ?hwnd.0,
+            ?side,
+            rc = ?(abd.rc.left, abd.rc.top, abd.rc.right, abd.rc.bottom),
+            "Registered iced dock AppBar"
+        );
+        let s = scale as f32;
+        Some((
+            abd.rc.left as f32 / s,
+            abd.rc.top as f32 / s,
+            ((abd.rc.right - abd.rc.left) as f32 / s).max(1.0),
+            ((abd.rc.bottom - abd.rc.top) as f32 / s).max(1.0),
+        ))
     }
 
     fn unregister_appbar(hwnd: HWND) {
