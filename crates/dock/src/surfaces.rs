@@ -244,7 +244,7 @@ mod platform {
     use tracing::{debug, info, warn};
     use windows::Win32::Foundation::{HWND, LPARAM, RECT};
     use windows::Win32::Graphics::Dwm::{
-        DWM_SYSTEMBACKDROP_TYPE, DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE,
+        DWM_SYSTEMBACKDROP_TYPE, DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE,
         DWMWA_USE_IMMERSIVE_DARK_MODE, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
     };
     use windows::Win32::Graphics::Gdi::{
@@ -457,7 +457,7 @@ mod platform {
             .then(move |opened_id| {
                 window::run(opened_id, move |w| {
                     if let Some(hwnd) = hwnd_of(w) {
-                        apply_acrylic(hwnd, dark);
+                        apply_backdrop(hwnd, dark, true);
                     }
                 })
             })
@@ -519,7 +519,12 @@ mod platform {
             warn!("Could not obtain Win32 HWND for dock surface");
             return None;
         };
-        apply_acrylic(hwnd, dark);
+        // DWM Acrylic blurs the entire HWND rectangle, even where iced draws alpha=0.
+        // Apply Acrylic to surfaces that fill their window (`SideBar`, `Home`, `Launcher`,
+        // `Osd`), and keep `Controls` / `Toasts` as pure transparent DirectComposition
+        // overlays so they do not blur the whole desktop behind a small popover card.
+        let use_acrylic = !matches!(role, SurfaceRole::Controls | SurfaceRole::Toasts { .. });
+        apply_backdrop(hwnd, dark, use_acrylic);
 
         match role {
             SurfaceRole::SideBar {
@@ -579,7 +584,7 @@ mod platform {
         BOOL(0)
     }
 
-    fn apply_acrylic(hwnd: HWND, dark: bool) {
+    fn apply_backdrop(hwnd: HWND, dark: bool, acrylic: bool) {
         let margins = MARGINS {
             cxLeftWidth: -1,
             cxRightWidth: -1,
@@ -587,7 +592,11 @@ mod platform {
             cyBottomHeight: -1,
         };
         let dark_val: i32 = i32::from(dark);
-        let backdrop: DWM_SYSTEMBACKDROP_TYPE = DWMSBT_TRANSIENTWINDOW;
+        let backdrop: DWM_SYSTEMBACKDROP_TYPE = if acrylic {
+            DWMSBT_TRANSIENTWINDOW
+        } else {
+            DWMSBT_NONE
+        };
 
         // SAFETY: `hwnd` is a live window on the UI thread; attribute pointers match documented sizes.
         #[allow(unsafe_code)]
