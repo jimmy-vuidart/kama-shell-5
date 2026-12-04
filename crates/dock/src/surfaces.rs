@@ -258,7 +258,7 @@ mod platform {
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         GWL_EXSTYLE, GWL_STYLE, GetWindowLongW, HWND_BOTTOM, HWND_TOPMOST, SW_SHOW,
-        SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+        SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
         SetWindowLongW, SetWindowPos, ShowWindow, WM_APP, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
         WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
     };
@@ -620,23 +620,14 @@ mod platform {
         // SAFETY: `hwnd` is a live window on the UI thread; attribute pointers match documented sizes.
         #[allow(unsafe_code)]
         unsafe {
-            // Pure borderless popup tool window: no WS_CAPTION / WS_THICKFRAME / WS_SYSMENU,
-            // and no DwmExtendFrameIntoClientArea (which triggers a white DWM caption strip
-            // on WS_POPUP windows); DirectComposition handles per-pixel alpha natively.
-            let was_visible = (GetWindowLongW(hwnd, GWL_STYLE) as u32) & WS_VISIBLE.0;
-            let popup_style = (WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS).0 | was_visible;
-            let _ = SetWindowLongW(hwnd, GWL_STYLE, popup_style as i32);
+            // Leave winit's GWL_STYLE intact so its WM_NCCALCSIZE handler keeps the window
+            // truly frameless (overwriting GWL_STYLE with WS_POPUP after CreateWindowExW
+            // leaves a white non-client top strip). Only add WS_EX_TOOLWINDOW and disable
+            // DWM open/close transitions.
             let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-            let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, (ex | WS_EX_TOOLWINDOW.0) as i32);
-            let _ = SetWindowPos(
-                hwnd,
-                None,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-            );
+            if ex & WS_EX_TOOLWINDOW.0 == 0 {
+                let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, (ex | WS_EX_TOOLWINDOW.0) as i32);
+            }
             let _ = DwmSetWindowAttribute(
                 hwnd,
                 DWMWA_TRANSITIONS_FORCEDISABLED,
