@@ -245,7 +245,8 @@ mod platform {
     use windows::Win32::Foundation::{HWND, LPARAM, RECT};
     use windows::Win32::Graphics::Dwm::{
         DWM_SYSTEMBACKDROP_TYPE, DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE,
-        DWMWA_USE_IMMERSIVE_DARK_MODE, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
+        DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_USE_IMMERSIVE_DARK_MODE,
+        DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
     };
     use windows::Win32::Graphics::Gdi::{
         EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW,
@@ -258,10 +259,10 @@ mod platform {
         SHAppBarMessage,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GWL_STYLE, GetWindowLongW, HWND_BOTTOM, HWND_TOPMOST, SWP_FRAMECHANGED,
-        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongW, SetWindowPos, WM_APP,
-        WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-        WS_POPUP, WS_SYSMENU, WS_VISIBLE,
+        GWL_EXSTYLE, GWL_STYLE, GetWindowLongW, HWND_BOTTOM, HWND_TOPMOST, SW_SHOW,
+        SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+        SetWindowLongW, SetWindowPos, ShowWindow, WM_APP, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_SYSMENU, WS_VISIBLE,
     };
     use windows::core::BOOL;
 
@@ -395,6 +396,7 @@ mod platform {
         let settings = window::Settings {
             size,
             position: window::Position::Specific(pos),
+            visible: false,
             decorations: false,
             transparent: true,
             resizable: false,
@@ -440,6 +442,7 @@ mod platform {
     pub fn open_popup(spec: PopupSpec, dark: bool) -> (window::Id, Task<Message>) {
         let settings = window::Settings {
             size: Size::new(spec.size.0 as f32, spec.size.1 as f32),
+            visible: false,
             decorations: false,
             transparent: true,
             resizable: false,
@@ -458,6 +461,7 @@ mod platform {
                 window::run(opened_id, move |w| {
                     if let Some(hwnd) = hwnd_of(w) {
                         apply_backdrop(hwnd, dark, true);
+                        show_window(hwnd, true);
                     }
                 })
             })
@@ -529,7 +533,12 @@ mod platform {
         match role {
             SurfaceRole::SideBar {
                 side, exclusive, ..
-            } => register_appbar(id, hwnd, side, exclusive.max(1) as u32, monitor_rect, scale),
+            } => {
+                let placed =
+                    register_appbar(id, hwnd, side, exclusive.max(1) as u32, monitor_rect, scale);
+                show_window(hwnd, false);
+                placed
+            }
             SurfaceRole::Home => {
                 // SAFETY: `hwnd` is a live window owned by this thread.
                 #[allow(unsafe_code)]
@@ -544,9 +553,26 @@ mod platform {
                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
                     );
                 }
+                show_window(hwnd, false);
                 None
             }
-            _ => None,
+            SurfaceRole::Launcher | SurfaceRole::Controls => {
+                show_window(hwnd, true);
+                None
+            }
+            SurfaceRole::Osd { .. } | SurfaceRole::Toasts { .. } => {
+                show_window(hwnd, false);
+                None
+            }
+        }
+    }
+
+    fn show_window(hwnd: HWND, activate: bool) {
+        let cmd = if activate { SW_SHOW } else { SW_SHOWNOACTIVATE };
+        // SAFETY: `hwnd` is our own live window on the UI thread.
+        #[allow(unsafe_code)]
+        unsafe {
+            let _ = ShowWindow(hwnd, cmd);
         }
     }
 
@@ -592,6 +618,7 @@ mod platform {
             cyBottomHeight: -1,
         };
         let dark_val: i32 = i32::from(dark);
+        let disable_transitions: i32 = 1;
         let backdrop: DWM_SYSTEMBACKDROP_TYPE = if acrylic {
             DWMSBT_TRANSIENTWINDOW
         } else {
@@ -602,8 +629,17 @@ mod platform {
         #[allow(unsafe_code)]
         unsafe {
             let style = GetWindowLongW(hwnd, GWL_STYLE);
+            let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+            let mut changed = false;
             if (style as u32) & WS_SYSMENU.0 != 0 {
                 let _ = SetWindowLongW(hwnd, GWL_STYLE, ((style as u32) & !WS_SYSMENU.0) as i32);
+                changed = true;
+            }
+            if ex & WS_EX_TOOLWINDOW.0 == 0 {
+                let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, (ex | WS_EX_TOOLWINDOW.0) as i32);
+                changed = true;
+            }
+            if changed {
                 let _ = SetWindowPos(
                     hwnd,
                     None,
@@ -614,6 +650,12 @@ mod platform {
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
                 );
             }
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_TRANSITIONS_FORCEDISABLED,
+                (&raw const disable_transitions).cast(),
+                std::mem::size_of::<i32>() as u32,
+            );
             let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
             let _ = DwmSetWindowAttribute(
                 hwnd,
