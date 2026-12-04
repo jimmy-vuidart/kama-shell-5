@@ -245,14 +245,12 @@ mod platform {
     use windows::Win32::Foundation::{HWND, LPARAM, RECT};
     use windows::Win32::Graphics::Dwm::{
         DWM_SYSTEMBACKDROP_TYPE, DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE,
-        DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_USE_IMMERSIVE_DARK_MODE,
-        DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
+        DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
     };
     use windows::Win32::Graphics::Gdi::{
         EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW,
     };
     use windows::Win32::System::Console::SetConsoleCtrlHandler;
-    use windows::Win32::UI::Controls::MARGINS;
     use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
     use windows::Win32::UI::Shell::{
         ABE_LEFT, ABE_RIGHT, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, APPBARDATA,
@@ -611,12 +609,6 @@ mod platform {
     }
 
     fn apply_backdrop(hwnd: HWND, dark: bool, acrylic: bool) {
-        let margins = MARGINS {
-            cxLeftWidth: -1,
-            cxRightWidth: -1,
-            cyTopHeight: -1,
-            cyBottomHeight: -1,
-        };
         let dark_val: i32 = i32::from(dark);
         let disable_transitions: i32 = 1;
         let backdrop: DWM_SYSTEMBACKDROP_TYPE = if acrylic {
@@ -629,7 +621,8 @@ mod platform {
         #[allow(unsafe_code)]
         unsafe {
             // Pure borderless popup tool window: no WS_CAPTION / WS_THICKFRAME / WS_SYSMENU,
-            // so DWM never draws a titlebar or an outer window shadow even with glass margins.
+            // and no DwmExtendFrameIntoClientArea (which triggers a white DWM caption strip
+            // on WS_POPUP windows); DirectComposition handles per-pixel alpha natively.
             let was_visible = (GetWindowLongW(hwnd, GWL_STYLE) as u32) & WS_VISIBLE.0;
             let popup_style = (WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS).0 | was_visible;
             let _ = SetWindowLongW(hwnd, GWL_STYLE, popup_style as i32);
@@ -651,7 +644,6 @@ mod platform {
                 std::mem::size_of::<i32>() as u32,
             );
             if acrylic {
-                let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
                 let _ = DwmSetWindowAttribute(
                     hwnd,
                     DWMWA_USE_IMMERSIVE_DARK_MODE,
