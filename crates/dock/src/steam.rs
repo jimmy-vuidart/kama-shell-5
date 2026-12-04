@@ -75,7 +75,7 @@ pub fn parse_libraries(folders: &str) -> Vec<PathBuf> {
         let key = quoted.nth(1)?;
         let _between = quoted.next()?;
         let value = quoted.next()?;
-        (key == "path").then(|| PathBuf::from(value))
+        (key == "path").then(|| PathBuf::from(value.replace("\\\\", "\\")))
     });
     paths.collect()
 }
@@ -91,11 +91,58 @@ pub fn sorted(mut games: Vec<Game>) -> Vec<Game> {
 }
 
 /// Where Steam keeps its files, if it is installed.
+#[cfg(not(windows))]
 fn steam_root() -> Option<PathBuf> {
     let home = PathBuf::from(std::env::var_os("HOME")?);
     let candidates = [".local/share/Steam", ".steam/steam"];
     let mut roots = candidates.iter().map(|path| home.join(path));
     roots.find(|root| root.join("steamapps").is_dir())
+}
+
+/// Where Steam keeps its files on Windows, read from `HKCU\Software\Valve\Steam\SteamPath`.
+#[cfg(windows)]
+fn steam_root() -> Option<PathBuf> {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
+    use windows::core::w;
+
+    let mut size: u32 = 0;
+    // SAFETY: Standard Win32 two-step `RegGetValueW` size query on `HKEY_CURRENT_USER`.
+    #[allow(unsafe_code)]
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Valve\\Steam"),
+            w!("SteamPath"),
+            RRF_RT_REG_SZ,
+            None,
+            None,
+            Some(&mut size),
+        )
+    };
+    if status.is_err() || size == 0 {
+        return None;
+    }
+
+    let mut buf = vec![0u16; (size as usize).div_ceil(2)];
+    // SAFETY: `buf` has at least `size` bytes allocated for the `REG_SZ` string.
+    #[allow(unsafe_code)]
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Valve\\Steam"),
+            w!("SteamPath"),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+    };
+    if status.is_err() {
+        return None;
+    }
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    let root = PathBuf::from(String::from_utf16_lossy(&buf[..len]));
+    root.join("steamapps").is_dir().then_some(root)
 }
 
 /// The folders of the libraries of the user, the one in Steam's own

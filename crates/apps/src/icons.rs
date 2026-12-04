@@ -77,7 +77,9 @@ pub fn find_icon(name: &str, theme: &str) -> Option<PathBuf> {
         .with_size(48)
         .with_cache()
         .find();
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    let path = crate::windows_apps::extract_icon_png(name);
+    #[cfg(all(not(target_os = "linux"), not(windows)))]
     let path: Option<PathBuf> = None;
     if let Ok(mut found) = FOUND.lock() {
         if found.len() >= REMEMBERED {

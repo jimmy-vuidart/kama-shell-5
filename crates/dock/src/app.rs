@@ -2761,7 +2761,7 @@ impl Dock {
                 Task::none()
             }
             Message::OpenProjectTask(url) | Message::OpenExternalUrl(url) => {
-                if let Err(error) = std::process::Command::new("xdg-open").arg(&url).spawn() {
+                if let Err(error) = coquille_apps::open_url(&url) {
                     warn!(%url, %error, "failed to open URL");
                 }
                 let close_pop = self.close_popover();
@@ -3170,6 +3170,9 @@ fn quoted(text: &str) -> String {
 /// next to this one, else the one of the `PATH`, on the configuration file
 /// this dock reads.
 fn settings_command(config: &Path) -> String {
+    #[cfg(windows)]
+    const PROGRAM: &str = "coquille-settings.exe";
+    #[cfg(not(windows))]
     const PROGRAM: &str = "coquille-settings";
     let beside = std::env::current_exe()
         .ok()
@@ -3183,27 +3186,29 @@ fn settings_command(config: &Path) -> String {
 /// Starts a program of the user, detached from the dock.
 pub fn spawn(command: &str) {
     info!(command, "starting");
-    let detached = format!("{command} >/dev/null 2>&1 &");
-    let started = std::process::Command::new("sh")
-        .arg("-c")
-        .arg(detached)
-        .status();
-    if let Err(error) = started {
+    if let Err(error) = coquille_apps::launch_command(command) {
         warn!(command, %error, "cannot start");
     }
 }
 
 /// The name of the user, as the system has it: the full one, else the login.
 fn user_name() -> String {
-    let login = std::env::var("USER").unwrap_or_default();
-    let accounts = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
-    let full = accounts.lines().find_map(|line| {
-        let mut fields = line.split(':');
-        let name = fields.next()?;
-        let full = fields.nth(3)?.split(',').next()?;
-        (name == login && !full.is_empty()).then(|| full.to_owned())
-    });
-    full.unwrap_or(login)
+    #[cfg(windows)]
+    {
+        std::env::var("USERNAME").unwrap_or_default()
+    }
+    #[cfg(not(windows))]
+    {
+        let login = std::env::var("USER").unwrap_or_default();
+        let accounts = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
+        let full = accounts.lines().find_map(|line| {
+            let mut fields = line.split(':');
+            let name = fields.next()?;
+            let full = fields.nth(3)?.split(',').next()?;
+            (name == login && !full.is_empty()).then(|| full.to_owned())
+        });
+        full.unwrap_or(login)
+    }
 }
 
 /// Time left until `deadline`, rounded up to the millisecond (so that the
