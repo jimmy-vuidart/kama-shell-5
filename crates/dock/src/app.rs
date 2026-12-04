@@ -2422,15 +2422,28 @@ impl Dock {
                     }
                     return Task::none();
                 }
-                if self.link.is_none() {
-                    return self.update(Message::SessionRefused(
-                        "Verrouiller : le compositeur ne répond pas.".to_owned(),
-                    ));
+                #[cfg(windows)]
+                {
+                    info!("locking Windows workstation");
+                    if let Err(err) = backend::lock_workstation() {
+                        return self
+                            .update(Message::SessionRefused(format!("Verrouiller : {err}")));
+                    }
+                    let close_pop = self.close_popover();
+                    close_pop.chain(self.update(Message::CloseLauncher))
                 }
-                info!("locking session");
-                self.send(Command::Lock);
-                let close_pop = self.close_popover();
-                close_pop.chain(self.update(Message::CloseLauncher))
+                #[cfg(not(windows))]
+                {
+                    if self.link.is_none() {
+                        return self.update(Message::SessionRefused(
+                            "Verrouiller : le compositeur ne répond pas.".to_owned(),
+                        ));
+                    }
+                    info!("locking session");
+                    self.send(Command::Lock);
+                    let close_pop = self.close_popover();
+                    close_pop.chain(self.update(Message::CloseLauncher))
+                }
             }
             Message::Session(action) => {
                 if let Some(popover) = &mut self.popover {
@@ -2458,46 +2471,73 @@ impl Dock {
                     return Task::none();
                 }
                 info!(?action, "session action");
-                let lock_before_suspend = action == SessionAction::Suspend && self.link.is_some();
-                if lock_before_suspend {
-                    // Best-effort non-blocking lock before suspending; if no
-                    // locker binary is installed, the compositor logs a
-                    // warning and suspend proceeds normally.
-                    self.send(Command::Lock);
-                }
-                let Some(command) = action.command() else {
-                    // Logging out: the compositor quits, and the session
-                    // with it.
-                    if self.link.is_none() {
-                        let reason = "le compositeur ne répond pas.";
-                        return self.update(Message::SessionRefused(action.failure(reason)));
+                #[cfg(windows)]
+                {
+                    if action == SessionAction::Logout {
+                        if self.link.is_none() {
+                            let reason = "le gestionnaire de fenêtres ne répond pas.";
+                            return self.update(Message::SessionRefused(action.failure(reason)));
+                        }
+                        self.send(Command::Quit);
+                        return Task::none();
                     }
-                    self.send(Command::Quit);
-                    return Task::none();
-                };
-                Task::perform(
-                    async move {
-                        if lock_before_suspend {
-                            // Give the locker a brief moment to bind
-                            // ext-session-lock-v1 before S3 freezes the GPU.
-                            tokio::time::sleep(Duration::from_millis(200)).await;
+                    Task::perform(
+                        async move {
+                            tokio::task::spawn_blocking(move || action.execute_windows())
+                                .await
+                                .map_err(|e| e.to_string())
+                                .and_then(|res| res)
+                                .err()
+                                .map(|err| action.failure(&err))
+                        },
+                        |refusal| refusal,
+                    )
+                    .and_then(|refusal| Task::done(Message::SessionRefused(refusal)))
+                }
+                #[cfg(not(windows))]
+                {
+                    let lock_before_suspend =
+                        action == SessionAction::Suspend && self.link.is_some();
+                    if lock_before_suspend {
+                        // Best-effort non-blocking lock before suspending; if no
+                        // locker binary is installed, the compositor logs a
+                        // warning and suspend proceeds normally.
+                        self.send(Command::Lock);
+                    }
+                    let Some(command) = action.command() else {
+                        // Logging out: the compositor quits, and the session
+                        // with it.
+                        if self.link.is_none() {
+                            let reason = "le compositeur ne répond pas.";
+                            return self.update(Message::SessionRefused(action.failure(reason)));
                         }
-                        let run = tokio::process::Command::new(command[0])
-                            .args(&command[1..])
-                            .output()
-                            .await;
-                        match run {
-                            Ok(output) if output.status.success() => None,
-                            Ok(output) => {
-                                let said = String::from_utf8_lossy(&output.stderr);
-                                Some(action.failure(&said))
+                        self.send(Command::Quit);
+                        return Task::none();
+                    };
+                    Task::perform(
+                        async move {
+                            if lock_before_suspend {
+                                // Give the locker a brief moment to bind
+                                // ext-session-lock-v1 before S3 freezes the GPU.
+                                tokio::time::sleep(Duration::from_millis(200)).await;
                             }
-                            Err(error) => Some(action.failure(&error.to_string())),
-                        }
-                    },
-                    |refusal| refusal,
-                )
-                .and_then(|refusal| Task::done(Message::SessionRefused(refusal)))
+                            let run = tokio::process::Command::new(command[0])
+                                .args(&command[1..])
+                                .output()
+                                .await;
+                            match run {
+                                Ok(output) if output.status.success() => None,
+                                Ok(output) => {
+                                    let said = String::from_utf8_lossy(&output.stderr);
+                                    Some(action.failure(&said))
+                                }
+                                Err(error) => Some(action.failure(&error.to_string())),
+                            }
+                        },
+                        |refusal| refusal,
+                    )
+                    .and_then(|refusal| Task::done(Message::SessionRefused(refusal)))
+                }
             }
             Message::SessionRefused(why) => {
                 warn!(why, "session action refused");

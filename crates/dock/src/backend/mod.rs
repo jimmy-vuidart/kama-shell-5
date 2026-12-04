@@ -3,6 +3,8 @@
 //! a simulated one, so that the dock can be tried without touching anything.
 
 pub mod audio;
+#[cfg(windows)]
+mod audio_win;
 pub mod backlight;
 pub mod battery;
 pub mod clock;
@@ -13,6 +15,8 @@ pub mod mock;
 #[cfg(target_os = "linux")]
 pub mod notify;
 pub mod services;
+#[cfg(windows)]
+mod services_win;
 pub mod syncthing;
 pub mod tasks;
 #[cfg(target_os = "linux")]
@@ -296,6 +300,7 @@ impl SessionAction {
     /// asked to quit, which ends the session. The others go through
     /// systemd, which must refuse rather than ask for a password nobody
     /// could type.
+    #[cfg_attr(windows, allow(dead_code))]
     pub fn command(self) -> Option<[&'static str; 3]> {
         match self {
             Self::Logout => None,
@@ -312,4 +317,51 @@ impl SessionAction {
         let reason = reason.map_or("refusé par le système.", str::trim);
         format!("{} : {reason}", self.verb())
     }
+
+    /// Executes a power action on Windows (`Suspend`, `Restart`, `PowerOff`).
+    /// `Logout` is handled via `Command::Quit` to the window manager.
+    #[cfg(windows)]
+    pub fn execute_windows(self) -> Result<(), String> {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        match self {
+            Self::Logout => Ok(()),
+            Self::Suspend => {
+                // SAFETY: `SetSuspendState(false, false, false)` requests a normal
+                // sleep (S3/Modern Standby) without forcing or disabling wake events.
+                #[allow(unsafe_code)]
+                let ok =
+                    unsafe { windows::Win32::System::Power::SetSuspendState(false, false, false) };
+                if ok {
+                    Ok(())
+                } else {
+                    Err("SetSuspendState a échoué.".to_owned())
+                }
+            }
+            Self::Restart | Self::PowerOff => {
+                let flag = if self == Self::Restart { "/r" } else { "/s" };
+                let output = std::process::Command::new("shutdown.exe")
+                    .args([flag, "/t", "0"])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .output()
+                    .map_err(|e| e.to_string())?;
+                if output.status.success() {
+                    Ok(())
+                } else {
+                    let stderr = String::from_utf8_lossy(&output.stderr);
+                    Err(stderr.trim().to_owned())
+                }
+            }
+        }
+    }
+}
+
+/// Locks the Windows workstation (`Win+L`).
+#[cfg(windows)]
+pub fn lock_workstation() -> Result<(), String> {
+    // SAFETY: `LockWorkStation` takes no parameters and locks the interactive desktop.
+    #[allow(unsafe_code)]
+    let res = unsafe { windows::Win32::System::Shutdown::LockWorkStation() };
+    res.map_err(|e| e.to_string())
 }

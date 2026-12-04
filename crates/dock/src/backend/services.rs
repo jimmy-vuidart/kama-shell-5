@@ -2,7 +2,10 @@
 //! of each service: `nmcli` (NetworkManager), `bluetoothctl` (BlueZ),
 //! `ddcutil` (the screens, over DDC/CI) or, on a laptop, its backlight
 //! (`backlight.rs`). A tool that is missing leaves its control greyed, and
-//! nothing else changes.
+//! nothing else changes. On Windows, the subscriptions delegate to
+//! `services_win` (WinRT `NetworkInformation` & `Radio`).
+
+#![cfg_attr(windows, allow(dead_code, unused_imports))]
 
 use std::process::Stdio;
 use std::time::Duration;
@@ -133,6 +136,12 @@ async fn bluetooth() -> Switch {
     parse_bluetooth(&controller, &devices)
 }
 
+#[cfg(windows)]
+pub fn network_subscription() -> Subscription<Update> {
+    super::services_win::network_subscription()
+}
+
+#[cfg(not(windows))]
 pub fn network_subscription() -> Subscription<Update> {
     Subscription::run(network_service)
 }
@@ -168,6 +177,12 @@ fn network_service() -> impl Stream<Item = Update> {
     })
 }
 
+#[cfg(windows)]
+pub fn bluetooth_subscription() -> Subscription<Update> {
+    super::services_win::bluetooth_subscription()
+}
+
+#[cfg(not(windows))]
 pub fn bluetooth_subscription() -> Subscription<Update> {
     Subscription::run(bluetooth_service)
 }
@@ -204,6 +219,12 @@ fn bluetooth_service() -> impl Stream<Item = Update> {
     })
 }
 
+#[cfg(windows)]
+pub fn brightness_subscription() -> Subscription<Update> {
+    super::services_win::brightness_subscription()
+}
+
+#[cfg(not(windows))]
 pub fn brightness_subscription() -> Subscription<Update> {
     Subscription::run(brightness_service)
 }

@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+#[cfg(not(windows))]
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -13,9 +14,10 @@ use serde::Deserialize;
 use tracing::{debug, info};
 
 use super::Update;
+#[cfg(not(windows))]
+use crate::model::syncthing::parse_cli_config_path;
 use crate::model::syncthing::{
-    DeviceInfo, FolderInfo, FolderState, GuiConfig, Syncthing, evaluate_state,
-    parse_cli_config_path, parse_config_xml,
+    DeviceInfo, FolderInfo, FolderState, GuiConfig, Syncthing, evaluate_state, parse_config_xml,
 };
 
 const SHORT_TIMEOUT: Duration = Duration::from_secs(4);
@@ -238,6 +240,11 @@ fn discover_config() -> Option<GuiConfig> {
     if let Some(dir) = std::env::var_os("STHOMEDIR") {
         candidates.push(PathBuf::from(dir).join("config.xml"));
     }
+    #[cfg(windows)]
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        candidates.push(PathBuf::from(local).join("Syncthing").join("config.xml"));
+    }
+    #[cfg(not(windows))]
     if let Some(path) = cli_config_path() {
         candidates.push(PathBuf::from(path));
     }
@@ -264,6 +271,7 @@ fn discover_config() -> Option<GuiConfig> {
     None
 }
 
+#[cfg(not(windows))]
 fn cli_config_path() -> Option<String> {
     for args in [&["serve", "--paths"][..], &["paths"][..]] {
         let output = std::process::Command::new("syncthing")
