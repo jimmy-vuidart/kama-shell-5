@@ -258,10 +258,9 @@ mod platform {
         SHAppBarMessage,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GWL_STYLE, GetWindowLongW, HWND_BOTTOM, HWND_TOPMOST, SW_SHOW,
-        SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-        SetWindowLongW, SetWindowPos, ShowWindow, WM_APP, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
-        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+        GWL_EXSTYLE, GetWindowLongW, HWND_BOTTOM, HWND_TOPMOST, SW_SHOW, SW_SHOWNOACTIVATE,
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowLongW, SetWindowPos,
+        ShowWindow, WM_APP, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     };
     use windows::core::BOOL;
 
@@ -673,13 +672,12 @@ mod platform {
         };
         let width_px = (f64::from(width) * scale).round() as i32;
 
-        // Convert the winit window to a pure popup tool window so Windows/Explorer
-        // never shifts it out of the AppBar band when `rcWork` updates.
+        // Keep winit's GWL_STYLE intact so its WM_NCCALCSIZE handler stays in sync
+        // (overwriting GWL_STYLE with WS_POPUP leaves a ~24px caption band at the top).
+        // Only add tool-window / topmost / no-activate extended styles.
         // SAFETY: `hwnd` is our own live window on the UI thread.
         #[allow(unsafe_code)]
         unsafe {
-            let popup_style = (WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS).0 as i32;
-            let _ = SetWindowLongW(hwnd, GWL_STYLE, popup_style);
             let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
             let new_ex = ex | WS_EX_TOOLWINDOW.0 | WS_EX_TOPMOST.0 | WS_EX_NOACTIVATE.0;
             let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, new_ex as i32);
