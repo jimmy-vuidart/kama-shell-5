@@ -244,9 +244,9 @@ mod platform {
     use tracing::{debug, info, warn};
     use windows::Win32::Foundation::{HWND, LPARAM, RECT};
     use windows::Win32::Graphics::Dwm::{
-        DWM_SYSTEMBACKDROP_TYPE, DWMNCRP_DISABLED, DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW,
-        DWMWA_NCRENDERING_POLICY, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_TRANSITIONS_FORCEDISABLED,
-        DWMWA_USE_IMMERSIVE_DARK_MODE, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
+        DWM_SYSTEMBACKDROP_TYPE, DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE,
+        DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_USE_IMMERSIVE_DARK_MODE,
+        DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
     };
     use windows::Win32::Graphics::Gdi::{
         EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW,
@@ -262,7 +262,7 @@ mod platform {
         GWL_EXSTYLE, GWL_STYLE, GetWindowLongW, HWND_BOTTOM, HWND_TOPMOST, SW_SHOW,
         SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
         SetWindowLongW, SetWindowPos, ShowWindow, WM_APP, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
-        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_SYSMENU, WS_VISIBLE,
+        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
     };
     use windows::core::BOOL;
 
@@ -628,66 +628,41 @@ mod platform {
         // SAFETY: `hwnd` is a live window on the UI thread; attribute pointers match documented sizes.
         #[allow(unsafe_code)]
         unsafe {
-            let style = GetWindowLongW(hwnd, GWL_STYLE);
+            // Pure borderless popup tool window: no WS_CAPTION / WS_THICKFRAME / WS_SYSMENU,
+            // so DWM never draws a titlebar or an outer window shadow even with glass margins.
+            let was_visible = (GetWindowLongW(hwnd, GWL_STYLE) as u32) & WS_VISIBLE.0;
+            let popup_style = (WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS).0 | was_visible;
+            let _ = SetWindowLongW(hwnd, GWL_STYLE, popup_style as i32);
             let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-            let mut changed = false;
-            if (style as u32) & WS_SYSMENU.0 != 0 {
-                let _ = SetWindowLongW(hwnd, GWL_STYLE, ((style as u32) & !WS_SYSMENU.0) as i32);
-                changed = true;
-            }
-            if ex & WS_EX_TOOLWINDOW.0 == 0 {
-                let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, (ex | WS_EX_TOOLWINDOW.0) as i32);
-                changed = true;
-            }
-            if changed {
-                let _ = SetWindowPos(
-                    hwnd,
-                    None,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-                );
-            }
+            let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, (ex | WS_EX_TOOLWINDOW.0) as i32);
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
             let _ = DwmSetWindowAttribute(
                 hwnd,
                 DWMWA_TRANSITIONS_FORCEDISABLED,
                 (&raw const disable_transitions).cast(),
                 std::mem::size_of::<i32>() as u32,
             );
-            if acrylic {
-                let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
-                let _ = DwmSetWindowAttribute(
-                    hwnd,
-                    DWMWA_USE_IMMERSIVE_DARK_MODE,
-                    (&raw const dark_val).cast(),
-                    std::mem::size_of::<i32>() as u32,
-                );
-                let _ = DwmSetWindowAttribute(
-                    hwnd,
-                    DWMWA_SYSTEMBACKDROP_TYPE,
-                    (&raw const backdrop).cast(),
-                    std::mem::size_of::<DWM_SYSTEMBACKDROP_TYPE>() as u32,
-                );
-            } else {
-                // Pure DirectComposition alpha overlay: disable DWM non-client
-                // rendering so no outer window shadow is cast along the screen edge.
-                let policy = DWMNCRP_DISABLED;
-                let _ = DwmSetWindowAttribute(
-                    hwnd,
-                    DWMWA_NCRENDERING_POLICY,
-                    (&raw const policy).cast(),
-                    std::mem::size_of::<windows::Win32::Graphics::Dwm::DWMNCRENDERINGPOLICY>()
-                        as u32,
-                );
-                let _ = DwmSetWindowAttribute(
-                    hwnd,
-                    DWMWA_SYSTEMBACKDROP_TYPE,
-                    (&raw const backdrop).cast(),
-                    std::mem::size_of::<DWM_SYSTEMBACKDROP_TYPE>() as u32,
-                );
-            }
+            let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                (&raw const dark_val).cast(),
+                std::mem::size_of::<i32>() as u32,
+            );
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_SYSTEMBACKDROP_TYPE,
+                (&raw const backdrop).cast(),
+                std::mem::size_of::<DWM_SYSTEMBACKDROP_TYPE>() as u32,
+            );
         }
     }
 
