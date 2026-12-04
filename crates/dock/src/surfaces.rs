@@ -650,13 +650,15 @@ mod platform {
                 (&raw const disable_transitions).cast(),
                 std::mem::size_of::<i32>() as u32,
             );
-            let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
-            let _ = DwmSetWindowAttribute(
-                hwnd,
-                DWMWA_USE_IMMERSIVE_DARK_MODE,
-                (&raw const dark_val).cast(),
-                std::mem::size_of::<i32>() as u32,
-            );
+            if acrylic {
+                let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+                let _ = DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_USE_IMMERSIVE_DARK_MODE,
+                    (&raw const dark_val).cast(),
+                    std::mem::size_of::<i32>() as u32,
+                );
+            }
             let _ = DwmSetWindowAttribute(
                 hwnd,
                 DWMWA_SYSTEMBACKDROP_TYPE,

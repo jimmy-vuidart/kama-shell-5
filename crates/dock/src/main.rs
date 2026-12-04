@@ -122,7 +122,7 @@ fn main() -> iced::Result {
     init_logging();
     let options = build_options(cli);
     let mut daemon = iced::daemon(move || Dock::new(options.clone()), Dock::update, Dock::view)
-        .title(|_state: &Dock, _id| "coquille-dock".to_owned())
+        .title(|_state: &Dock, _id| String::new())
         .style(Dock::style)
         .subscription(Dock::subscription)
         .default_font(ui::style::REGULAR)
