@@ -1,10 +1,14 @@
-//! Windows 11 window manager proof-of-concept for coquille (§5.2).
+//! Windows 11 window manager for coquille.
 //!
 //! Runs a Win32 message loop with out-of-context `SetWinEventHook` hooks,
-//! registers one mock AppBar per monitor, and feeds every window event into
-//! `coquille_model::Desk`. Press `Ctrl+Alt+Shift+Escape` to exit cleanly.
+//! optional `WH_KEYBOARD_LL` Super-tap hook (bare `Win` toggles the launcher
+//! instead of opening the Windows Start menu), optional reversible taskbar
+//! hiding, and a named-pipe IPC server feeding `coquille_model::Desk`.
+//! Press `Ctrl+Alt+Shift+Escape` or `Ctrl+C` to exit cleanly.
 
+mod keyboard;
 mod steam;
+mod taskbar;
 
 #[cfg(windows)]
 mod appbar;
@@ -34,16 +38,21 @@ fn main() {
 mod win_main {
     use crate::appbar;
     use crate::ipc_server::{IpcServer, WM_IPC_COMMAND};
-    use crate::manager::{Config, Manager};
+    use crate::keyboard::{KeyboardHook, WM_SUPER_TAP};
+    use crate::manager::{CommandOutcome, Config, Manager};
     use crate::monitors::enable_per_monitor_dpi_v2;
+    use crate::taskbar::{TaskbarGuard, restore_taskbar};
+    use coquille_ipc::Event;
     use std::cell::RefCell;
     use std::fs::{self, OpenOptions};
+    use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::{Duration, Instant};
     use tracing::{info, warn};
     use tracing_subscriber::EnvFilter;
     use tracing_subscriber::layer::SubscriberExt;
     use tracing_subscriber::util::SubscriberInitExt;
-    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::System::Console::SetConsoleCtrlHandler;
     use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -52,12 +61,15 @@ mod win_main {
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CHILDID_SELF, DispatchMessageW, EVENT_MAX, EVENT_MIN, GetMessageW, MSG, OBJID_WINDOW,
-        PostQuitMessage, SetTimer, TranslateMessage, WINEVENT_OUTOFCONTEXT,
-        WINEVENT_SKIPOWNPROCESS, WM_HOTKEY, WM_TIMER,
+        PostQuitMessage, PostThreadMessageW, SetTimer, TranslateMessage, WINEVENT_OUTOFCONTEXT,
+        WINEVENT_SKIPOWNPROCESS, WM_HOTKEY, WM_QUIT, WM_TIMER,
     };
+    use windows::core::BOOL;
 
     const HOTKEY_EXIT_ID: i32 = 1;
     const EXIT_TIMER_ID: usize = 1;
+
+    static UI_THREAD_ID: AtomicU32 = AtomicU32::new(0);
 
     thread_local! {
         static MANAGER: RefCell<Option<Manager>> = const { RefCell::new(None) };
@@ -68,19 +80,42 @@ mod win_main {
         init_logging();
         enable_per_monitor_dpi_v2();
 
+        if args.restore_taskbar_only {
+            restore_taskbar();
+            return Ok(());
+        }
+
         info!(
             dry_run = args.config.dry_run,
             appbars = args.config.with_appbars,
+            super_hook = args.super_hook,
+            hide_taskbar = args.hide_taskbar,
             restore_on_exit = args.config.restore_on_exit,
             exit_after_secs = ?args.exit_after.map(|d| d.as_secs()),
-            "Starting coquille-win PoC (Ctrl+Alt+Shift+Escape to exit)"
+            "Starting coquille-win (Ctrl+Alt+Shift+Escape or Ctrl+C to exit)"
         );
+
+        let _taskbar_guard = if args.hide_taskbar && !args.config.dry_run {
+            Some(TaskbarGuard::hide())
+        } else {
+            None
+        };
 
         let mgr = Manager::new(args.config)?;
         let initial_snapshot = mgr.snapshot();
         // SAFETY: `GetCurrentThreadId` has no preconditions.
         #[allow(unsafe_code)]
         let ui_thread_id = unsafe { GetCurrentThreadId() };
+        UI_THREAD_ID.store(ui_thread_id, Ordering::Relaxed);
+
+        // Install Ctrl+C / console-close handler so cleanup (taskbar restore,
+        // hooks, AppBars) always runs when stopped from a terminal or supervisor.
+        // SAFETY: Registers a static console control handler callback.
+        #[allow(unsafe_code)]
+        unsafe {
+            let _ = SetConsoleCtrlHandler(Some(console_ctrl_handler), true);
+        }
+
         let ipc = coquille_ipc::default_endpoint().and_then(|pipe| {
             match IpcServer::start(pipe, initial_snapshot, ui_thread_id) {
                 Ok(server) => Some(server),
@@ -91,6 +126,19 @@ mod win_main {
             }
         });
         MANAGER.with(|cell| *cell.borrow_mut() = Some(mgr));
+
+        // Optional low-level keyboard hook: bare Super tap toggles the launcher.
+        let _keyboard_hook = if args.super_hook {
+            match KeyboardHook::install(ui_thread_id) {
+                Ok(hook) => Some(hook),
+                Err(err) => {
+                    warn!(error = %err, "Could not install Super-tap keyboard hook");
+                    None
+                }
+            }
+        } else {
+            None
+        };
 
         // Register emergency exit hotkey: Ctrl+Alt+Shift+Escape.
         let mods = HOT_KEY_MODIFIERS(MOD_CONTROL.0 | MOD_ALT.0 | MOD_SHIFT.0 | MOD_NOREPEAT.0);
@@ -140,20 +188,39 @@ mod win_main {
                     info!("Emergency exit hotkey pressed");
                     unsafe { PostQuitMessage(0) };
                 }
+                WM_SUPER_TAP => {
+                    let screen = MANAGER.with(|cell| {
+                        cell.borrow()
+                            .as_ref()
+                            .and_then(Manager::pointer_screen_role)
+                    });
+                    info!(?screen, "Super tap -> toggling launcher");
+                    if let Some(ipc) = ipc.as_ref() {
+                        ipc.emit(Event::ToggleLauncher { screen });
+                    }
+                }
                 WM_IPC_COMMAND => {
                     if let Some(ipc) = ipc.as_ref() {
                         let cmds = ipc.drain_commands();
                         let mut quit = false;
+                        let mut emitted = Vec::new();
                         MANAGER.with(|cell| {
                             if let Some(mgr) = cell.borrow_mut().as_mut() {
                                 for cmd in cmds {
-                                    if mgr.handle_command(cmd) {
-                                        quit = true;
-                                        break;
+                                    match mgr.handle_command(cmd) {
+                                        CommandOutcome::Continue => {}
+                                        CommandOutcome::Emit(ev) => emitted.push(ev),
+                                        CommandOutcome::Quit => {
+                                            quit = true;
+                                            break;
+                                        }
                                     }
                                 }
                             }
                         });
+                        for ev in emitted {
+                            ipc.emit(ev);
+                        }
                         if quit {
                             info!("Quit requested over IPC");
                             unsafe { PostQuitMessage(0) };
@@ -197,7 +264,22 @@ mod win_main {
             }
         }
         cleanup_manager();
+        // `_keyboard_hook` and `_taskbar_guard` drop here, restoring hooks & taskbar.
         Ok(())
+    }
+
+    #[allow(unsafe_code)]
+    unsafe extern "system" fn console_ctrl_handler(_ctrl_type: u32) -> BOOL {
+        let tid = UI_THREAD_ID.load(Ordering::Relaxed);
+        if tid != 0 {
+            // SAFETY: Posting `WM_QUIT` wakes `GetMessageW` cleanly so all RAII guards run.
+            unsafe {
+                let _ = PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0));
+            }
+            BOOL(1)
+        } else {
+            BOOL(0)
+        }
     }
 
     fn cleanup_manager() {
@@ -231,6 +313,9 @@ mod win_main {
 
     struct Args {
         config: Config,
+        super_hook: bool,
+        hide_taskbar: bool,
+        restore_taskbar_only: bool,
         exit_after: Option<Duration>,
     }
 
@@ -238,6 +323,9 @@ mod win_main {
         let mut dry_run = false;
         let mut with_appbars = true;
         let mut restore_on_exit = false;
+        let mut super_hook = true;
+        let mut hide_taskbar = false;
+        let mut restore_taskbar_only = false;
         let mut exit_after = None;
 
         let mut it = std::env::args().skip(1);
@@ -245,6 +333,9 @@ mod win_main {
             match arg.as_str() {
                 "--dry-run" => dry_run = true,
                 "--no-appbars" => with_appbars = false,
+                "--no-super-hook" => super_hook = false,
+                "--hide-taskbar" => hide_taskbar = true,
+                "--restore-taskbar" => restore_taskbar_only = true,
                 "--restore-on-exit" => restore_on_exit = true,
                 "--exit-after" => {
                     if let Some(secs) = it.next().and_then(|s| s.parse::<u64>().ok()) {
@@ -260,6 +351,9 @@ mod win_main {
                 with_appbars,
                 restore_on_exit,
             },
+            super_hook,
+            hide_taskbar,
+            restore_taskbar_only,
             exit_after,
         }
     }

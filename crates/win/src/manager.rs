@@ -13,7 +13,7 @@ use crate::win32::{
     inspect_window, is_borderless_fullscreen, is_iconic, is_valid_window, is_zoomed,
     raise_no_activate, restore_window, window_title,
 };
-use coquille_ipc::{Command, Screen as IpcScreen, Snapshot, ThemeName, Window as IpcWindow};
+use coquille_ipc::{Command, Event, Screen as IpcScreen, Snapshot, ThemeName, Window as IpcWindow};
 use coquille_model::{AppKey, Desk, Metrics, OpenRequest, OutputId, OutputRole, Scale, WindowId};
 use coquille_theme::Tokens;
 use std::collections::{HashMap, HashSet};
@@ -579,8 +579,15 @@ impl Manager {
         }
     }
 
-    /// Executes an incoming IPC command. Returns `true` when `Command::Quit` was requested.
-    pub fn handle_command(&mut self, command: Command) -> bool {
+    /// Outcome of executing an incoming IPC command.
+    pub fn pointer_screen_role(&self) -> Option<OutputRole> {
+        let pt = cursor_pos()?;
+        let id = output_for_point(&self.monitors, pt)?;
+        self.monitor(id).map(|m| m.role)
+    }
+
+    /// Executes an incoming IPC command.
+    pub fn handle_command(&mut self, command: Command) -> CommandOutcome {
         debug!(?command, "Handling IPC command");
         match command {
             Command::Activate { window } => {
@@ -623,17 +630,27 @@ impl Manager {
                 info!(?theme, ?accent, "Reloaded appearance from config.toml");
                 self.theme = theme;
                 self.accent = accent;
+                return CommandOutcome::Emit(Event::ConfigChanged);
             }
-            Command::Quit => return true,
-            Command::ToggleLauncher
-            | Command::Screenshot { .. }
-            | Command::Lock
+            Command::ToggleLauncher => {
+                let screen = self.pointer_screen_role();
+                return CommandOutcome::Emit(Event::ToggleLauncher { screen });
+            }
+            Command::Lock => {
+                // SAFETY: `LockWorkStation` takes no arguments and locks the active session.
+                #[allow(unsafe_code)]
+                if let Err(err) = unsafe { windows::Win32::System::Shutdown::LockWorkStation() } {
+                    warn!(error = %err, "LockWorkStation failed");
+                }
+            }
+            Command::Quit => return CommandOutcome::Quit,
+            Command::Screenshot { .. }
             | Command::SetGlass { .. }
             | Command::StartFileDrag { .. } => {
-                debug!(?command, "Command not yet implemented in coquille-win PoC");
+                debug!(?command, "Command not yet implemented in coquille-win");
             }
         }
-        false
+        CommandOutcome::Continue
     }
 
     fn output_for_role(&self, role: OutputRole) -> Option<OutputId> {
@@ -651,6 +668,13 @@ impl Manager {
         // Dropping `appbars` calls `ABM_REMOVE` and `DestroyWindow` for each bar.
         self.appbars.clear();
     }
+}
+
+/// Action requested by `Manager::handle_command`.
+pub enum CommandOutcome {
+    Continue,
+    Emit(Event),
+    Quit,
 }
 
 fn read_config_appearance() -> (ThemeName, Option<String>) {

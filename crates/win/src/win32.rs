@@ -42,8 +42,8 @@ const EXCLUDED_CLASSES: &[&str] = &[
     "ApplicationManager_DesktopShellWindow",
 ];
 
-/// Default unmanaged game executables (§4.2).
-const EXCLUDED_EXES: &[&str] = &["ffxiv_dx11.exe", "exefile.exe"];
+/// Default unmanaged executables: games (§4.2) and coquille's own dock.
+const EXCLUDED_EXES: &[&str] = &["ffxiv_dx11.exe", "exefile.exe", "coquille-dock.exe"];
 
 /// Result of inspecting a candidate `HWND` against the §3.3 filter.
 #[derive(Debug, Clone)]

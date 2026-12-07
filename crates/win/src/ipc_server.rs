@@ -13,7 +13,7 @@ use std::sync::mpsc;
 use std::thread;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::windows::named_pipe::ServerOptions;
-use tokio::sync::watch;
+use tokio::sync::{broadcast, watch};
 use tracing::{debug, info, warn};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{PostThreadMessageW, WM_APP};
@@ -21,9 +21,11 @@ use windows::Win32::UI::WindowsAndMessaging::{PostThreadMessageW, WM_APP};
 /// Posted to the Win32 message-pump thread whenever an IPC `Command` arrives.
 pub const WM_IPC_COMMAND: u32 = WM_APP + 2;
 
-/// Handle owned by the Win32 message-pump thread to publish snapshots and read commands.
+/// Handle owned by the Win32 message-pump thread to publish snapshots, emit
+/// discrete events, and read commands.
 pub struct IpcServer {
     snapshots: watch::Sender<Snapshot>,
+    events: broadcast::Sender<Event>,
     commands: mpsc::Receiver<Command>,
 }
 
@@ -31,7 +33,9 @@ impl IpcServer {
     /// Spawns the background named-pipe server thread.
     pub fn start(pipe_path: PathBuf, initial: Snapshot, ui_thread_id: u32) -> Result<Self, String> {
         let (snap_tx, snap_rx) = watch::channel(initial);
+        let (event_tx, _) = broadcast::channel(32);
         let (cmd_tx, cmd_rx) = mpsc::channel();
+        let event_tx_bg = event_tx.clone();
 
         thread::Builder::new()
             .name("coquille-win-ipc".to_owned())
@@ -46,12 +50,19 @@ impl IpcServer {
                         return;
                     }
                 };
-                rt.block_on(serve_loop(pipe_path, snap_rx, cmd_tx, ui_thread_id));
+                rt.block_on(serve_loop(
+                    pipe_path,
+                    snap_rx,
+                    event_tx_bg,
+                    cmd_tx,
+                    ui_thread_id,
+                ));
             })
             .map_err(|e| format!("spawn IPC thread: {e}"))?;
 
         Ok(Self {
             snapshots: snap_tx,
+            events: event_tx,
             commands: cmd_rx,
         })
     }
@@ -68,6 +79,11 @@ impl IpcServer {
         });
     }
 
+    /// Broadcasts a discrete IPC event (e.g. `ToggleLauncher`, `ConfigChanged`) to all clients.
+    pub fn emit(&self, event: Event) {
+        let _ = self.events.send(event);
+    }
+
     /// Drains all commands received from IPC clients without blocking.
     pub fn drain_commands(&self) -> Vec<Command> {
         let mut out = Vec::new();
@@ -81,6 +97,7 @@ impl IpcServer {
 async fn serve_loop(
     pipe_path: PathBuf,
     snapshots: watch::Receiver<Snapshot>,
+    events: broadcast::Sender<Event>,
     commands: mpsc::Sender<Command>,
     ui_thread_id: u32,
 ) {
@@ -109,9 +126,17 @@ async fn serve_loop(
 
         debug!("IPC client connected");
         let client_snaps = snapshots.clone();
+        let client_events = events.subscribe();
         let client_cmds = commands.clone();
         tokio::spawn(async move {
-            handle_client(server, client_snaps, client_cmds, ui_thread_id).await;
+            handle_client(
+                server,
+                client_snaps,
+                client_events,
+                client_cmds,
+                ui_thread_id,
+            )
+            .await;
         });
     }
 }
@@ -119,6 +144,7 @@ async fn serve_loop(
 async fn handle_client(
     pipe: tokio::net::windows::named_pipe::NamedPipeServer,
     mut snapshots: watch::Receiver<Snapshot>,
+    mut events: broadcast::Receiver<Event>,
     commands: mpsc::Sender<Command>,
     ui_thread_id: u32,
 ) {
@@ -141,6 +167,18 @@ async fn handle_client(
                 let line = encode(&Event::State(snap));
                 if writer.write_all(line.as_bytes()).await.is_err() {
                     break;
+                }
+            }
+            ev = events.recv() => {
+                match ev {
+                    Ok(event) => {
+                        let line = encode(&event);
+                        if writer.write_all(line.as_bytes()).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => break,
                 }
             }
             line = lines.next_line() => {
