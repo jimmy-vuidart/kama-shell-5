@@ -78,8 +78,7 @@ pub struct Metal {
     pub shine_peak: Color,
     pub btn_shine_edge: Color,
     pub btn_shine_core: Color,
-    pub active_shine_core: Color,
-    pub active_base: [Color; 2],
+    pub active_base: [Color; 5],
     pub active_text: Color,
     pub active_sub: Color,
     pub active_border: Color,
@@ -98,7 +97,6 @@ impl From<coquille_theme::Metal> for Metal {
             shine_peak: to_iced(metal.shine_peak),
             btn_shine_edge: to_iced(metal.btn_shine_edge),
             btn_shine_core: to_iced(metal.btn_shine_core),
-            active_shine_core: to_iced(metal.active_shine_core),
             active_base: metal.active_base.map(to_iced),
             active_text: to_iced(metal.active_text),
             active_sub: to_iced(metal.active_sub),
@@ -204,9 +202,8 @@ impl Palette {
         self.ink
     }
 
-    /// What fills an active or chosen element: brushed metal in a metallic
-    /// theme (one even surface, its only shine is the moving beam of
-    /// `crate::shine`), the accent elsewhere.
+    /// What fills an active or chosen element: polished gold in a metallic
+    /// theme (kama-foundry's primary button), the accent elsewhere.
     pub fn active_fill(&self) -> Background {
         match self.metal {
             Some(metal) => brushed(metal),
@@ -243,16 +240,16 @@ impl Palette {
     }
 }
 
-/// Brushed metal: 135° from the edge tone to the middle one and back. (The
-/// fine brushing of the design, under 3 % alpha, is left out.)
+/// Polished metal: the 135° gradient of kama-foundry's gold buttons.
 fn brushed(metal: Metal) -> Background {
-    let [edge, middle] = metal.active_base;
-    Background::Gradient(Gradient::Linear(
-        Linear::new(Radians(135f32.to_radians()))
-            .add_stop(0.0, edge)
-            .add_stop(0.5, middle)
-            .add_stop(1.0, edge),
-    ))
+    let linear = coquille_theme::Metal::ACTIVE_STOPS
+        .into_iter()
+        .zip(metal.active_base)
+        .fold(
+            Linear::new(Radians(135f32.to_radians())),
+            |linear, (offset, color)| linear.add_stop(offset, color),
+        );
+    Background::Gradient(Gradient::Linear(linear))
 }
 
 /// A container filled like an active element (see `Palette::active_fill`).

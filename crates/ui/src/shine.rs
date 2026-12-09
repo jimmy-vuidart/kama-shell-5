@@ -1,6 +1,6 @@
 //! The specular shine of a metallic theme (`docs/nouveau_design/`, § 3):
 //! a lit edge along the top of panels, sections and buttons, a diagonal
-//! sheen across buttons and a single beam across active ones. At rest the
+//! sheen across buttons; active ones shine through their own gold. At rest the
 //! light sits at 24 % from the left; under the pointer it glides after it,
 //! smoothed, and glides back when the pointer leaves.
 //!
@@ -49,7 +49,7 @@ pub enum Kind {
     Section,
     /// A button or tile at rest: a 1.5 px edge, ±26 %, and a diagonal sheen.
     Button,
-    /// A chosen or active element on brushed metal: one beam, nothing else.
+    /// A chosen or active element on polished gold: nothing added.
     Active,
 }
 
@@ -220,12 +220,6 @@ fn sheen(metal: Metal, x: f32) -> Vec<(f32, Color)> {
     ])
 }
 
-/// The single beam across an active element.
-fn beam(metal: Metal, x: f32) -> Vec<(f32, Color)> {
-    let core = metal.active_shine_core;
-    stops(&[(x - 26.0, clear(core)), (x, core), (x + 26.0, clear(core))])
-}
-
 fn gradient(degrees: f32, stops: &[(f32, Color)]) -> Background {
     let linear = stops.iter().fold(
         Linear::new(Radians(degrees.to_radians())),
@@ -274,9 +268,8 @@ impl<Message> Shine<'_, Message> {
                 renderer.fill_quad(rounded(bounds), gradient(108.0, &sheen(metal, x)));
                 renderer.fill_quad(along_top(1.5), gradient(90.0, &edge(metal, x, 26.0, 0.85)));
             }
-            Kind::Active => {
-                renderer.fill_quad(rounded(bounds), gradient(108.0, &beam(metal, x)));
-            }
+            // The gold already shines through its gradient: no beam.
+            Kind::Active => {}
         }
     }
 }
@@ -519,7 +512,7 @@ mod tests {
     fn the_edge_stays_within_what_iced_takes() {
         let metal = Metal::from(coquille_theme::Metal::GOLD);
         for x in [4.0, REST, 50.0, 96.0] {
-            for out in [edge(metal, x, 22.0, 1.0), sheen(metal, x), beam(metal, x)] {
+            for out in [edge(metal, x, 22.0, 1.0), sheen(metal, x)] {
                 assert!(out.len() <= 8, "{x}");
                 assert!(out.windows(2).all(|pair| pair[0].0 < pair[1].0), "{x}");
                 assert!(out.iter().all(|(at, _)| (0.0..=1.0).contains(at)), "{x}");

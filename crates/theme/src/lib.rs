@@ -224,11 +224,9 @@ pub struct Metal {
     /// The diagonal sheen of a button: its edges, then its core.
     pub btn_shine_edge: Color,
     pub btn_shine_core: Color,
-    /// The single beam across an active surface.
-    pub active_shine_core: Color,
-    /// An active surface: a 135° gradient from `active_base[0]` to
-    /// `active_base[1]` in the middle and back.
-    pub active_base: [Color; 2],
+    /// An active surface: a 135° gradient through these stops, at
+    /// `ACTIVE_STOPS` (the `--gold-metal` of kama-foundry's primary button).
+    pub active_base: [Color; 5],
     /// Text and secondary text on an active surface.
     pub active_text: Color,
     pub active_sub: Color,
@@ -239,6 +237,9 @@ pub struct Metal {
 }
 
 impl Metal {
+    /// Where the `active_base` stops sit, from 0 to 1.
+    pub const ACTIVE_STOPS: [f32; 5] = [0.0, 0.30, 0.50, 0.68, 1.0];
+
     /// Brushed gold.
     pub const GOLD: Self = Self {
         text_secondary: Color::rgba(244, 234, 214, 219),
@@ -248,11 +249,16 @@ impl Metal {
         bloom: Color::rgba(245, 201, 106, 8),
         btn_shine_edge: Color::rgba(245, 201, 106, 23),
         btn_shine_core: Color::rgba(255, 248, 220, 61),
-        active_shine_core: Color::rgba(255, 250, 224, 189),
-        active_base: [Color::rgb(0xb5_85_2a), Color::rgb(0xcf_9f_3e)],
+        active_base: [
+            Color::rgb(0xc9_a4_52),
+            Color::rgb(0xdd_bd_6e),
+            Color::rgb(0xf3_e3_aa),
+            Color::rgb(0xe3_c7_7c),
+            Color::rgb(0xcd_a6_56),
+        ],
         active_text: Color::rgb(0x14_10_09),
         active_sub: Color::rgba(20, 16, 9, 199),
-        active_border: Color::rgba(255, 245, 212, 173),
+        active_border: Color::rgb(0xa8_82_2f),
         accent_soft: Color::rgba(245, 201, 106, 51),
     };
 }

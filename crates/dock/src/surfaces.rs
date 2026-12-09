@@ -88,6 +88,7 @@ pub fn on_surface_closed(id: window::Id) {
 }
 
 /// Releases all remaining platform surface registrations on process exit.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub fn cleanup_all() {
     platform::cleanup_all();
 }
@@ -197,7 +198,7 @@ mod platform {
                 }
             }
         };
-        Message::layershell_open(settings)
+        Message::open_layer(settings)
     }
 
     pub fn open_popup(spec: PopupSpec, _dark: bool) -> (window::Id, Task<Message>) {
@@ -209,7 +210,7 @@ mod platform {
         let settings = IcedNewPopupSettings::new(spec.parent, spec.size, spec.anchor_rect)
             .anchor(corner)
             .gravity(grows);
-        Message::popup_open(settings)
+        Message::open_popup(settings)
     }
 
     pub fn set_input_region(id: window::Id, rect: (i32, i32, i32, i32)) -> Task<Message> {
@@ -230,6 +231,7 @@ mod platform {
 
     pub fn on_surface_closed(_id: window::Id) {}
 
+    #[allow(dead_code)] // Only the Windows entry point releases surfaces.
     pub fn cleanup_all() {}
 }
 

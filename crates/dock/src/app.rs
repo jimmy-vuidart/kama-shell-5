@@ -3259,6 +3259,23 @@ fn until(now: Instant, deadline: Instant) -> Duration {
     Duration::from_millis(ms.max(50))
 }
 
+/// Opening layer surfaces and popups from `surfaces`: the helpers made by
+/// `to_layer_message` are private to this module.
+#[cfg(target_os = "linux")]
+impl Message {
+    pub(crate) fn open_layer(
+        settings: iced_layershell::reexport::NewLayerShellSettings,
+    ) -> (window::Id, Task<Message>) {
+        Self::layershell_open(settings)
+    }
+
+    pub(crate) fn open_popup(
+        settings: iced_layershell::actions::IcedNewPopupSettings,
+    ) -> (window::Id, Task<Message>) {
+        Self::popup_open(settings)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
