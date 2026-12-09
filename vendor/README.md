@@ -36,12 +36,6 @@ image is now evicted when no surface used it for 90 seconds
 (`image::KEEP`, `src/image/raster.rs`, `src/image/vector.rs`), not when the
 frame drawn last did not use it.
 
-A third change, marked `coquille:` (`src/window/compositor.rs`, Windows only):
-on Windows, `wgpu` defaults DX12 swapchains to `DxgiFromHwnd`, which ignores
-per-pixel alpha. We select `Dx12SwapchainKind::DxgiFromVisual` (DirectComposition,
-still overridable via `WGPU_DX12_PRESENTATION_SYSTEM`) so transparent iced
-surfaces compose properly over DWM Acrylic.
-
 The root `Cargo.toml` substitutes this copy with `[patch.crates-io]`. Delete
 the directory and the patch once iced picks such a format itself and shares
 its image cache.

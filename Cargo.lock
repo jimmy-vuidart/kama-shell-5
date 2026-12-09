@@ -1070,6 +1070,8 @@ dependencies = [
  "coquille-theme",
  "iced",
  "raw-window-handle",
+ "serde",
+ "serde_json",
  "tokio",
  "tracing",
  "tracing-subscriber",
