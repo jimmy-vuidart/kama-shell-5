@@ -151,7 +151,7 @@ fn tile_button<'a>(
         .style(move |_, status| {
             let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
             let background = match (active, palette.metal, hovered) {
-                // Brushed metal stays even: its light is the moving beam.
+                // Polished gold stays even: its light is the moving beam.
                 (true, Some(_), _) => palette.active_fill(),
                 (_, _, true) => Background::Color(hover),
                 (_, _, false) => Background::Color(idle),

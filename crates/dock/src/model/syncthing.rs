@@ -203,6 +203,7 @@ fn unescape_xml(text: &str) -> String {
 }
 
 /// Parses the `Configuration file:` path from `syncthing serve --paths` or `syncthing paths`.
+#[cfg_attr(windows, allow(dead_code))]
 pub fn parse_cli_config_path(stdout: &str) -> Option<String> {
     let mut lines = stdout.lines();
     while let Some(line) = lines.next() {

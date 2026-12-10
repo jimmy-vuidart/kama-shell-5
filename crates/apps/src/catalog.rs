@@ -173,13 +173,20 @@ impl Catalog {
 
     /// Reads the desktop files of the system and of the user.
     pub fn load() -> Self {
-        let languages = languages(&std::env::var("LANG").unwrap_or_default());
-        let mut apps: BTreeMap<String, App> = BTreeMap::new();
-        // The directories that come first win, hence the reverse order.
-        for directory in data_directories().into_iter().rev() {
-            read_directory(&directory.join("applications"), &languages, &mut apps);
+        #[cfg(windows)]
+        {
+            Self::new(crate::windows_apps::load_apps())
         }
-        Self::new(apps.into_values().collect())
+        #[cfg(not(windows))]
+        {
+            let languages = languages(&std::env::var("LANG").unwrap_or_default());
+            let mut apps: BTreeMap<String, App> = BTreeMap::new();
+            // The directories that come first win, hence the reverse order.
+            for directory in data_directories().into_iter().rev() {
+                read_directory(&directory.join("applications"), &languages, &mut apps);
+            }
+            Self::new(apps.into_values().collect())
+        }
     }
 
     pub fn apps(&self) -> &[App] {
@@ -231,10 +238,18 @@ pub fn data_directories() -> Vec<PathBuf> {
 /// changes when one is added, removed or rewritten. Cheaper than reading
 /// them, so that a catalog is read again only when it would differ.
 pub fn fingerprint() -> u64 {
-    let directories = data_directories().into_iter();
-    fingerprint_of(directories.map(|directory| directory.join("applications")))
+    #[cfg(windows)]
+    {
+        crate::windows_apps::fingerprint()
+    }
+    #[cfg(not(windows))]
+    {
+        let directories = data_directories().into_iter();
+        fingerprint_of(directories.map(|directory| directory.join("applications")))
+    }
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 fn fingerprint_of(directories: impl Iterator<Item = PathBuf>) -> u64 {
     let mut hasher = DefaultHasher::new();
     for directory in directories {
@@ -260,6 +275,7 @@ fn fingerprint_of(directories: impl Iterator<Item = PathBuf>) -> u64 {
     hasher.finish()
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 fn read_directory(directory: &Path, languages: &[String], apps: &mut BTreeMap<String, App>) {
     let Ok(entries) = std::fs::read_dir(directory) else {
         return;

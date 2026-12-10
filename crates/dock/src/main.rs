@@ -6,13 +6,12 @@ mod backend;
 mod config;
 mod model;
 mod steam;
+mod surfaces;
 mod ui;
 
-use std::borrow::Cow;
 use std::path::PathBuf;
 
 use clap::Parser;
-use iced_layershell::settings::{LayerShellSettings, Settings, StartMode};
 
 use crate::app::{Dock, Options};
 use crate::backend::Backend;
@@ -56,25 +55,10 @@ struct Cli {
 }
 
 fn state_dir() -> PathBuf {
-    let home = || PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-    let base = std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home().join(".local/state"));
-    base.join("coquille")
+    coquille_config::paths::state_dir().unwrap_or_else(|| PathBuf::from("coquille-state"))
 }
 
-fn main() -> iced_layershell::Result {
-    let cli = Cli::parse();
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-        tracing_subscriber::EnvFilter::new(
-            "warn,wgpu_hal=error,usvg=error,svgtree=error,layershellev=error,coquille_dock=info",
-        )
-    });
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_writer(std::io::stderr)
-        .init();
-
+fn build_options(cli: Cli) -> Options {
     // Simulated, the dock writes nowhere the real one would: its state goes
     // to a directory of its own.
     let real = match (cli.backends, cli.mock) {
@@ -83,7 +67,7 @@ fn main() -> iced_layershell::Result {
         (None, false) => Backend::DEFAULT.to_vec(),
     };
     let scratch = || std::env::temp_dir().join("coquille-dock-mock");
-    let options = Options {
+    Options {
         real,
         output: cli.output,
         config: cli
@@ -95,8 +79,17 @@ fn main() -> iced_layershell::Result {
             .unwrap_or_else(|| if cli.mock { scratch() } else { state_dir() }),
         launcher: cli.launcher,
         mixer: cli.mixer,
-    };
+    }
+}
 
+#[cfg(target_os = "linux")]
+fn main() -> iced_layershell::Result {
+    use iced_layershell::settings::{LayerShellSettings, Settings, StartMode};
+    use std::borrow::Cow;
+
+    let cli = Cli::parse();
+    init_logging();
+    let options = build_options(cli);
     let fonts = ui::style::FIGTREE
         .iter()
         .map(|font| Cow::Borrowed(*font))
@@ -121,4 +114,35 @@ fn main() -> iced_layershell::Result {
         ..Settings::default()
     })
     .run()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn main() -> iced::Result {
+    let cli = Cli::parse();
+    init_logging();
+    let options = build_options(cli);
+    let mut daemon = iced::daemon(move || Dock::new(options.clone()), Dock::update, Dock::view)
+        .title(|_state: &Dock, _id| String::new())
+        .style(Dock::style)
+        .subscription(Dock::subscription)
+        .default_font(ui::style::REGULAR)
+        .antialiasing(true);
+    for font in ui::style::FIGTREE {
+        daemon = daemon.font(*font);
+    }
+    let result = daemon.run();
+    surfaces::cleanup_all();
+    result
+}
+
+fn init_logging() {
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+        tracing_subscriber::EnvFilter::new(
+            "warn,wgpu_hal=error,usvg=error,svgtree=error,layershellev=error,coquille_dock=info",
+        )
+    });
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .init();
 }

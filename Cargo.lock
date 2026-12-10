@@ -903,7 +903,9 @@ version = "0.1.0"
 dependencies = [
  "coquille-theme",
  "freedesktop-icons",
+ "image",
  "tracing",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -929,6 +931,7 @@ dependencies = [
  "coquille-ui",
  "iced",
  "iced_layershell",
+ "raw-window-handle",
  "serde",
  "serde_json",
  "system-tray",
@@ -937,6 +940,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ureq",
+ "windows 0.62.2",
  "x11rb",
  "zbus",
 ]
@@ -1054,6 +1058,24 @@ dependencies = [
  "iced",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "coquille-win"
+version = "0.1.0"
+dependencies = [
+ "coquille-config",
+ "coquille-ipc",
+ "coquille-model",
+ "coquille-theme",
+ "iced",
+ "raw-window-handle",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "windows 0.62.2",
 ]
 
 [[package]]

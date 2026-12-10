@@ -1,6 +1,8 @@
 //! Session notification queue: history, replace, toasts, and do-not-disturb.
 //! Pure logic; D-Bus and drawing live elsewhere.
 
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+
 use coquille_model::OutputRole;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};

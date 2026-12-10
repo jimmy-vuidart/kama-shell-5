@@ -6,10 +6,7 @@ use toml_edit::{DocumentMut, Item, Table, Value};
 
 /// Where the configuration is, unless a path is given.
 pub fn default_path() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".config")))?;
-    Some(base.join("coquille/config.toml"))
+    crate::paths::config_file()
 }
 
 /// The file with another value for a setting. `path` names it from the top:

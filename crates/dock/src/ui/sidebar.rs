@@ -30,6 +30,7 @@ pub const MAX_ICON_SIZE: u32 = 64;
 pub const TOOLTIP_REACH: u32 = 240;
 
 const SEP_HEIGHT: f32 = 1.0;
+#[cfg(not(windows))]
 const TOOLTIP_GAP: f32 = 10.0;
 
 /// Layout metrics of the side bar, derived from the
@@ -257,14 +258,19 @@ pub fn view<'a>(dock: &'a Dock, bar: &'a BarState, palette: Palette) -> Element<
     .align_x(rim_align);
 
     let sidebar: Element<'a, Message> = stack![bar_bg, inner_rim].into();
-    let tooltip_area = hover_tooltip(bar, side, metrics, palette);
-
-    let layout = match side {
-        Side::Left => row![sidebar, tooltip_area],
-        Side::Right => row![tooltip_area, sidebar],
-    };
-
-    layout.width(Length::Fill).height(Length::Fill).into()
+    #[cfg(windows)]
+    {
+        sidebar
+    }
+    #[cfg(not(windows))]
+    {
+        let tooltip_area = hover_tooltip(bar, side, metrics, palette);
+        let layout = match side {
+            Side::Left => row![sidebar, tooltip_area],
+            Side::Right => row![tooltip_area, sidebar],
+        };
+        layout.width(Length::Fill).height(Length::Fill).into()
+    }
 }
 
 fn separator_line<'a>(metrics: Metrics, palette: Palette) -> Element<'a, Message> {
@@ -812,6 +818,7 @@ fn is_headphones(dock: &Dock) -> bool {
         || name.contains("headset")
 }
 
+#[cfg(not(windows))]
 fn hover_tooltip<'a>(
     bar: &'a BarState,
     side: Side,

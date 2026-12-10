@@ -1,0 +1,57 @@
+[package]
+name = "coquille-win"
+description = "Windows 11 window manager and shell proof-of-concept for coquille."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "coquille-win"
+path = "src/main.rs"
+
+[[bin]]
+name = "coquille-win-supervisor"
+path = "src/bin/supervisor.rs"
+
+[[bin]]
+name = "coquille-win-glass"
+path = "src/bin/glass_poc.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+coquille-config.workspace = true
+coquille-ipc.workspace = true
+coquille-model.workspace = true
+coquille-theme.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+iced = { version = "0.14", default-features = false, features = ["wgpu", "crisp", "web-colors", "tokio", "advanced"] }
+raw-window-handle = "0.6"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_Console",
+    "Win32_System_LibraryLoader",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
+    "Win32_System_Shutdown",
+    "Win32_System_Threading",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[lints]
+workspace = true

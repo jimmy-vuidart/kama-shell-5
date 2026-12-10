@@ -19,13 +19,15 @@ pub fn icon_theme() -> String {
 /// Reads the icon theme of the user again, and remembers it. Blocking:
 /// for a thread of its own, or a moment where waiting does not matter.
 pub fn reread_icon_theme() -> String {
-    let output = std::process::Command::new("gsettings")
+    #[cfg(target_os = "linux")]
+    let answer = std::process::Command::new("gsettings")
         .args(["get", "org.gnome.desktop.interface", "icon-theme"])
-        .output();
-    let answer = output
+        .output()
         .ok()
         .and_then(|output| String::from_utf8(output.stdout).ok())
         .unwrap_or_default();
+    #[cfg(not(target_os = "linux"))]
+    let answer = String::new();
     let theme = theme_name(&answer).unwrap_or_else(|| "Adwaita".to_owned());
     if let Ok(mut known) = SYSTEM_THEME.lock() {
         *known = Some(theme.clone());
@@ -69,11 +71,16 @@ pub fn find_icon(name: &str, theme: &str) -> Option<PathBuf> {
         return known;
     }
     // Looked for without holding the lock: it reads directories.
+    #[cfg(target_os = "linux")]
     let path = freedesktop_icons::lookup(name)
         .with_theme(theme)
         .with_size(48)
         .with_cache()
         .find();
+    #[cfg(windows)]
+    let path = crate::windows_apps::extract_icon_png(name);
+    #[cfg(all(not(target_os = "linux"), not(windows)))]
+    let path: Option<PathBuf> = None;
     if let Ok(mut found) = FOUND.lock() {
         if found.len() >= REMEMBERED {
             found.clear();

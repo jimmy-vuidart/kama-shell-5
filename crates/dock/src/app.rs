@@ -11,14 +11,12 @@ use coquille_ipc::{Command, Event, GlassShape, MediaKey, ScreenshotTarget, Snaps
 use coquille_model::OutputRole;
 use iced::widget::operation;
 use iced::{Color, Element, Size, Subscription, Task, keyboard, window};
-use iced_layershell::actions::{ActionCallback, IcedNewPopupSettings};
-use iced_layershell::reexport::{
-    Anchor, KeyboardInteractivity, Layer, NewLayerShellSettings, OutputOption, PopupAnchor,
-    PopupGravity,
-};
+#[cfg(target_os = "linux")]
 use iced_layershell::to_layer_message;
 use tokio::sync::mpsc::UnboundedSender;
 use tracing::{debug, info, warn};
+
+use crate::surfaces::{self, OutputTarget, PopupSpec, SurfaceRole, SurfaceSpec};
 
 use crate::backend::{
     self, Audio, Backend, Request, SessionAction, Switch, compositor,
@@ -32,7 +30,7 @@ use crate::model::battery::{self, Alert, Battery, Charge};
 use crate::model::launcher;
 use crate::model::mixer::{self, Volumes};
 use crate::model::notify::{
-    CloseReason, Icon as NoticeIcon, MAX_VISIBLE, Notice, NotifyState, ToastAnchor, ToastGeometry,
+    CloseReason, Icon as NoticeIcon, MAX_VISIBLE, Notice, NotifyState, ToastGeometry,
     ToastSurfacePlan, toast_geometry, toast_surface_plan,
 };
 use crate::model::osd::{self, Osd, Reading};
@@ -179,7 +177,7 @@ pub enum Toggle {
     NightLight,
 }
 
-#[to_layer_message(multi)]
+#[cfg_attr(target_os = "linux", to_layer_message(multi))]
 #[derive(Debug, Clone)]
 pub enum Message {
     /// Once a second: the clock.
@@ -203,6 +201,7 @@ pub enum Message {
     TrayClick(String),
     TrayMiddle(String),
     TrayMenu(window::Id, usize),
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     TrayMenuItemClick {
         address: String,
         menu_path: String,
@@ -308,18 +307,18 @@ impl std::fmt::Display for OutputChoice {
 
 enum PendingPopup {
     Entry {
-        settings: IcedNewPopupSettings,
+        spec: PopupSpec,
         bar_id: window::Id,
         key: String,
     },
     Tray {
-        settings: IcedNewPopupSettings,
+        spec: PopupSpec,
         bar_id: window::Id,
         address: String,
     },
     /// The menu of an application of the grid of a launcher.
     App {
-        settings: IcedNewPopupSettings,
+        spec: PopupSpec,
         surface_id: window::Id,
         key: String,
         entry: Box<Entry>,
@@ -846,36 +845,31 @@ impl Dock {
             // has no real output to put the others on.
             let named = self.options.output.clone().filter(|_| index == 0);
             let (output, output_name) = match (named, simulated) {
-                (Some(name), _) => (OutputOption::OutputName(name.clone()), Some(name)),
-                (None, true) if index == 0 => (OutputOption::Active, None),
+                (Some(name), _) => (OutputTarget::OutputName(name.clone()), Some(name)),
+                (None, true) if index == 0 => (OutputTarget::Active, None),
                 (None, true) => continue,
                 (None, false) => match self.screen(screen) {
                     Some(known) => (
-                        OutputOption::OutputName(known.name.clone()),
+                        OutputTarget::OutputName(known.name.clone()),
                         Some(known.name.clone()),
                     ),
                     // Not known yet: the state of the compositor will tell.
                     None => continue,
                 },
             };
-            let anchor = match side {
-                Side::Left => Anchor::Left | Anchor::Top | Anchor::Bottom,
-                Side::Right => Anchor::Right | Anchor::Top | Anchor::Bottom,
-            };
             let height = self.screen(screen).map_or(1080, |s| s.height.max(1) as u32);
-            let (id, task) = Message::layershell_open(NewLayerShellSettings {
-                // Anchored top and bottom: no height stretches it to the
-                // whole height of the output.
-                size: Some((metrics.surface_width, 0)),
-                layer: Layer::Top,
-                anchor,
-                exclusive_zone: Some(metrics.exclusive_zone),
-                margin: None,
-                keyboard_interactivity: KeyboardInteractivity::None,
-                output_option: output,
-                events_transparent: false,
-                namespace: Some(BAR_NAMESPACE.to_owned()),
-            });
+            let (id, task) = surfaces::open_surface(
+                SurfaceSpec {
+                    role: SurfaceRole::SideBar {
+                        side,
+                        width: metrics.surface_width,
+                        exclusive: metrics.exclusive_zone,
+                    },
+                    output,
+                    namespace: BAR_NAMESPACE.to_owned(),
+                },
+                self.snapshot.theme.is_dark(),
+            );
             self.bars.push(BarState {
                 id,
                 screen,
@@ -897,14 +891,14 @@ impl Dock {
     /// surface nobody sees costs its swapchain in video memory.
     fn sync_homes(&mut self) -> Task<Message> {
         let simulated = !self.options.is_real(Backend::Compositor);
-        let wanted: Vec<(OutputRole, Option<String>, OutputOption)> = if simulated {
+        let wanted: Vec<(OutputRole, Option<String>, OutputTarget)> = if simulated {
             // In `--mock`, a single active output exists.
             let screen = self.bars.first().map_or(OutputRole::Left, |bar| bar.screen);
             let output = self
                 .options
                 .output
                 .clone()
-                .map_or(OutputOption::Active, OutputOption::OutputName);
+                .map_or(OutputTarget::Active, OutputTarget::OutputName);
             vec![(screen, self.options.output.clone(), output)]
                 .into_iter()
                 .filter(|(role, ..)| launcher::shows_home(&self.snapshot, *role))
@@ -918,7 +912,7 @@ impl Dock {
                     (
                         screen.role,
                         Some(screen.name.clone()),
-                        OutputOption::OutputName(screen.name.clone()),
+                        OutputTarget::OutputName(screen.name.clone()),
                     )
                 })
                 .collect()
@@ -943,18 +937,14 @@ impl Dock {
             {
                 continue;
             }
-            let (id, task) = Message::layershell_open(NewLayerShellSettings {
-                size: None,
-                layer: Layer::Bottom,
-                anchor: Anchor::Left | Anchor::Right | Anchor::Top | Anchor::Bottom,
-                // Beside the side bar, which keeps its edge.
-                exclusive_zone: Some(0),
-                margin: None,
-                keyboard_interactivity: KeyboardInteractivity::OnDemand,
-                output_option: output,
-                events_transparent: false,
-                namespace: Some(HOME_NAMESPACE.to_owned()),
-            });
+            let (id, task) = surfaces::open_surface(
+                SurfaceSpec {
+                    role: SurfaceRole::Home,
+                    output,
+                    namespace: HOME_NAMESPACE.to_owned(),
+                },
+                self.snapshot.theme.is_dark(),
+            );
             self.homes.push(Home {
                 id,
                 screen: role,
@@ -1009,18 +999,14 @@ impl Dock {
         let close_prev = self.close_popover();
         let side = self.bar_on(screen).map_or(Side::Left, |bar| bar.side);
         let output = self.output_for_bar(screen);
-        let (id, open) = Message::layershell_open(NewLayerShellSettings {
-            size: None,
-            layer: Layer::Overlay,
-            anchor: Anchor::Left | Anchor::Right | Anchor::Top | Anchor::Bottom,
-            // Beside the side bar, whose pill stays within reach.
-            exclusive_zone: Some(0),
-            margin: None,
-            keyboard_interactivity: KeyboardInteractivity::Exclusive,
-            output_option: output,
-            events_transparent: false,
-            namespace: Some(CONTROLS_NAMESPACE.to_owned()),
-        });
+        let (id, open) = surfaces::open_surface(
+            SurfaceSpec {
+                role: SurfaceRole::Controls,
+                output,
+                namespace: CONTROLS_NAMESPACE.to_owned(),
+            },
+            self.snapshot.theme.is_dark(),
+        );
         self.popover = Some(Popover {
             id,
             screen,
@@ -1046,17 +1032,11 @@ impl Dock {
             let id = self.bars[index].id;
             let resize = if self.bars[index].size.0 != metrics.surface_width {
                 self.bars[index].size.0 = metrics.surface_width;
-                Task::done(Message::SizeChange {
-                    id,
-                    size: (metrics.surface_width, 0),
-                })
+                surfaces::resize_surface(id, (metrics.surface_width, 0))
             } else {
                 Task::none()
             };
-            let exclusive = Task::done(Message::ExclusiveZoneChange {
-                id,
-                zone_size: metrics.exclusive_zone,
-            });
+            let exclusive = surfaces::set_exclusive_zone(id, metrics.exclusive_zone);
             tasks.push(resize.chain(exclusive).chain(self.input_region(id)));
         }
         Task::batch(tasks)
@@ -1068,13 +1048,10 @@ impl Dock {
         let Some(bar) = self.bar(id) else {
             return Task::none();
         };
-        let (x, y, width, height) =
-            self.metrics()
-                .input_region(bar.side, bar.size.0, bar.size.1.max(1080));
-        Task::done(Message::SetInputRegion {
-            id,
-            callback: ActionCallback::new(move |region| region.add(x, y, width, height)),
-        })
+        let rect = self
+            .metrics()
+            .input_region(bar.side, bar.size.0, bar.size.1.max(1080));
+        surfaces::set_input_region(id, rect)
     }
 
     /// Asks the compositor for something; simulated, the made-up world
@@ -1552,18 +1529,14 @@ impl Dock {
             let refresh = self.fetch_widgets_if_due(Duration::from_secs(10));
             return Task::batch([close_popover, focus, refresh]);
         }
-        let (id, task) = Message::layershell_open(NewLayerShellSettings {
-            size: None,
-            layer: Layer::Overlay,
-            anchor: Anchor::Left | Anchor::Right | Anchor::Top | Anchor::Bottom,
-            // Beside the side bar, which stays within reach.
-            exclusive_zone: Some(0),
-            margin: None,
-            keyboard_interactivity: KeyboardInteractivity::Exclusive,
-            output_option: self.output_for_bar(screen),
-            events_transparent: false,
-            namespace: Some(LAUNCHER_NAMESPACE.to_owned()),
-        });
+        let (id, task) = surfaces::open_surface(
+            SurfaceSpec {
+                role: SurfaceRole::Launcher,
+                output: self.output_for_bar(screen),
+                namespace: LAUNCHER_NAMESPACE.to_owned(),
+            },
+            self.snapshot.theme.is_dark(),
+        );
         self.launcher = Some(Launcher {
             id,
             screen,
@@ -1622,32 +1595,29 @@ impl Dock {
             self.pending_popup = Some(pending);
             return Task::none();
         }
+        let dark = self.snapshot.theme.is_dark();
         match pending {
-            PendingPopup::Entry {
-                settings,
-                bar_id,
-                key,
-            } => {
-                let (popup, open) = Message::popup_open(settings);
+            PendingPopup::Entry { spec, bar_id, key } => {
+                let (popup, open) = surfaces::open_popup(spec, dark);
                 self.menu = Some((popup, bar_id, key, None));
                 open
             }
             PendingPopup::Tray {
-                settings,
+                spec,
                 bar_id,
                 address,
             } => {
-                let (popup, open) = Message::popup_open(settings);
+                let (popup, open) = surfaces::open_popup(spec, dark);
                 self.tray_menu = Some((popup, bar_id, address));
                 open
             }
             PendingPopup::App {
-                settings,
+                spec,
                 surface_id,
                 key,
                 entry,
             } => {
-                let (popup, open) = Message::popup_open(settings);
+                let (popup, open) = surfaces::open_popup(spec, dark);
                 self.menu = Some((popup, surface_id, key, Some(*entry)));
                 open
             }
@@ -1742,17 +1712,18 @@ impl Dock {
             return Task::none();
         }
         let close = self.close_osd();
-        let (id, open) = Message::layershell_open(NewLayerShellSettings {
-            size: Some((osd::WIDTH, osd::HEIGHT)),
-            layer: Layer::Overlay,
-            anchor: Anchor::Bottom,
-            exclusive_zone: Some(-1),
-            margin: Some((0, 0, osd::MARGIN, 0)),
-            keyboard_interactivity: KeyboardInteractivity::None,
-            output_option: self.output_for_bar(screen),
-            events_transparent: true,
-            namespace: Some(OSD_NAMESPACE.to_owned()),
-        });
+        let (id, open) = surfaces::open_surface(
+            SurfaceSpec {
+                role: SurfaceRole::Osd {
+                    width: osd::WIDTH,
+                    height: osd::HEIGHT,
+                    margin_bottom: osd::MARGIN,
+                },
+                output: self.output_for_bar(screen),
+                namespace: OSD_NAMESPACE.to_owned(),
+            },
+            self.snapshot.theme.is_dark(),
+        );
         self.osd_surface = Some((id, screen));
         close.chain(open)
     }
@@ -1771,15 +1742,15 @@ impl Dock {
         }
     }
 
-    fn output_for_bar(&self, screen: OutputRole) -> OutputOption {
+    fn output_for_bar(&self, screen: OutputRole) -> OutputTarget {
         let first = self.docks().first().map(|(first, _)| *first) == Some(screen);
         let named = self.options.output.clone().filter(|_| first);
         match (named, self.screen(screen)) {
-            (Some(name), _) => OutputOption::OutputName(name),
+            (Some(name), _) => OutputTarget::OutputName(name),
             (None, Some(known)) if self.options.is_real(Backend::Compositor) => {
-                OutputOption::OutputName(known.name.clone())
+                OutputTarget::OutputName(known.name.clone())
             }
-            _ => OutputOption::Active,
+            _ => OutputTarget::Active,
         }
     }
 
@@ -1803,22 +1774,18 @@ impl Dock {
         shown: usize,
         geometry: ToastGeometry,
     ) -> Task<Message> {
-        let anchor = match geometry.anchor {
-            ToastAnchor::BottomLeft => Anchor::Left | Anchor::Bottom,
-            ToastAnchor::BottomRight => Anchor::Right | Anchor::Bottom,
-        };
-        let (id, task) = Message::layershell_open(NewLayerShellSettings {
-            size: Some((geometry.width, geometry.height)),
-            layer: Layer::Overlay,
-            anchor,
-            // Beside the side bar, in the corner of the screen.
-            exclusive_zone: Some(0),
-            margin: None,
-            keyboard_interactivity: KeyboardInteractivity::None,
-            output_option: self.output_for_bar(screen),
-            events_transparent: false,
-            namespace: Some(TOASTS_NAMESPACE.to_owned()),
-        });
+        let (id, task) = surfaces::open_surface(
+            SurfaceSpec {
+                role: SurfaceRole::Toasts {
+                    anchor: geometry.anchor,
+                    width: geometry.width,
+                    height: geometry.height,
+                },
+                output: self.output_for_bar(screen),
+                namespace: TOASTS_NAMESPACE.to_owned(),
+            },
+            self.snapshot.theme.is_dark(),
+        );
         self.toasts = Some(ToastSurface {
             id,
             screen,
@@ -1836,11 +1803,10 @@ impl Dock {
             return Task::none();
         };
         let (x, y, width, height) = surface.geometry.pile;
-        let (x, y, width, height) = (x as i32, y as i32, width as i32, height as i32);
-        Task::done(Message::SetInputRegion {
-            id: surface.id,
-            callback: ActionCallback::new(move |region| region.add(x, y, width, height)),
-        })
+        surfaces::set_input_region(
+            surface.id,
+            (x as i32, y as i32, width as i32, height as i32),
+        )
     }
 
     fn sync_toasts(&mut self) -> Task<Message> {
@@ -1873,8 +1839,7 @@ impl Dock {
                 let id = surface.id;
                 match plan {
                     ToastSurfacePlan::Resize { size } => {
-                        Task::done(Message::SizeChange { id, size })
-                            .chain(self.toast_input_region())
+                        surfaces::resize_surface(id, size).chain(self.toast_input_region())
                     }
                     _ => Task::none(),
                 }
@@ -2082,6 +2047,7 @@ impl Dock {
             }
             Message::Window(_, _) => Task::none(),
             Message::Closed(id) => {
+                surfaces::on_surface_closed(id);
                 self.closing_popups.retain(|closing| *closing != id);
                 let pending_open = if self.closing_popups.is_empty() {
                     self.pending_popup
@@ -2210,14 +2176,16 @@ impl Dock {
                     self.metrics()
                         .entry_menu_rect(bar.side, bar.size.0, index, bar.pinned());
                 let (parent, anchor) = self.menu_parent(id, rect);
-                let (corner, grows) = popup_placement(bar.side);
-                let settings = IcedNewPopupSettings::new(parent, size, anchor)
-                    .anchor(corner)
-                    .gravity(grows);
+                let spec = PopupSpec {
+                    parent,
+                    size,
+                    anchor_rect: anchor,
+                    side: Some(bar.side),
+                };
                 let key = entry.identity.key.clone();
                 let close = self.close_menu().chain(self.close_tray_menu());
                 let open = self.open_popup(PendingPopup::Entry {
-                    settings,
+                    spec,
                     bar_id: id,
                     key,
                 });
@@ -2270,14 +2238,16 @@ impl Dock {
                     index,
                 );
                 let (parent, anchor) = self.menu_parent(id, rect);
-                let (corner, grows) = popup_placement(bar.side);
-                let settings = IcedNewPopupSettings::new(parent, size, anchor)
-                    .anchor(corner)
-                    .gravity(grows);
+                let spec = PopupSpec {
+                    parent,
+                    size,
+                    anchor_rect: anchor,
+                    side: Some(bar.side),
+                };
                 let address = item.address.clone();
                 let close = self.close_tray_menu().chain(self.close_menu());
                 let open = self.open_popup(PendingPopup::Tray {
-                    settings,
+                    spec,
                     bar_id: id,
                     address,
                 });
@@ -2452,15 +2422,28 @@ impl Dock {
                     }
                     return Task::none();
                 }
-                if self.link.is_none() {
-                    return self.update(Message::SessionRefused(
-                        "Verrouiller : le compositeur ne répond pas.".to_owned(),
-                    ));
+                #[cfg(windows)]
+                {
+                    info!("locking Windows workstation");
+                    if let Err(err) = backend::lock_workstation() {
+                        return self
+                            .update(Message::SessionRefused(format!("Verrouiller : {err}")));
+                    }
+                    let close_pop = self.close_popover();
+                    close_pop.chain(self.update(Message::CloseLauncher))
                 }
-                info!("locking session");
-                self.send(Command::Lock);
-                let close_pop = self.close_popover();
-                close_pop.chain(self.update(Message::CloseLauncher))
+                #[cfg(not(windows))]
+                {
+                    if self.link.is_none() {
+                        return self.update(Message::SessionRefused(
+                            "Verrouiller : le compositeur ne répond pas.".to_owned(),
+                        ));
+                    }
+                    info!("locking session");
+                    self.send(Command::Lock);
+                    let close_pop = self.close_popover();
+                    close_pop.chain(self.update(Message::CloseLauncher))
+                }
             }
             Message::Session(action) => {
                 if let Some(popover) = &mut self.popover {
@@ -2488,46 +2471,73 @@ impl Dock {
                     return Task::none();
                 }
                 info!(?action, "session action");
-                let lock_before_suspend = action == SessionAction::Suspend && self.link.is_some();
-                if lock_before_suspend {
-                    // Best-effort non-blocking lock before suspending; if no
-                    // locker binary is installed, the compositor logs a
-                    // warning and suspend proceeds normally.
-                    self.send(Command::Lock);
-                }
-                let Some(command) = action.command() else {
-                    // Logging out: the compositor quits, and the session
-                    // with it.
-                    if self.link.is_none() {
-                        let reason = "le compositeur ne répond pas.";
-                        return self.update(Message::SessionRefused(action.failure(reason)));
+                #[cfg(windows)]
+                {
+                    if action == SessionAction::Logout {
+                        if self.link.is_none() {
+                            let reason = "le gestionnaire de fenêtres ne répond pas.";
+                            return self.update(Message::SessionRefused(action.failure(reason)));
+                        }
+                        self.send(Command::Quit);
+                        return Task::none();
                     }
-                    self.send(Command::Quit);
-                    return Task::none();
-                };
-                Task::perform(
-                    async move {
-                        if lock_before_suspend {
-                            // Give the locker a brief moment to bind
-                            // ext-session-lock-v1 before S3 freezes the GPU.
-                            tokio::time::sleep(Duration::from_millis(200)).await;
+                    Task::perform(
+                        async move {
+                            tokio::task::spawn_blocking(move || action.execute_windows())
+                                .await
+                                .map_err(|e| e.to_string())
+                                .and_then(|res| res)
+                                .err()
+                                .map(|err| action.failure(&err))
+                        },
+                        |refusal| refusal,
+                    )
+                    .and_then(|refusal| Task::done(Message::SessionRefused(refusal)))
+                }
+                #[cfg(not(windows))]
+                {
+                    let lock_before_suspend =
+                        action == SessionAction::Suspend && self.link.is_some();
+                    if lock_before_suspend {
+                        // Best-effort non-blocking lock before suspending; if no
+                        // locker binary is installed, the compositor logs a
+                        // warning and suspend proceeds normally.
+                        self.send(Command::Lock);
+                    }
+                    let Some(command) = action.command() else {
+                        // Logging out: the compositor quits, and the session
+                        // with it.
+                        if self.link.is_none() {
+                            let reason = "le compositeur ne répond pas.";
+                            return self.update(Message::SessionRefused(action.failure(reason)));
                         }
-                        let run = tokio::process::Command::new(command[0])
-                            .args(&command[1..])
-                            .output()
-                            .await;
-                        match run {
-                            Ok(output) if output.status.success() => None,
-                            Ok(output) => {
-                                let said = String::from_utf8_lossy(&output.stderr);
-                                Some(action.failure(&said))
+                        self.send(Command::Quit);
+                        return Task::none();
+                    };
+                    Task::perform(
+                        async move {
+                            if lock_before_suspend {
+                                // Give the locker a brief moment to bind
+                                // ext-session-lock-v1 before S3 freezes the GPU.
+                                tokio::time::sleep(Duration::from_millis(200)).await;
                             }
-                            Err(error) => Some(action.failure(&error.to_string())),
-                        }
-                    },
-                    |refusal| refusal,
-                )
-                .and_then(|refusal| Task::done(Message::SessionRefused(refusal)))
+                            let run = tokio::process::Command::new(command[0])
+                                .args(&command[1..])
+                                .output()
+                                .await;
+                            match run {
+                                Ok(output) if output.status.success() => None,
+                                Ok(output) => {
+                                    let said = String::from_utf8_lossy(&output.stderr);
+                                    Some(action.failure(&said))
+                                }
+                                Err(error) => Some(action.failure(&error.to_string())),
+                            }
+                        },
+                        |refusal| refusal,
+                    )
+                    .and_then(|refusal| Task::done(Message::SessionRefused(refusal)))
+                }
             }
             Message::SessionRefused(why) => {
                 warn!(why, "session action refused");
@@ -2682,13 +2692,16 @@ impl Dock {
                 let menu = bar::menu(&entry, &self.present_screens());
                 let size = (ui::menu::WIDTH, ui::menu::height(&menu));
                 let anchor = (200, 320, 1, 1);
-                let settings = IcedNewPopupSettings::new(surface_id, size, anchor)
-                    .anchor(PopupAnchor::TopLeft)
-                    .gravity(PopupGravity::BottomRight);
+                let spec = PopupSpec {
+                    parent: surface_id,
+                    size,
+                    anchor_rect: anchor,
+                    side: None,
+                };
                 let close = self.close_menu().chain(self.close_tray_menu());
                 let entry_key = entry.identity.key.clone();
                 let open = self.open_popup(PendingPopup::App {
-                    settings,
+                    spec,
                     surface_id,
                     key: entry_key,
                     entry: Box::new(entry),
@@ -2788,7 +2801,7 @@ impl Dock {
                 Task::none()
             }
             Message::OpenProjectTask(url) | Message::OpenExternalUrl(url) => {
-                if let Err(error) = std::process::Command::new("xdg-open").arg(&url).spawn() {
+                if let Err(error) = coquille_apps::open_url(&url) {
                     warn!(%url, %error, "failed to open URL");
                 }
                 let close_pop = self.close_popover();
@@ -2801,6 +2814,7 @@ impl Dock {
                 Task::none()
             }
             // The messages added for the layer shell are handled by it.
+            #[cfg(target_os = "linux")]
             _ => Task::none(),
         }
     }
@@ -3055,7 +3069,11 @@ impl Dock {
             }));
         }
         if self.options.is_real(Backend::Compositor) {
-            if let Some(socket) = coquille_ipc::socket_from_env() {
+            #[cfg(windows)]
+            let endpoint = coquille_ipc::default_endpoint();
+            #[cfg(not(windows))]
+            let endpoint = coquille_ipc::socket_from_env();
+            if let Some(socket) = endpoint {
                 let link = compositor::subscription(socket).map(Message::Compositor);
                 subscriptions.push(link);
             }
@@ -3072,6 +3090,7 @@ impl Dock {
         if self.options.is_real(Backend::Brightness) {
             subscriptions.push(services::brightness_subscription().map(Message::Backend));
         }
+        #[cfg(target_os = "linux")]
         if self.options.is_real(Backend::Tray) {
             subscriptions.push(backend::tray::subscription().map(Message::Backend));
         }
@@ -3081,6 +3100,7 @@ impl Dock {
         if self.options.is_real(Backend::Syncthing) {
             subscriptions.push(backend::syncthing::subscription().map(Message::Backend));
         }
+        #[cfg(target_os = "linux")]
         if self.options.is_real(Backend::Notifications) {
             subscriptions.push(backend::notify::subscription().map(Message::Backend));
         }
@@ -3156,14 +3176,6 @@ impl Dock {
     }
 }
 
-/// Where a menu of a side bar opens: beside the bar, away from its edge.
-fn popup_placement(side: Side) -> (PopupAnchor, PopupGravity) {
-    match side {
-        Side::Left => (PopupAnchor::TopRight, PopupGravity::BottomRight),
-        Side::Right => (PopupAnchor::TopLeft, PopupGravity::BottomLeft),
-    }
-}
-
 /// The applications of the launcher, from A to Z. Steam writes a desktop
 /// file for each game: those are listed with the games, not here.
 fn launcher_apps(catalog: &Catalog) -> Vec<App> {
@@ -3198,6 +3210,9 @@ fn quoted(text: &str) -> String {
 /// next to this one, else the one of the `PATH`, on the configuration file
 /// this dock reads.
 fn settings_command(config: &Path) -> String {
+    #[cfg(windows)]
+    const PROGRAM: &str = "coquille-settings.exe";
+    #[cfg(not(windows))]
     const PROGRAM: &str = "coquille-settings";
     let beside = std::env::current_exe()
         .ok()
@@ -3211,27 +3226,29 @@ fn settings_command(config: &Path) -> String {
 /// Starts a program of the user, detached from the dock.
 pub fn spawn(command: &str) {
     info!(command, "starting");
-    let detached = format!("{command} >/dev/null 2>&1 &");
-    let started = std::process::Command::new("sh")
-        .arg("-c")
-        .arg(detached)
-        .status();
-    if let Err(error) = started {
+    if let Err(error) = coquille_apps::launch_command(command) {
         warn!(command, %error, "cannot start");
     }
 }
 
 /// The name of the user, as the system has it: the full one, else the login.
 fn user_name() -> String {
-    let login = std::env::var("USER").unwrap_or_default();
-    let accounts = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
-    let full = accounts.lines().find_map(|line| {
-        let mut fields = line.split(':');
-        let name = fields.next()?;
-        let full = fields.nth(3)?.split(',').next()?;
-        (name == login && !full.is_empty()).then(|| full.to_owned())
-    });
-    full.unwrap_or(login)
+    #[cfg(windows)]
+    {
+        std::env::var("USERNAME").unwrap_or_default()
+    }
+    #[cfg(not(windows))]
+    {
+        let login = std::env::var("USER").unwrap_or_default();
+        let accounts = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
+        let full = accounts.lines().find_map(|line| {
+            let mut fields = line.split(':');
+            let name = fields.next()?;
+            let full = fields.nth(3)?.split(',').next()?;
+            (name == login && !full.is_empty()).then(|| full.to_owned())
+        });
+        full.unwrap_or(login)
+    }
 }
 
 /// Time left until `deadline`, rounded up to the millisecond (so that the
@@ -3240,6 +3257,23 @@ fn until(now: Instant, deadline: Instant) -> Duration {
     let left = deadline.saturating_duration_since(now);
     let ms = u64::try_from(left.as_nanos().div_ceil(1_000_000)).unwrap_or(u64::MAX);
     Duration::from_millis(ms.max(50))
+}
+
+/// Opening layer surfaces and popups from `surfaces`: the helpers made by
+/// `to_layer_message` are private to this module.
+#[cfg(target_os = "linux")]
+impl Message {
+    pub(crate) fn open_layer(
+        settings: iced_layershell::reexport::NewLayerShellSettings,
+    ) -> (window::Id, Task<Message>) {
+        Self::layershell_open(settings)
+    }
+
+    pub(crate) fn open_popup(
+        settings: iced_layershell::actions::IcedNewPopupSettings,
+    ) -> (window::Id, Task<Message>) {
+        Self::popup_open(settings)
+    }
 }
 
 #[cfg(test)]

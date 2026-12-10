@@ -4,7 +4,9 @@
 //!
 //! Everything goes through `pactl` and `parec`, which PipeWire ships for
 //! that purpose: no library to link, nothing to keep in step with the
-//! server.
+//! server. On Windows, `subscription()` delegates to `audio_win` (Core Audio).
+
+#![cfg_attr(windows, allow(dead_code, unused_imports))]
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -295,6 +297,12 @@ fn coalesce_requests(requests: impl IntoIterator<Item = Request>) -> Vec<Request
     coalesced
 }
 
+#[cfg(windows)]
+pub fn subscription() -> Subscription<Update> {
+    super::audio_win::subscription()
+}
+
+#[cfg(not(windows))]
 pub fn subscription() -> Subscription<Update> {
     Subscription::run(service)
 }

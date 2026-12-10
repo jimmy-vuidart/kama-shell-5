@@ -3,10 +3,14 @@
 use coquille_ui::shine;
 use iced::widget::{Column, button, column, container, row, space, text};
 use iced::{Alignment, Element, Length, Padding};
+#[cfg(target_os = "linux")]
 use system_tray::menu::{MenuItem, MenuType, ToggleState, ToggleType};
 
+#[cfg(target_os = "linux")]
 use super::icons::{self, Glyph};
-use super::style::{self, Palette};
+use super::style;
+#[cfg(target_os = "linux")]
+use super::style::Palette;
 use crate::app::{Dock, Message};
 use crate::model::tray::TrayItem;
 
@@ -20,6 +24,7 @@ const GAP: f32 = 2.0;
 /// Height of the popup for a tray item's menu.
 pub fn height(item: &TrayItem) -> u32 {
     let mut total = 2.0 * PADDING + HEADER + GAP;
+    #[cfg(target_os = "linux")]
     if let Some(menu) = &item.menu {
         for sub in &menu.submenus {
             if !sub.visible {
@@ -33,6 +38,11 @@ pub fn height(item: &TrayItem) -> u32 {
         }
     } else {
         // Fallback item: single "Ouvrir" action
+        total += ITEM_HEIGHT + GAP;
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = item;
         total += ITEM_HEIGHT + GAP;
     }
     total.ceil() as u32
@@ -63,6 +73,7 @@ pub fn view<'a>(dock: &'a Dock, item: &'a TrayItem) -> Element<'a, Message> {
     let mut content: Column<'_, Message> =
         column![container(header).padding(Padding::from([0.0, 4.0])), rule()].spacing(GAP);
 
+    #[cfg(target_os = "linux")]
     if let (Some(menu), Some(menu_path)) = (&item.menu, &item.menu_path) {
         for sub in &menu.submenus {
             if !sub.visible {
@@ -93,6 +104,20 @@ pub fn view<'a>(dock: &'a Dock, item: &'a TrayItem) -> Element<'a, Message> {
         content = content.push(open_btn);
     }
 
+    #[cfg(not(target_os = "linux"))]
+    {
+        let open_btn = button(
+            container(text("Ouvrir").size(13).color(palette.text)).align_y(Alignment::Center),
+        )
+        .width(Length::Fill)
+        .height(ITEM_HEIGHT)
+        .padding(Padding::from([0.0, 8.0]))
+        .style(style::flat(palette.hover, 6.0))
+        .on_press(Message::TrayClick(item.address.clone()));
+
+        content = content.push(open_btn);
+    }
+
     shine::panel(
         container(content)
             .width(Length::Fill)
@@ -105,6 +130,7 @@ pub fn view<'a>(dock: &'a Dock, item: &'a TrayItem) -> Element<'a, Message> {
     .into()
 }
 
+#[cfg(target_os = "linux")]
 fn menu_item_row<'a>(
     address: String,
     menu_path: String,
@@ -157,9 +183,11 @@ fn menu_item_row<'a>(
     btn.into()
 }
 
+#[cfg(target_os = "linux")]
 use iced::widget::Row;
 
 /// Removes accelerator underscores like in GTK/Qt ("_Quit" -> "Quit", "__" -> "_").
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn clean_label(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut chars = raw.chars().peekable();
