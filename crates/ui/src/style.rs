@@ -78,6 +78,7 @@ pub struct Metal {
     pub shine_peak: Color,
     pub btn_shine_edge: Color,
     pub btn_shine_core: Color,
+    pub active_shine_core: Color,
     pub active_base: [Color; 5],
     pub active_text: Color,
     pub active_sub: Color,
@@ -97,6 +98,7 @@ impl From<coquille_theme::Metal> for Metal {
             shine_peak: to_iced(metal.shine_peak),
             btn_shine_edge: to_iced(metal.btn_shine_edge),
             btn_shine_core: to_iced(metal.btn_shine_core),
+            active_shine_core: to_iced(metal.active_shine_core),
             active_base: metal.active_base.map(to_iced),
             active_text: to_iced(metal.active_text),
             active_sub: to_iced(metal.active_sub),
@@ -203,7 +205,8 @@ impl Palette {
     }
 
     /// What fills an active or chosen element: polished gold in a metallic
-    /// theme (kama-foundry's primary button), the accent elsewhere.
+    /// theme (kama-foundry's primary button; its moving beam comes from
+    /// `crate::shine`), the accent elsewhere.
     pub fn active_fill(&self) -> Background {
         match self.metal {
             Some(metal) => brushed(metal),

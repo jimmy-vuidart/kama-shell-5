@@ -224,6 +224,8 @@ pub struct Metal {
     /// The diagonal sheen of a button: its edges, then its core.
     pub btn_shine_edge: Color,
     pub btn_shine_core: Color,
+    /// The single beam across an active surface.
+    pub active_shine_core: Color,
     /// An active surface: a 135° gradient through these stops, at
     /// `ACTIVE_STOPS` (the `--gold-metal` of kama-foundry's primary button).
     pub active_base: [Color; 5],
@@ -249,6 +251,7 @@ impl Metal {
         bloom: Color::rgba(245, 201, 106, 8),
         btn_shine_edge: Color::rgba(245, 201, 106, 23),
         btn_shine_core: Color::rgba(255, 248, 220, 61),
+        active_shine_core: Color::rgba(255, 250, 224, 189),
         active_base: [
             Color::rgb(0xc9_a4_52),
             Color::rgb(0xdd_bd_6e),
