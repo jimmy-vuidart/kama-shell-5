@@ -161,8 +161,14 @@ impl Metrics {
         (item_x, item_y, self.btn_size as i32, self.btn_size as i32)
     }
 
+    /// Height of the keyboard layout button, between the tray and the pill.
+    pub fn layout_height(&self) -> f32 {
+        (self.btn_size * 0.72).round()
+    }
+
     /// Logical rectangle `(x, y, width, height)` of tray item `index` inside the
-    /// sidebar surface, used to anchor tray context menus.
+    /// sidebar surface, used to anchor tray context menus. `layout_button`:
+    /// the keyboard layout button sits between the tray and the pill.
     pub fn tray_menu_rect(
         &self,
         side: Side,
@@ -170,7 +176,13 @@ impl Metrics {
         height: u32,
         tray_len: usize,
         index: usize,
+        layout_button: bool,
     ) -> (i32, i32, i32, i32) {
+        let height = if layout_button {
+            height.saturating_sub((self.layout_height() + self.bottom_gap) as u32)
+        } else {
+            height
+        };
         let bx = self.bar_x(side, surface_width);
         let icon = self.tray_icon as i32;
         if tray_len == 0 {
@@ -584,11 +596,11 @@ fn bottom_controls<'a>(
         .spacing(metrics.bottom_gap)
         .align_x(Alignment::Center);
 
-    if let Some(label) = dock.snapshot.layout_label() {
-        col = col.push(layout_button(label, dock.snapshot.qwerty, metrics, palette));
-    }
     if !dock.tray.is_empty() {
         col = col.push(compact_tray(dock, bar, metrics, palette));
+    }
+    if let Some(label) = dock.snapshot.layout_label() {
+        col = col.push(layout_button(label, dock.snapshot.qwerty, metrics, palette));
     }
     col = col.push(split_pill(dock, bar, metrics, palette));
     col.width(metrics.width as f32).into()
@@ -607,7 +619,7 @@ fn layout_button<'a>(
     } else {
         (label, palette.text)
     };
-    let height = (metrics.btn_size * 0.72).round();
+    let height = metrics.layout_height();
     let radius = (height / 2.0).round();
     let zone = button(
         container(
@@ -979,9 +991,9 @@ mod tests {
     #[test]
     fn tray_menu_rect_positions_2_column_grid_above_bottom_pill() {
         let m = Metrics::new(32);
-        let slot0 = m.tray_menu_rect(Side::Left, m.surface_width, 1080, 3, 0);
-        let slot1 = m.tray_menu_rect(Side::Left, m.surface_width, 1080, 3, 1);
-        let slot2 = m.tray_menu_rect(Side::Left, m.surface_width, 1080, 3, 2);
+        let slot0 = m.tray_menu_rect(Side::Left, m.surface_width, 1080, 3, 0, false);
+        let slot1 = m.tray_menu_rect(Side::Left, m.surface_width, 1080, 3, 1, false);
+        let slot2 = m.tray_menu_rect(Side::Left, m.surface_width, 1080, 3, 2, false);
 
         assert_eq!(slot0.2, 16);
         assert_eq!(slot0.3, 16);

@@ -760,6 +760,7 @@ impl Dock {
             bar.size.1.max(1080),
             self.tray.len(),
             index,
+            self.snapshot.layout_label().is_some(),
         );
         let surface = (bar.size.0 as i32, bar.size.1 as i32);
         let (left, top) =
@@ -2240,6 +2241,7 @@ impl Dock {
                     bar.size.1.max(1080),
                     self.tray.len(),
                     index,
+                    self.snapshot.layout_label().is_some(),
                 );
                 let (parent, anchor) = self.menu_parent(id, rect);
                 let spec = PopupSpec {
