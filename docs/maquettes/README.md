@@ -7,6 +7,7 @@ Les ouvrir avant de toucher au rendu. Elles font référence pour les
 | Dossier | Ce que c'est | Fait référence pour |
 |---|---|---|
 | `verre/references/` | Les images d'inspiration du verre liquide | les matières : verre, liserés, flou, ombres |
+| `demarrage/eveil-or.html` | Le splash « Éveil » du thème Or, animé (variante A et tracé complet retenus ; ticket 38) | le démarrage : coquillage, tracé, onde de révélation, durées |
 | `../nouveau_design/` | La spécification et le prototype HTML du nouveau design, thèmes « Or métallique » et « Hyperdrive » | les matières du thème `gold` (jetons, brillance, or brossé, fond) ; ni ses mesures, ni le sélecteur de thème flottant du prototype |
 
 Pour voir l'état réel, faire des captures en imbriqué (`--screenshot`,

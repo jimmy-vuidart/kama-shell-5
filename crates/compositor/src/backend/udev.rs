@@ -110,6 +110,9 @@ struct Screen {
     frame: Duration,
     /// Frames that failed in a row, to keep the log readable.
     failures: u32,
+    /// A frame was shown on it already: the first one is logged, to time the
+    /// start of the session.
+    shown: bool,
     /// Game mode: the shortcuts this screen may still take.
     boost: Boost,
     /// The refresh rate follows the game at the moment.
@@ -224,11 +227,20 @@ struct Gpu {
 fn prepare(fd: OwnedFd, reset: bool) -> anyhow::Result<(Gpu, DrmDeviceNotifier)> {
     let fd = DrmDeviceFd::new(DeviceFd::from(fd));
     let node = DrmNode::from_file(&fd).context("cannot identify the GPU")?;
-    let (drm, drm_events) = DrmDevice::new(fd.clone(), reset).context("cannot set up DRM")?;
+    // Turning the screens off has been seen to wait 3 s per screen on NVIDIA
+    // after a login from GDM (ticket 37): this step is timed.
+    let step = if reset {
+        "DRM device set up, screens turned off"
+    } else {
+        "DRM device set up"
+    };
+    let (drm, drm_events) = crate::startup::timed(step, || DrmDevice::new(fd.clone(), reset))
+        .context("cannot set up DRM")?;
     let gbm = GbmDevice::new(fd).context("cannot set up GBM")?;
 
-    let mut renderer = create_renderer(&gbm)?;
-    let shaders = Shaders::compile(&mut renderer).context("cannot compile the shaders")?;
+    let mut renderer = crate::startup::timed("EGL renderer created", || create_renderer(&gbm))?;
+    let shaders = crate::startup::timed("shaders compiled", || Shaders::compile(&mut renderer))
+        .context("cannot compile the shaders")?;
 
     let render_node = EGLDevice::device_for_display(renderer.egl_context().display())
         .ok()
@@ -350,6 +362,7 @@ pub fn init(
     let (mut session, session_events) =
         LibSeatSession::new().map_err(|error| anyhow!("cannot take the seat: {error}"))?;
     let seat = session.seat();
+    info!(seat, active = session.is_active(), "seat taken");
 
     let path = gpu_path(&seat)?;
     info!(gpu = %path.display(), "using this GPU");
@@ -375,7 +388,11 @@ pub fn init(
             warn!(name = found.name, "this screen has no role and stays off");
             continue;
         };
-        match light(&mut manager, &mut renderer, found, &info, game) {
+        let step = format!("screen {} lit", found.name);
+        let lit = crate::startup::timed(&step, || {
+            light(&mut manager, &mut renderer, found, &info, game)
+        });
+        match lit {
             Ok((screen, output)) => {
                 screens.push(screen);
                 outputs.push((info, output));
@@ -672,6 +689,7 @@ fn light(
         recovery_timer: None,
         frame: Duration::from_secs_f64(1000.0 / f64::from(mode.refresh.max(1))),
         failures: 0,
+        shown: false,
         boost: Boost::new(game.direct_scanout(), game.vrr() && vrr_usable),
         vrr_on: false,
         vrr_usable,
@@ -1256,6 +1274,10 @@ impl State {
             let screen = udev.screens.iter_mut().find(|screen| screen.crtc == crtc);
             if let Some(screen) = screen {
                 if let Some(surface) = &screen.surface {
+                    if !screen.shown {
+                        screen.shown = true;
+                        crate::startup::reached(&format!("first frame shown on {}", screen.name));
+                    }
                     if let Err(error) = surface.frame_submitted() {
                         debug!(?crtc, %error, "frame not acknowledged");
                     }

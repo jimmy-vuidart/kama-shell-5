@@ -400,12 +400,12 @@ impl State {
                 None => Theme::new(options.theme),
             },
             accent: options.accent,
-            applications: Applications::load(),
-            painter: {
+            applications: crate::startup::timed("applications listed", Applications::load),
+            painter: crate::startup::timed("fonts loaded", || {
                 let mut painter = Painter::new();
                 painter.set_font(options.font);
                 painter
-            },
+            }),
             ipc: None,
             app_theme: None,
             hover: None,
@@ -434,7 +434,7 @@ impl State {
             wallpaper_manager: WallpaperManager::new(),
             wallpapers: Vec::new(),
         };
-        state.refresh_wallpapers();
+        crate::startup::timed("wallpapers loaded", || state.refresh_wallpapers());
         state.arm_idle_timer();
         Ok(state)
     }

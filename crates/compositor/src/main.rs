@@ -29,6 +29,7 @@ mod screenshot;
 mod session;
 mod shell;
 mod shortcuts;
+mod startup;
 mod state;
 mod switcher;
 mod theme;
@@ -233,6 +234,7 @@ struct Cli {
 }
 
 fn main() -> anyhow::Result<()> {
+    startup::begin();
     let cli = Cli::parse();
     init_logging(cli.log_file.as_deref())?;
     let mut config = config::load(cli.config.as_deref());
@@ -315,15 +317,17 @@ fn main() -> anyhow::Result<()> {
     // Nested, the host session keeps Super for itself.
     let mod_key = if nested { ModKey::Alt } else { ModKey::Super };
     let options = options(&cli, &config, mod_key);
-    let mut state = State::new(
-        display_handle,
-        event_loop.get_signal(),
-        handle.clone(),
-        socket_name,
-        backend,
-        screens,
-        options,
-    )?;
+    let mut state = startup::timed("compositor state built", || {
+        State::new(
+            display_handle,
+            event_loop.get_signal(),
+            handle.clone(),
+            socket_name,
+            backend,
+            screens,
+            options,
+        )
+    })?;
     state.start_ipc();
     if !nested || cli.app_theme {
         state.app_theme = app_theme::AppTheme::start(app_theme::AppAppearance {

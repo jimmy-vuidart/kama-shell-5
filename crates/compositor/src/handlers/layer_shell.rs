@@ -44,6 +44,11 @@ impl WlrLayerShellHandler for State {
             return;
         };
         debug!(namespace, ?layer, screen = output.name(), "new panel");
+        // The side bar and the launcher always there are what the desktop
+        // waits for when the session starts: their coming is timed.
+        if matches!(namespace.as_str(), "coquille-dock" | "coquille-home") {
+            crate::startup::reached(&format!("{namespace} created on {}", output.name()));
+        }
         let panel = LayerSurface::new(surface, namespace);
         if let Err(error) = layer_map_for_output(output).map_layer(&panel) {
             warn!(%error, "cannot show a panel");
