@@ -54,6 +54,20 @@ pub fn covered_screen(window: Rect, screens: &[ScreenInfo]) -> Option<OutputId> 
         .map(|screen| screen.id)
 }
 
+/// The screen a borderless main window asks to cover: "fullscreen windowed"
+/// in games (Wine and Proton among them), which never ask for the
+/// fullscreen state, so the shell must not shrink them to its usable area.
+pub fn borderless_fullscreen(
+    undecorated: bool,
+    dialog: bool,
+    window: Rect,
+    screens: &[ScreenInfo],
+) -> Option<OutputId> {
+    (undecorated && !dialog)
+        .then(|| covered_screen(window, screens))
+        .flatten()
+}
+
 /// Steam draws its own interface at this scale, which it does not take from
 /// X11; Steam's own variable.
 pub const STEAM_SCALE_VAR: &str = "STEAM_FORCE_DESKTOPUI_SCALING";
@@ -263,14 +277,19 @@ impl State {
             };
             self.shell.windows.iter().find(known)
         });
-        // A game that starts fullscreen says on which screen by covering it.
-        let fullscreen = window
-            .is_fullscreen()
-            .then(|| covered_screen(asked, &self.shell.screens));
+        let dialog = is_dialog(window.window_type(), window.is_transient_for().is_some());
+        // A game that starts fullscreen says on which screen by covering it;
+        // a borderless one covering a screen is fullscreen too.
+        let fullscreen = if window.is_fullscreen() {
+            Some(covered_screen(asked, &self.shell.screens))
+        } else {
+            borderless_fullscreen(window.is_decorated(), dialog, asked, &self.shell.screens)
+                .map(Some)
+        };
         self.manage(NewWindow {
             app_id: window.class(),
             title: window.title(),
-            dialog: is_dialog(window.window_type(), window.is_transient_for().is_some()),
+            dialog,
             // A dialog opens over its window, on its screen.
             screen: parent.map(|parent| parent.geometry.output),
             parent: parent.map(|parent| parent.id),
@@ -408,6 +427,24 @@ impl XwmHandler for State {
         };
 
         let (id, geometry) = (managed.id, managed.geometry);
+        // A borderless game resizing itself to cover a screen goes fullscreen
+        // there, instead of being told again the smaller area it has.
+        if !geometry.anchored {
+            let current = model_rect(window.geometry());
+            let wanted = Rect::new(
+                x.unwrap_or(current.x),
+                y.unwrap_or(current.y),
+                width.unwrap_or(current.w),
+                height.unwrap_or(current.h),
+            );
+            let dialog = is_dialog(window.window_type(), window.is_transient_for().is_some());
+            if let Some(output) =
+                borderless_fullscreen(window.is_decorated(), dialog, wanted, &self.shell.screens)
+            {
+                self.enter_fullscreen(id, Some(output));
+                return;
+            }
+        }
         let resized = match self.shell.desk.placement(id) {
             Some(Placement::Floating { output, rect }) if !geometry.anchored => {
                 // What the window asks for includes its own shadows.
@@ -596,6 +633,28 @@ mod tests {
             screen(2, OutputRole::Center, Rect::new(1920, 0, 3440, 1440)),
             screen(3, OutputRole::Right, Rect::new(5360, 0, 1920, 1080)),
         ]
+    }
+
+    #[test]
+    fn a_borderless_window_covering_a_screen_is_fullscreen() {
+        let center = Rect::new(1920, 0, 3440, 1440);
+        assert_eq!(
+            borderless_fullscreen(true, false, center, &screens()),
+            Some(OutputId(2))
+        );
+    }
+
+    #[test]
+    fn a_decorated_dialog_or_smaller_window_is_not() {
+        let center = Rect::new(1920, 0, 3440, 1440);
+        assert_eq!(
+            borderless_fullscreen(false, false, center, &screens()),
+            None
+        );
+        assert_eq!(borderless_fullscreen(true, true, center, &screens()), None);
+        // What the shell gave it: its screen less the sidebar and title bar.
+        let area = Rect::new(1992, 38, 3368, 1402);
+        assert_eq!(borderless_fullscreen(true, false, area, &screens()), None);
     }
 
     #[test]

@@ -10,6 +10,8 @@
 ///
 /// Mirrors `ModTap` in `crates/compositor/src/game.rs`, adapted for Win32
 /// virtual key events (where key repeats send repeated `key_down` events).
+// Pure logic, tested everywhere; only the Windows build uses it.
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct SuperTap {
     /// Currently held Super key virtual-key code (if any).
@@ -18,6 +20,8 @@ pub struct SuperTap {
     armed: bool,
 }
 
+// Pure logic, tested everywhere; only the Windows build uses it.
+#[cfg_attr(not(windows), allow(dead_code))]
 impl SuperTap {
     /// Virtual-key codes treated as the shell `Super` key (`VK_LWIN` / `VK_RWIN`).
     pub const VK_LWIN: u16 = 0x5B;

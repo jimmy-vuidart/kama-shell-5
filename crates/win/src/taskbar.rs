@@ -11,12 +11,16 @@ use std::fs;
 use std::path::Path;
 
 /// Persisted snapshot of the Windows taskbar state before coquille hid it.
+// Pure logic, tested everywhere; only the Windows build uses it.
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskbarState {
     pub hidden: bool,
     pub was_autohide: bool,
 }
 
+// Pure logic, tested everywhere; only the Windows build uses it.
+#[cfg_attr(not(windows), allow(dead_code))]
 impl TaskbarState {
     pub fn load_from(path: &Path) -> Option<Self> {
         let text = fs::read_to_string(path).ok()?;
