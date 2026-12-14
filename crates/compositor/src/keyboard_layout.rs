@@ -55,6 +55,19 @@ pub fn detect(requested: Option<&str>, variant: Option<&str>) -> KeyboardLayout 
         .unwrap_or_default()
 }
 
+/// The layout to use: the usual one, or plain US QWERTY (keeping the
+/// options, such as Caps Lock as Escape) while QWERTY is forced.
+pub fn effective(base: &KeyboardLayout, qwerty: bool) -> KeyboardLayout {
+    if !qwerty {
+        return base.clone();
+    }
+    KeyboardLayout {
+        layout: "us".to_owned(),
+        variant: String::new(),
+        options: base.options.clone(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,5 +124,20 @@ EndSection
         let conf = "# Option \"XkbLayout\" \"de\"\nOption \"XkbLayout\" \"fr\"\n";
 
         assert_eq!(parse_xorg_conf(conf).unwrap().layout, "fr");
+    }
+
+    #[test]
+    fn forced_qwerty_is_plain_us_with_the_same_options() {
+        let base = KeyboardLayout {
+            layout: "fr".into(),
+            variant: "bepo".into(),
+            options: Some("caps:escape".into()),
+        };
+
+        assert_eq!(effective(&base, false), base);
+        let qwerty = effective(&base, true);
+        assert_eq!(qwerty.layout, "us");
+        assert_eq!(qwerty.variant, "");
+        assert_eq!(qwerty.options.as_deref(), Some("caps:escape"));
     }
 }

@@ -394,6 +394,8 @@ impl State {
                 Backend::Udev(udev) => udev.has_touchpad(),
                 Backend::Winit(_) => false,
             },
+            keyboard_layout: self.keyboard_base.layout.clone(),
+            qwerty: self.qwerty,
         }
     }
 
@@ -508,6 +510,7 @@ impl State {
                 }
             }
             Command::StartFileDrag { paths, copy } => self.start_file_drag(paths, copy),
+            Command::SetQwerty { on } => self.set_qwerty(on),
         }
     }
 

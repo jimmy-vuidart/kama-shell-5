@@ -249,6 +249,9 @@ pub enum Message {
     /// Opens or closes the notifications or the control center of a screen.
     PopoverToggle(OutputRole, PopoverKind),
     ClosePopover,
+    /// The layout button of a side bar: forces QWERTY, or gives the usual
+    /// layout back.
+    ToggleQwerty,
     /// The search of a launcher changed (`None`: the one over a window,
     /// `Some`: the one always there on that screen).
     Query(Option<OutputRole>, String),
@@ -1099,6 +1102,7 @@ impl Dock {
                 }
             }
             Command::SetTheme { theme } => self.snapshot.theme = theme,
+            Command::SetQwerty { on } => self.snapshot.qwerty = on,
             Command::OpenOn { .. }
             | Command::ToggleLauncher
             | Command::ReloadConfig
@@ -2602,6 +2606,11 @@ impl Dock {
             }
             Message::PopoverToggle(screen, kind) => self.toggle_popover(screen, kind),
             Message::ClosePopover => self.close_popover(),
+            Message::ToggleQwerty => {
+                let on = !self.snapshot.qwerty;
+                self.send(Command::SetQwerty { on });
+                Task::none()
+            }
             Message::Query(target, query) => {
                 if let Some((text, page)) = self.search_of(target) {
                     *text = query;

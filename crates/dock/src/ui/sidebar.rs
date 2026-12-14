@@ -584,11 +584,56 @@ fn bottom_controls<'a>(
         .spacing(metrics.bottom_gap)
         .align_x(Alignment::Center);
 
+    if let Some(label) = dock.snapshot.layout_label() {
+        col = col.push(layout_button(label, dock.snapshot.qwerty, metrics, palette));
+    }
     if !dock.tray.is_empty() {
         col = col.push(compact_tray(dock, bar, metrics, palette));
     }
     col = col.push(split_pill(dock, bar, metrics, palette));
     col.width(metrics.width as f32).into()
+}
+
+/// The keyboard layout in use (`FR`, or `US` while QWERTY is forced for a
+/// game); a click switches between the two.
+fn layout_button<'a>(
+    label: String,
+    qwerty: bool,
+    metrics: Metrics,
+    palette: Palette,
+) -> Element<'a, Message> {
+    let (shown, color) = if qwerty {
+        ("US".to_owned(), palette.accent)
+    } else {
+        (label, palette.text)
+    };
+    let height = (metrics.btn_size * 0.72).round();
+    let radius = (height / 2.0).round();
+    let zone = button(
+        container(
+            text(shown)
+                .size(metrics.clock_date_size + 1.0)
+                .font(style::BOLD)
+                .color(color),
+        )
+        .center_x(metrics.btn_size)
+        .center_y(height),
+    )
+    .width(metrics.btn_size)
+    .height(height)
+    .padding(0)
+    .on_press(Message::ToggleQwerty)
+    .style(pill_zone_style(qwerty, palette, Radius::from(radius)));
+
+    shine::button(
+        container(zone)
+            .width(metrics.btn_size)
+            .style(move |_| style::outlined(palette.card, palette.rim, radius)),
+        palette,
+        radius,
+        false,
+    )
+    .into()
 }
 
 fn compact_tray<'a>(

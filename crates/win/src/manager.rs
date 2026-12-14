@@ -576,6 +576,8 @@ impl Manager {
             windows,
             x11_scale: Scale::ONE,
             touchpad: false,
+            keyboard_layout: String::new(),
+            qwerty: false,
         }
     }
 

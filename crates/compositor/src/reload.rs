@@ -299,7 +299,23 @@ impl State {
     /// Gives the keyboard the layout the configuration names, or the one of
     /// the system. A layout XKB does not know leaves the keyboard as it is.
     fn set_keyboard_layout(&mut self, layout: Option<&str>, variant: Option<&str>) {
-        let wanted = keyboard_layout::detect(layout, variant);
+        self.keyboard_base = keyboard_layout::detect(layout, variant);
+        self.apply_keyboard_layout();
+    }
+
+    /// Forces QWERTY (for games), or gives the usual layout back.
+    pub fn set_qwerty(&mut self, on: bool) {
+        if self.qwerty == on {
+            return;
+        }
+        self.qwerty = on;
+        self.apply_keyboard_layout();
+        self.shell_changed();
+    }
+
+    /// Gives the keyboard the usual layout, or QWERTY while it is forced.
+    fn apply_keyboard_layout(&mut self) {
+        let wanted = keyboard_layout::effective(&self.keyboard_base, self.qwerty);
         if wanted == self.keyboard {
             return;
         }

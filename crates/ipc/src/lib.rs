@@ -91,6 +91,21 @@ pub struct Snapshot {
     /// A touchpad is plugged in (a laptop).
     #[serde(default)]
     pub touchpad: bool,
+    /// The usual keyboard layout (`fr`, `de,us`…); empty when unknown.
+    #[serde(default)]
+    pub keyboard_layout: String,
+    /// QWERTY is forced instead of the usual layout (for games).
+    #[serde(default)]
+    pub qwerty: bool,
+}
+
+impl Snapshot {
+    /// The short name of the usual layout, as the side bar shows it
+    /// (`FR`), when switching to QWERTY would change anything.
+    pub fn layout_label(&self) -> Option<String> {
+        let first = self.keyboard_layout.split(',').next()?.trim();
+        (!first.is_empty() && first != "us").then(|| first.to_uppercase())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -236,6 +251,11 @@ pub enum Command {
         #[serde(default)]
         copy: bool,
     },
+    /// Forces US QWERTY on the keyboard (`on`), or gives the usual layout
+    /// back. Not saved: a restart gives the usual layout.
+    SetQwerty {
+        on: bool,
+    },
 }
 
 /// A rounded rectangle of liquid glass, in logical pixels, from the top-left
@@ -365,6 +385,8 @@ mod tests {
             }],
             x11_scale: Scale::new(1.5),
             touchpad: true,
+            keyboard_layout: "fr".into(),
+            qwerty: true,
         }
     }
 
@@ -404,6 +426,7 @@ mod tests {
                 paths: vec![PathBuf::from("/home/jimmy/notes.md")],
                 copy: false,
             },
+            Command::SetQwerty { on: true },
         ];
 
         for command in commands {
@@ -577,5 +600,17 @@ mod tests {
         let mut buffer = LineBuffer::default();
 
         assert_eq!(buffer.push(b"\xff\xfe\nquit\n"), ["quit"]);
+    }
+
+    #[test]
+    fn only_a_layout_other_than_us_offers_qwerty() {
+        let mut state = snapshot();
+        assert_eq!(state.layout_label().as_deref(), Some("FR"));
+        state.keyboard_layout = "de,us".into();
+        assert_eq!(state.layout_label().as_deref(), Some("DE"));
+        state.keyboard_layout = "us".into();
+        assert_eq!(state.layout_label(), None);
+        state.keyboard_layout = String::new();
+        assert_eq!(state.layout_label(), None);
     }
 }

@@ -169,6 +169,12 @@ pub struct State {
     /// The layout of the keyboard in use, and whether the configuration
     /// file may change it.
     pub keyboard: KeyboardLayout,
+    /// The layout the configuration (or the command line) asks for; the
+    /// one in use differs while QWERTY is forced.
+    pub keyboard_base: KeyboardLayout,
+    /// QWERTY is forced from the side bar, for games, until switched back.
+    /// Never written anywhere: a restart gives the usual layout back.
+    pub qwerty: bool,
     pub keyboard_pinned: bool,
     pub scale_pinned: bool,
     /// The configuration file, when it is not the usual one.
@@ -375,7 +381,9 @@ impl State {
             last_absolute: None,
             terminal: options.terminal,
             lock_command: options.lock_command,
+            keyboard_base: options.keyboard.clone(),
             keyboard: options.keyboard,
+            qwerty: false,
             keyboard_pinned: options.keyboard_pinned,
             scale_pinned: options.scale_pinned,
             config_path: options.config_path,
