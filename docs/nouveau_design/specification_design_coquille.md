@@ -277,7 +277,7 @@ Tous les enfants directs de l'élément (`.metallic-panel > *`, `.metallic-secti
   ```css
   inset: 0; z-index: 1; pointer-events: none; border-radius: inherit;
   background: linear-gradient(
-    108deg,
+    135deg,
     transparent calc(var(--shine-x, 24%) - 28%),
     var(--btn-shine-edge) calc(var(--shine-x, 24%) - 14%),
     var(--btn-shine-core) var(--shine-x, 24%),
@@ -293,7 +293,7 @@ Tous les enfants directs de l'élément (`.metallic-panel > *`, `.metallic-secti
   2. `::before` est étendu à tout le bouton (`inset: 0; height: auto; z-index: 1; opacity: 1`) et porte **l'unique faisceau spéculaire mobile** :
      ```css
      background: linear-gradient(
-       108deg,
+    135deg,
        transparent calc(var(--shine-x, 24%) - 26%),
        var(--active-shine-core) var(--shine-x, 24%),
        transparent calc(var(--shine-x, 24%) + 26%)

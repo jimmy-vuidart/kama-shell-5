@@ -278,7 +278,7 @@ impl<Message> Shine<'_, Message> {
                 renderer.fill_quad(along_top(2.0), gradient(90.0, &edge(metal, x, 24.0, 0.92)));
             }
             Kind::Button => {
-                renderer.fill_quad(rounded(bounds), gradient(108.0, &sheen(metal, x)));
+                renderer.fill_quad(rounded(bounds), gradient(135.0, &sheen(metal, x)));
                 renderer.fill_quad(along_top(1.5), gradient(90.0, &edge(metal, x, 26.0, 0.85)));
             }
             Kind::Active => {
