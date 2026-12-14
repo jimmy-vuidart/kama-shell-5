@@ -317,10 +317,10 @@ def draw_metal(image, pane, metal, index, width, height, px, py):
     away = smoothstep(0.15, 1.1, (lx + side / 2) / height)
     gold = mix(gold, rgb("#1e0e05"), (0.35 * away)[..., None])
 
-    # Its only shine is the beam of the active buttons: 108°, so it leans
+    # Its only shine is the beam of the active buttons: 135°, so it leans
     # as theirs does, fading out linearly on both sides of its core.
     _, core = GOLD["shine"]
-    turn = math.radians(108 - 90)
+    turn = math.radians(135 - 90)
     across = ((px - tip_x) * math.cos(turn) + (py - tip_y) * math.sin(turn)) / height
     centre = GOLD["beams"][index]
     beam = np.clip(1.0 - np.abs(across - centre) / 0.11, 0.0, 1.0)
