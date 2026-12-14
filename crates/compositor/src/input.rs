@@ -280,6 +280,7 @@ impl State {
         let serial = SERIAL_COUNTER.next_serial();
         let mod_key = self.mod_key;
         let mut tapped = false;
+        let mut chord = false;
         let mut cancelled = false;
         let mut switch = None;
         let mut released = None;
@@ -331,7 +332,9 @@ impl State {
                     return FilterResult::Intercept(None);
                 }
                 let is_mod = mod_key.is_key(&handle.raw_syms());
+                let chord_key = chord_key(&handle.raw_syms());
                 if key_state == KeyState::Released {
+                    chord = state.layout_chord.key_released(chord_key);
                     released = Some(keycode);
                     // Alt let go ends the switch; the client saw Alt go
                     // down, it sees it go up.
@@ -353,6 +356,9 @@ impl State {
                 state
                     .mod_tap
                     .key_pressed(is_mod, mod_key.is_alone(modifiers));
+                state
+                    .layout_chord
+                    .key_pressed(chord_key, modifiers.ctrl || modifiers.logo);
                 if state.gesture.is_some() {
                     // Held to show the drop zones in the middle of a drag,
                     // the modifier is not a tap.
@@ -422,6 +428,11 @@ impl State {
         // dock, and with it the way out of a game that holds the pointer.
         if tapped {
             self.toggle_launcher();
+        }
+        // Alt + Shift, as on Windows: QWERTY for games, or the usual layout
+        // back. Applied once both are up, so no modifier stays stuck.
+        if chord {
+            self.set_qwerty(!self.qwerty);
         }
     }
 
@@ -1382,6 +1393,7 @@ impl State {
         let mut for_clients = true;
         let mut ended_screen_drag = false;
         self.mod_tap.disturb();
+        self.layout_chord.disturb();
         if state == ButtonState::Pressed {
             // A click gives the pointer back to the game it was freed from.
             self.pointer_freed = None;
@@ -1706,6 +1718,16 @@ fn inside_surface(
 /// The pixel a position falls in.
 fn model_point(location: Point<f64, Logical>) -> ModelPoint {
     ModelPoint::new(location.x.floor() as i32, location.y.floor() as i32)
+}
+
+/// Whether a key is one of the Alt + Shift chord that switches the layout.
+fn chord_key(syms: &[Keysym]) -> Option<crate::keyboard_layout::ChordKey> {
+    use crate::keyboard_layout::ChordKey;
+    syms.iter().find_map(|sym| match *sym {
+        Keysym::Alt_L | Keysym::Alt_R | Keysym::Meta_L | Keysym::Meta_R => Some(ChordKey::Alt),
+        Keysym::Shift_L | Keysym::Shift_R => Some(ChordKey::Shift),
+        _ => None,
+    })
 }
 
 #[cfg(test)]

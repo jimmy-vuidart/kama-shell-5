@@ -155,6 +155,8 @@ pub struct State {
     pub mod_key: ModKey,
     /// Tells the shell modifier tapped alone from its use in a shortcut.
     pub mod_tap: ModTap,
+    /// Alt + Shift, held then let go: QWERTY on or off.
+    pub layout_chord: crate::keyboard_layout::LayoutChord,
     /// The window the user freed the pointer from with a tap of the shell
     /// modifier: it may not hold the pointer again before the next click.
     pub pointer_freed: Option<WindowId>,
@@ -376,6 +378,7 @@ impl State {
             key_repeat: None,
             mod_key: options.mod_key,
             mod_tap: ModTap::default(),
+            layout_chord: Default::default(),
             pointer_freed: None,
             constraint_refusal: None,
             last_absolute: None,

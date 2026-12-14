@@ -68,6 +68,58 @@ pub fn effective(base: &KeyboardLayout, qwerty: bool) -> KeyboardLayout {
     }
 }
 
+/// A key of the Alt + Shift chord that switches the layout, as on Windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChordKey {
+    Alt,
+    Shift,
+}
+
+/// Tells the Alt + Shift chord (both held, then both let go, with nothing
+/// else in between) from their use in a shortcut or in a game.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct LayoutChord {
+    alt: bool,
+    shift: bool,
+    armed: bool,
+}
+
+impl LayoutChord {
+    /// A key went down: `key` when it is Alt or Shift, and `others` when Ctrl
+    /// or Super is held.
+    pub fn key_pressed(&mut self, key: Option<ChordKey>, others: bool) {
+        match key {
+            Some(ChordKey::Alt) => self.alt = true,
+            Some(ChordKey::Shift) => self.shift = true,
+            None => {
+                self.armed = false;
+                return;
+            }
+        }
+        if others {
+            self.armed = false;
+        } else if self.alt && self.shift {
+            self.armed = true;
+        }
+    }
+
+    /// A key went up. Returns whether this completes the chord: the last of
+    /// Alt and Shift let go.
+    pub fn key_released(&mut self, key: Option<ChordKey>) -> bool {
+        match key {
+            Some(ChordKey::Alt) => self.alt = false,
+            Some(ChordKey::Shift) => self.shift = false,
+            None => return false,
+        }
+        !self.alt && !self.shift && std::mem::take(&mut self.armed)
+    }
+
+    /// A mouse button while the chord is held: it is no longer the chord.
+    pub fn disturb(&mut self) {
+        self.armed = false;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,5 +191,44 @@ EndSection
         assert_eq!(qwerty.layout, "us");
         assert_eq!(qwerty.variant, "");
         assert_eq!(qwerty.options.as_deref(), Some("caps:escape"));
+    }
+
+    use ChordKey::{Alt, Shift};
+
+    #[test]
+    fn alt_then_shift_let_go_switches_once() {
+        let mut chord = LayoutChord::default();
+        chord.key_pressed(Some(Alt), false);
+        chord.key_pressed(Some(Shift), false);
+        assert!(!chord.key_released(Some(Shift)));
+        assert!(chord.key_released(Some(Alt)));
+        chord.key_pressed(Some(Alt), false);
+        assert!(!chord.key_released(Some(Alt)));
+    }
+
+    #[test]
+    fn a_shortcut_with_alt_and_shift_is_not_the_chord() {
+        let mut chord = LayoutChord::default();
+        chord.key_pressed(Some(Shift), false);
+        chord.key_pressed(Some(Alt), false);
+        chord.key_pressed(None, false); // Alt+Shift+E
+        chord.key_released(None);
+        assert!(!chord.key_released(Some(Alt)));
+        assert!(!chord.key_released(Some(Shift)));
+    }
+
+    #[test]
+    fn ctrl_or_a_click_spoils_the_chord() {
+        let mut chord = LayoutChord::default();
+        chord.key_pressed(Some(Alt), true);
+        chord.key_pressed(Some(Shift), true);
+        chord.key_released(Some(Shift));
+        assert!(!chord.key_released(Some(Alt)));
+
+        chord.key_pressed(Some(Alt), false);
+        chord.key_pressed(Some(Shift), false);
+        chord.disturb();
+        chord.key_released(Some(Shift));
+        assert!(!chord.key_released(Some(Alt)));
     }
 }
