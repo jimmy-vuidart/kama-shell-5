@@ -682,11 +682,19 @@ fn compact_tray<'a>(
         rows = rows.push(r);
     }
 
-    let tray_bg = style::alpha(palette.card, palette.card.a * 0.55);
-    container(rows)
-        .padding(metrics.tray_pad)
-        .style(move |_| style::outlined(tray_bg, palette.separator, 10.0))
-        .into()
+    // Same glass capsule as the layout button and the split pill.
+    let radius = metrics.pill_radius;
+    shine::button(
+        container(rows)
+            .padding(metrics.tray_pad)
+            .width(metrics.btn_size)
+            .center_x(metrics.btn_size)
+            .style(move |_| style::outlined(palette.card, palette.rim, radius)),
+        palette,
+        radius,
+        false,
+    )
+    .into()
 }
 
 fn split_pill<'a>(
