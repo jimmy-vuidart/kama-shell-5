@@ -138,6 +138,39 @@ console les reprennent de toute façon.
 4. En dernier recours, signaler le défaut à NVIDIA : fins d'image perdues
    au changement de maître DRM, `WARNING nv_flip == NULL`.
 
+## Relevé après la configuration de GDM (14 décembre, 22 h 40 → 22 h 42)
+
+- **Connexions depuis GDM** (22:40:58, 22:41:05) : tous les écrans
+  s'allument en 1 ms, sans changement de mode. Moins d'une seconde
+  jusqu'au bureau.
+- **Déconnexions avec le nouveau binaire** (22:41:02, 22:41:11) : plus
+  aucun délai dépassé.
+- **Démarrage de GDM** à 22:40:44 : 9 s de délais (heads ×3) avant
+  `Registering display with GDM`, contre 1,2 s auparavant. Mais la session
+  quittée juste avant tournait encore avec l'ancien binaire, qui avait
+  éteint les écrans en quittant (délai à 22:40:44,3). Un seul cas : à
+  refaire. Les deux déconnexions suivantes n'ont pas relancé l'écran de
+  connexion, car elles ont eu lieu moins de 10 s après la connexion : GDM
+  avait gardé le précédent.
+- **Après le redémarrage** (connexion automatique, sans écran de
+  connexion) : 3 s sur DP-3, `Setting new mode`. Le mode venait de
+  Plymouth et de la console (`quiet splash`), pas de GDM.
+
+## À faire avec Jimmy (suite)
+
+1. Mesurer le démarrage de GDM avec le nouveau binaire. Se connecter,
+   attendre au moins 15 s (que GDM arrête son écran de connexion), se
+   déconnecter. Recommencer deux ou trois fois, puis relever :
+
+   ```sh
+   journalctl -b -o short-precise | grep -E "Flip event timeout|gnome-shell\[[0-9]+\]: (Running GNOME|Registering display)"
+   ```
+
+2. Démarrage de la machine : donner à la console le mode de coquille
+   (`video=DP-3:3440x1440@120` sur la ligne de commande du noyau, dans
+   Limine). Cela touche au chargeur de démarrage : **seulement avec
+   l'accord de Jimmy**.
+
 ## Remarques
 
 - Les lignes `New device` de libinput arrivent plusieurs secondes après le
