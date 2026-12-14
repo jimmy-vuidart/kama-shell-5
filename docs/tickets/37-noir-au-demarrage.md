@@ -124,12 +124,15 @@ console les reprennent de toute façon.
 1. Refaire 4 ou 5 déconnexions et reconnexions, puis relever
    `journalctl -k -b | grep "Flip event timeout"`. Regarder si le délai de
    la déconnexion disparaît ou passe au démarrage de GDM.
-2. Si les connexions lentes restent sur DP-3 : faire utiliser à GDM la même
-   fréquence que coquille, 3440×1440 à 120 Hz. Il faut copier
-   `~/.config/monitors.xml` dans la configuration de l'écran de connexion
-   (`/var/lib/gdm/seat0/config/`). Cela touche au gestionnaire de
-   connexion : **seulement avec l'accord de Jimmy**. Plus aucun changement
-   de mode au démarrage, donc plus rien à attendre.
+2. **Fait le 14 décembre, avec l'accord de Jimmy.** GDM utilise maintenant
+   les mêmes modes que coquille : `~/.config/monitors.xml` a été copié,
+   sans `<ratemode>variable</ratemode>`, dans
+   `/var/lib/gdm/seat0/config/monitors.xml` (propriétaire 60581:nobody,
+   comme le dossier). Coquille démarre sans VRR, d'où le retrait de cette
+   ligne. Pour revenir en arrière :
+   `sudo rm /var/lib/gdm/seat0/config/monitors.xml`. Si l'écran de
+   connexion ignore le fichier (utilisateur dynamique de GDM), l'autre
+   emplacement possible est `/etc/xdg/monitors.xml`.
 3. Regarder s'il reste un curseur de GDM figé sur un écran où le pointeur
    de coquille n'est pas encore passé.
 4. En dernier recours, signaler le défaut à NVIDIA : fins d'image perdues
