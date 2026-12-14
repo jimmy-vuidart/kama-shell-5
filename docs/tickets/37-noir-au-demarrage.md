@@ -3,6 +3,7 @@
 - **Priorité :** haute
 - **Nature :** bug, performance
 - **Zone :** `crates/compositor/src/backend/udev.rs` (`init`, `prepare`), `crates/compositor/src/startup.rs`
+- **État :** essai en cours (écrans non éteints au démarrage), à confirmer sur plusieurs connexions
 - **Se vérifie :** dans la vraie session, ouverte depuis GDM, **plusieurs fois** (le défaut est intermittent)
 
 ## Constat (session du 14 décembre 2026, 17:48, filmée)
@@ -37,7 +38,7 @@ Ce qui **n'explique pas** la différence :
 
 - Démarrage chronométré (`startup.rs`, lignes `startup:` de `session.log`) :
   - la session est-elle active au moment de prendre le siège (`seat taken active=…`) ;
-  - la durée de chaque étape : `DRM device set up, screens turned off`,
+  - la durée de chaque étape : `DRM device set up`,
     `EGL renderer created`, `shaders compiled`, `screen … lit`,
     `applications listed`, `fonts loaded`, `wallpapers loaded`,
     `compositor state built` ;
@@ -48,24 +49,59 @@ Ce qui **n'explique pas** la différence :
   d'écran 0,33 s, état complet 0,75 s, tout sur le fil principal, avant la
   première image. À relever sur le matériel avec trois écrans.
 
+## Relevé du 14 décembre au soir (2 reconnexions et un redémarrage)
+
+Heures en UTC.
+
+| Connexion | Session ouverte | Délais dépassés (noyau) | Cible `coquille-session` atteinte | Délai |
+|---|---|---|---|---|
+| 1, depuis GDM, après 12 s sur l'écran de connexion | 21:22:53,46 | heads 0, 1, 2 à 22:57, 23:00, 23:03 | 21:23:04,13 | **≈ 10,7 s** |
+| 2, depuis GDM, après 3 s sur l'écran de connexion | 21:23:15,16 | aucun | 21:23:16,15 | 1,0 s (`DRM device set up, screens turned off` : 88 ms) |
+| 3, connexion automatique après redémarrage | 21:24:15,4 | aucun | — | première image à 1,16 s (81 ms pour l'extinction) |
+
+Le journal de la connexion 1 a été écrasé : `coquille-session` ne garde que
+la session précédente. Mais les trois délais tombent entre l'ouverture de la
+session et la cible que coquille atteint juste après sa première image. Seul
+coquille envoie des changements à l'affichage dans cette fenêtre. Les fins
+d'image en retard arrivent toutes ensemble à 21:23:03,08, juste après le
+dernier délai (`WARNING … nv_flip == NULL`).
+
+Le défaut reste intermittent : 1 connexion sur 3 ce soir. Dans la journée,
+le noyau a relevé de tels délais à 8 h 35, 9 h 34, 11 h 34, 17 h 47, 17 h 48
+(la vidéo), 19 h 22, 20 h 10 et 22 h 22 (heure locale). Parfois pour un seul écran
+(3 s), parfois pour les trois (9 s). Rien ne distingue encore une connexion
+lente d'une rapide. La durée passée sur l'écran de connexion (12 s contre
+3 s) est un indice, pas une preuve.
+
+## Essai en cours
+
+`prepare` crée maintenant le périphérique sans éteindre les écrans
+(`DrmDevice::new(fd, false)`). Chaque écran garde le CRTC que GDM lui a
+donné : le scanner de Smithay le reprend. Le premier changement envoyé au
+pilote est donc l'allumage de l'écran par `light`, souvent dans le mode que
+GDM utilisait déjà. Le retour depuis un autre terminal virtuel faisait déjà
+ainsi (`activate(false)` dans `session_event`).
+
+Vérifié seulement avec `--probe` : le matériel ne peut être exercé que par
+Jimmy.
+
 ## À faire avec Jimmy
 
-1. Se déconnecter et se reconnecter depuis GDM 4 ou 5 fois, en variant le
-   rythme (taper vite, attendre sur l'écran de connexion), puis relever :
+1. Se reconnecter depuis GDM 4 ou 5 fois, en attendant parfois plus de 10 s
+   sur l'écran de connexion. Après chaque connexion, relever :
 
    ```sh
    grep -a "startup:\|seat taken" ~/.local/state/coquille/session.log
    journalctl -k -b | grep "Flip event timeout"
    ```
 
-   On saura si les 9 s sont toujours dans `DRM device set up, screens
-   turned off`, et ce qui distingue une connexion lente d'une rapide.
-2. Si c'est bien l'extinction initiale : essayer `DrmDevice::new(fd, false)`,
-   qui garde les écrans tels que GDM les laisse jusqu'au premier changement
-   de mode. Le retour depuis un autre terminal virtuel fait déjà ainsi
-   (`activate(false)` dans `session_event`). À vérifier : le changement de
-   mode de `light` ne retombe pas dans la même attente, et aucun reste de
-   l'écran de connexion (curseur, plan superposé) ne subsiste.
+   Si un délai réapparaît, il tombera dans `screen … lit` au lieu de
+   `DRM device set up` : la cause est alors dans le pilote, quel que soit
+   le premier changement, et on passe à l'étape 3.
+2. Regarder aussi s'il reste quelque chose de l'écran de connexion. Par
+   exemple un curseur figé sur un écran où le pointeur de coquille n'est
+   pas encore passé : Smithay ne vide que les plans qu'il a lui-même
+   remplis. Si c'est le cas, vider les plans curseur à l'allumage.
 3. Sinon, chercher côté pilote (version de `nvidia-drm`, `modeset=1`,
    `fbdev=1`) et comparer avec un autre compositeur lancé depuis GDM.
 

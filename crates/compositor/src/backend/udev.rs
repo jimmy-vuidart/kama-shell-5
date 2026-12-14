@@ -222,20 +222,18 @@ struct Gpu {
     manager: OutputManager,
 }
 
-/// Prepares rendering and mode setting on an opened GPU. `reset` turns every
-/// screen off first, which only the owner of the screens may do.
-fn prepare(fd: OwnedFd, reset: bool) -> anyhow::Result<(Gpu, DrmDeviceNotifier)> {
+/// Prepares rendering and mode setting on an opened GPU. The screens are left
+/// as the login screen left them, until each one is lit.
+fn prepare(fd: OwnedFd) -> anyhow::Result<(Gpu, DrmDeviceNotifier)> {
     let fd = DrmDeviceFd::new(DeviceFd::from(fd));
     let node = DrmNode::from_file(&fd).context("cannot identify the GPU")?;
-    // Turning the screens off has been seen to wait 3 s per screen on NVIDIA
-    // after a login from GDM (ticket 37): this step is timed.
-    let step = if reset {
-        "DRM device set up, screens turned off"
-    } else {
-        "DRM device set up"
-    };
-    let (drm, drm_events) = crate::startup::timed(step, || DrmDevice::new(fd.clone(), reset))
-        .context("cannot set up DRM")?;
+    // Turning every screen off first (`true`) was seen to wait 3 s per screen
+    // on NVIDIA after a login from GDM, the screens black meanwhile (ticket
+    // 37). Each screen keeps the CRTC the login screen gave it (the scanner
+    // restores it), so lighting it is the first change.
+    let (drm, drm_events) =
+        crate::startup::timed("DRM device set up", || DrmDevice::new(fd.clone(), false))
+            .context("cannot set up DRM")?;
     let gbm = GbmDevice::new(fd).context("cannot set up GBM")?;
 
     let mut renderer = crate::startup::timed("EGL renderer created", || create_renderer(&gbm))?;
@@ -316,7 +314,7 @@ pub fn probe(roles: &RoleConfig, scales: &ScaleConfig) -> anyhow::Result<()> {
     let flags = OFlags::RDWR | OFlags::CLOEXEC | OFlags::NONBLOCK;
     let fd = rustix::fs::open(&path, flags, rustix::fs::Mode::empty())
         .with_context(|| format!("cannot open {}", path.display()))?;
-    let (mut gpu, _events) = prepare(fd, false)?;
+    let (mut gpu, _events) = prepare(fd)?;
     // Marked inactive, the device leaves the screens alone when it is closed.
     gpu.manager.pause();
 
@@ -370,7 +368,7 @@ pub fn init(
     let fd = session
         .open(&path, flags)
         .map_err(|error| anyhow!("cannot open {}: {error}", path.display()))?;
-    let (gpu, drm_events) = prepare(fd, true)?;
+    let (gpu, drm_events) = prepare(fd)?;
     let Gpu {
         mut renderer,
         shaders,
