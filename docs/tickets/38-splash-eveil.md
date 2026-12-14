@@ -1,6 +1,6 @@
 # 38 — Splash « Éveil » au démarrage de la session (thème Or)
 
-- **Priorité :** moyenne (après le ticket 37 : un splash ne peut rien
+- **Priorité :** moyenne (un splash ne peut rien
   afficher avant la fin de l'initialisation d'EGL)
 - **Nature :** évolution
 - **Zone :** `crates/compositor/src/splash.rs` (nouveau), `render/splash.rs` (nouveau),
@@ -14,7 +14,7 @@
 
 Aujourd'hui, le bureau arrive par morceaux : le fond d'écran seul, d'un
 coup, puis la barre et le lanceur, d'un coup (vidéo du 14 décembre 2026,
-ticket 37). Le compositeur doit dessiner dès sa première image un écran de
+ticket 37, clos). Le compositeur doit dessiner dès sa première image un écran de
 démarrage, puis révéler le bureau d'un seul geste, une fois le shell prêt.
 
 ## Décidé
@@ -101,7 +101,7 @@ Les valeurs sont celles de la maquette, à vitesse 1.
 - `animate.rs` : l'arrivée des barres repoussée au passage de l'onde.
 - `wallpaper.rs` : la copie floue, et le décodage **hors du fil principal**
   pour que la première image (le splash) n'attende pas les fonds d'écran
-  (ticket 37).
+  (environ 0,15 s mesurés sur le matériel).
 - `panels.rs` : le signal « prêt » ; `redraw.rs` : des images en continu tant
   que le splash dure ; `input.rs` : les entrées avalées.
 - Docs : une section « Démarrage » dans `docs/conception/specification.md`.

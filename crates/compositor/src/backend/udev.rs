@@ -228,8 +228,8 @@ fn prepare(fd: OwnedFd) -> anyhow::Result<(Gpu, DrmDeviceNotifier)> {
     let fd = DrmDeviceFd::new(DeviceFd::from(fd));
     let node = DrmNode::from_file(&fd).context("cannot identify the GPU")?;
     // Turning every screen off first (`true`) was seen to wait 3 s per screen
-    // on NVIDIA after a login from GDM, the screens black meanwhile (ticket
-    // 37). Each screen keeps the CRTC the login screen gave it (the scanner
+    // on NVIDIA after a login from GDM, the screens black meanwhile (see
+    // decisions-techniques.md). Each screen keeps the CRTC the login screen gave it (the scanner
     // restores it), so lighting it is the first change.
     let (drm, drm_events) =
         crate::startup::timed("DRM device set up", || DrmDevice::new(fd.clone(), false))
@@ -698,7 +698,7 @@ fn light(
 impl Udev {
     /// Coquille is quitting: the screens keep their last image, for the
     /// login screen or the console to take over. Turning them off on the way
-    /// out was seen to wait 3 s per screen on NVIDIA (ticket 37), with
+    /// out was seen to wait 3 s per screen on NVIDIA (decisions-techniques.md), with
     /// nothing gained since the next owner sets them up again.
     pub fn leave_screens(&mut self) {
         self.manager.pause();

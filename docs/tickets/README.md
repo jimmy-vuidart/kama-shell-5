@@ -34,7 +34,6 @@ quotidien (bilan du 26 octobre 2026 ; 03, 22, 23 et 35 sont faits le
 
 | N° | Ticket | Nature | Se vérifie |
 |---|---|---|---|
-| 37 | [Neuf secondes de noir entre l'écran de connexion et le bureau](37-noir-au-demarrage.md) | bug, performance | session depuis GDM |
 | 30 | [Essayer coquille sur le portable](30-portable-sur-le-materiel.md) | vérification | portable |
 | 01 | [Une image vide bloque l'écran pendant une période](01-cadence-image-vide.md) | performance | matériel |
 | 02 | [Les fenêtres cachées ne reçoivent pas de « frame callback »](02-frame-callbacks-fenetres-cachees.md) | bug | imbriqué |
@@ -50,7 +49,7 @@ quotidien (bilan du 26 octobre 2026 ; 03, 22, 23 et 35 sont faits le
 | 07 | [Le mixeur meurt si PipeWire redémarre](07-mixeur-reconnexion.md) | robustesse | imbriqué |
 | 09 | [L'écriture de `config.toml` peut détruire le fichier](09-ecriture-config.md) | bug | tests |
 | 10 | [Les programmes lancés par le compositeur restent en zombies](10-processus-zombies.md) | fuite | imbriqué |
-| 38 | [Splash « Éveil » au démarrage (thème Or)](38-splash-eveil.md), après le 37 | évolution | imbriqué, session |
+| 38 | [Splash « Éveil » au démarrage (thème Or)](38-splash-eveil.md) | évolution | imbriqué, session |
 
 ## Priorité faible
 
