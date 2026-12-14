@@ -415,6 +415,9 @@ fn main() -> anyhow::Result<()> {
             warn!(%error, "cannot flush clients");
         }
     })?;
+    if let Backend::Udev(udev) = &mut state.backend {
+        udev.leave_screens();
+    }
     info!("stopped");
     Ok(())
 }

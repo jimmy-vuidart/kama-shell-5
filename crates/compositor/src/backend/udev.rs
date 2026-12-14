@@ -696,6 +696,14 @@ fn light(
 }
 
 impl Udev {
+    /// Coquille is quitting: the screens keep their last image, for the
+    /// login screen or the console to take over. Turning them off on the way
+    /// out was seen to wait 3 s per screen on NVIDIA (ticket 37), with
+    /// nothing gained since the next owner sets them up again.
+    pub fn leave_screens(&mut self) {
+        self.manager.pause();
+    }
+
     /// The configuration was read again: what it allows in game mode takes
     /// effect at the next frame. Nothing moves when it says the same as
     /// before, so that a shortcut given up after a failure stays given up.

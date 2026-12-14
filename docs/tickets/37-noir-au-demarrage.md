@@ -3,7 +3,7 @@
 - **Priorité :** haute
 - **Nature :** bug, performance
 - **Zone :** `crates/compositor/src/backend/udev.rs` (`init`, `prepare`), `crates/compositor/src/startup.rs`
-- **État :** essai en cours (écrans non éteints au démarrage), à confirmer sur plusieurs connexions
+- **État :** écrans ni éteints au démarrage ni à la sortie ; reste une attente de 3 s quand DP-3 change de mode
 - **Se vérifie :** dans la vraie session, ouverte depuis GDM, **plusieurs fois** (le défaut est intermittent)
 
 ## Constat (session du 14 décembre 2026, 17:48, filmée)
@@ -85,25 +85,55 @@ ainsi (`activate(false)` dans `session_event`).
 Vérifié seulement avec `--probe` : le matériel ne peut être exercé que par
 Jimmy.
 
+## Relevé avec l'essai (14 décembre, 22 h 31 → 22 h 34, heure locale)
+
+Cinq connexions depuis GDM :
+
+- quatre rapides : environ 1 s ;
+- une lente, de **3 s** au lieu de 9. Tout le retard est dans `screen DP-3
+  lit` (3135 ms, délai dépassé sur le head 0). Les deux autres écrans sont
+  allumés en 1 ms.
+
+DP-3 est le seul écran dont coquille change le mode (`Setting new mode`).
+GDM le laisse probablement à une autre fréquence que 120 Hz. Les autres
+écrans gardent leur mode : ils n'ont pas de changement de mode à attendre.
+L'attente tombe pendant le test du nouveau mode (`TEST_ONLY`), pas pendant
+un envoi réel.
+
+Trois des quatre **déconnexions** ont aussi dépassé des délais (3 s, une
+fois 6 s). Exemple à 22 h 33 : coquille écrit `stopped` à 56,89 s, le noyau
+signale le délai à 00,09 s, puis la session se ferme. C'est la remise à zéro
+des écrans que Smithay fait en détruisant les surfaces.
+
+Lecture actuelle : à chaque passage d'un compositeur à l'autre, le pilote
+(nvidia 620.85.02) garde parfois sur un head une fin d'image qui n'arrive
+jamais. Le premier changement de mode sur ce head attend 3 s, quel que
+soit le compositeur qui l'envoie. Les fins d'image perdues finissent par
+arriver toutes ensemble, et le pilote lève alors `nv_flip == NULL`.
+Coquille ne peut pas supprimer cette attente. Il peut seulement éviter les
+changements de mode inutiles.
+
+## Deuxième essai en cours
+
+À la sortie, coquille laisse les écrans tels quels (`Udev::leave_screens`,
+appelé après la boucle principale) au lieu de les éteindre. GDM ou la
+console les reprennent de toute façon.
+
 ## À faire avec Jimmy
 
-1. Se reconnecter depuis GDM 4 ou 5 fois, en attendant parfois plus de 10 s
-   sur l'écran de connexion. Après chaque connexion, relever :
-
-   ```sh
-   grep -a "startup:\|seat taken" ~/.local/state/coquille/session.log
-   journalctl -k -b | grep "Flip event timeout"
-   ```
-
-   Si un délai réapparaît, il tombera dans `screen … lit` au lieu de
-   `DRM device set up` : la cause est alors dans le pilote, quel que soit
-   le premier changement, et on passe à l'étape 3.
-2. Regarder aussi s'il reste quelque chose de l'écran de connexion. Par
-   exemple un curseur figé sur un écran où le pointeur de coquille n'est
-   pas encore passé : Smithay ne vide que les plans qu'il a lui-même
-   remplis. Si c'est le cas, vider les plans curseur à l'allumage.
-3. Sinon, chercher côté pilote (version de `nvidia-drm`, `modeset=1`,
-   `fbdev=1`) et comparer avec un autre compositeur lancé depuis GDM.
+1. Refaire 4 ou 5 déconnexions et reconnexions, puis relever
+   `journalctl -k -b | grep "Flip event timeout"`. Regarder si le délai de
+   la déconnexion disparaît ou passe au démarrage de GDM.
+2. Si les connexions lentes restent sur DP-3 : faire utiliser à GDM la même
+   fréquence que coquille, 3440×1440 à 120 Hz. Il faut copier
+   `~/.config/monitors.xml` dans la configuration de l'écran de connexion
+   (`/var/lib/gdm/seat0/config/`). Cela touche au gestionnaire de
+   connexion : **seulement avec l'accord de Jimmy**. Plus aucun changement
+   de mode au démarrage, donc plus rien à attendre.
+3. Regarder s'il reste un curseur de GDM figé sur un écran où le pointeur
+   de coquille n'est pas encore passé.
+4. En dernier recours, signaler le défaut à NVIDIA : fins d'image perdues
+   au changement de maître DRM, `WARNING nv_flip == NULL`.
 
 ## Remarques
 
