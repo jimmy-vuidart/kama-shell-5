@@ -1,6 +1,6 @@
 //! The specular shine of a metallic theme (`docs/nouveau_design/`, § 3):
 //! a lit edge along the top of panels, sections and buttons, a diagonal
-//! sheen across buttons and a single beam across active ones. At rest the
+//! sheen across buttons, and the light band of active ones' gold. At rest the
 //! light sits at 24 % from the left; under the pointer it glides after it,
 //! smoothed, and glides back when the pointer leaves.
 //!
@@ -49,7 +49,7 @@ pub enum Kind {
     Section,
     /// A button or tile at rest: a 1.5 px edge, ±26 %, and a diagonal sheen.
     Button,
-    /// A chosen or active element on brushed metal: one beam, nothing else.
+    /// A chosen or active element on polished gold: its light band moves.
     Active,
 }
 
@@ -220,10 +220,17 @@ fn sheen(metal: Metal, x: f32) -> Vec<(f32, Color)> {
     ])
 }
 
-/// The single beam across an active element.
+/// The polished gold of an active element, its light band moved to `x`:
+/// the whole gradient slides, so there is only one highlight.
 fn beam(metal: Metal, x: f32) -> Vec<(f32, Color)> {
-    let core = metal.active_shine_core;
-    stops(&[(x - 26.0, clear(core)), (x, core), (x + 26.0, clear(core))])
+    let [.., peak, _, _] = coquille_theme::Metal::ACTIVE_STOPS;
+    let shift = x - peak * 100.0;
+    let given: Vec<(f32, Color)> = coquille_theme::Metal::ACTIVE_STOPS
+        .into_iter()
+        .zip(metal.active_base)
+        .map(|(at, color)| (at * 100.0 + shift, color))
+        .collect();
+    stops(&given)
 }
 
 fn gradient(degrees: f32, stops: &[(f32, Color)]) -> Background {
@@ -275,7 +282,7 @@ impl<Message> Shine<'_, Message> {
                 renderer.fill_quad(along_top(1.5), gradient(90.0, &edge(metal, x, 26.0, 0.85)));
             }
             Kind::Active => {
-                renderer.fill_quad(rounded(bounds), gradient(108.0, &beam(metal, x)));
+                renderer.fill_quad(rounded(bounds), gradient(135.0, &beam(metal, x)));
             }
         }
     }
