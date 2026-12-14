@@ -2,6 +2,7 @@
 //! for shapes and cosmic-text for text.
 
 use coquille_model::{Rect, Scale, Size};
+use coquille_theme::UiFont;
 use cosmic_text::{
     Attrs, Buffer, Color as TextColor, Family, FontSystem, Metrics as TextMetrics, Shaping,
     SwashCache, Weight, Wrap,
@@ -16,7 +17,6 @@ use super::layout::{TitlebarButton, TitlebarLayout};
 use super::switcher::{self, SwitcherLayout};
 use crate::theme::{Rgba, Theme, ThemeKind};
 
-const UI_FONT: &str = "Figtree";
 const FONT_SIZE: f32 = 13.0;
 const LINE_HEIGHT: f32 = 18.0;
 /// Space between the title and the subtitle.
@@ -100,7 +100,8 @@ pub fn switcher_selection(cell: Rect, accent: Rgba) -> [(Rect, Rgba, i32); 2] {
 pub struct Painter {
     fonts: FontSystem,
     glyphs: SwashCache,
-    has_ui_font: bool,
+    /// The family titles are written in; `None` while it is not installed.
+    family: Option<&'static str>,
     icons: IconCache,
     /// Texts cut to fit, with their width: the switcher asks for the same
     /// ones each time it opens.
@@ -117,20 +118,33 @@ impl Painter {
         // it runs `gsettings` (the icon theme of the system, used without
         // Reversal).
         coquille_apps::icon_theme();
-        let mut fonts = FontSystem::new();
-        let has_ui_font = fonts
-            .db_mut()
-            .faces()
-            .any(|face| face.families.iter().any(|(name, _)| name == UI_FONT));
-        if !has_ui_font {
-            tracing::info!("font {UI_FONT} not found, using the system sans-serif");
-        }
-        Self {
-            fonts,
+        let mut painter = Self {
+            fonts: FontSystem::new(),
             glyphs: SwashCache::new(),
-            has_ui_font,
+            family: None,
             icons: IconCache::default(),
             fitted: std::collections::HashMap::new(),
+        };
+        painter.set_font(UiFont::default());
+        painter
+    }
+
+    /// Writes titles in another font, or in the system sans-serif when it
+    /// is not installed.
+    pub fn set_font(&mut self, font: UiFont) {
+        let wanted = font.family();
+        let installed = self
+            .fonts
+            .db_mut()
+            .faces()
+            .any(|face| face.families.iter().any(|(name, _)| name == wanted));
+        if !installed {
+            tracing::info!("font {wanted} not found, using the system sans-serif");
+        }
+        let family = installed.then_some(wanted);
+        if family != self.family {
+            self.family = family;
+            self.fitted.clear();
         }
     }
 
@@ -489,11 +503,7 @@ impl Painter {
 
     /// Lays out one line of text, `s` times larger, and measures it.
     fn shaped(&mut self, text: &str, weight: Weight, s: f32) -> (Buffer, f32) {
-        let family = if self.has_ui_font {
-            Family::Name(UI_FONT)
-        } else {
-            Family::SansSerif
-        };
+        let family = self.family.map_or(Family::SansSerif, Family::Name);
         let attrs = Attrs::new().family(family).weight(weight);
 
         let metrics = TextMetrics::new(FONT_SIZE * s, LINE_HEIGHT * s);

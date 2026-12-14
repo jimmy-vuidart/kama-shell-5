@@ -120,13 +120,12 @@ if compgen -G "assets/wallpapers/*.png" > /dev/null; then
     install -Dm644 -t "$wallpapers_dir" assets/wallpapers/*.png
 fi
 
-# Install the bundled Figtree UI font so GTK4/libadwaita apps share coquille's
-# typography.
-mkdir -p "$fonts_dir"
-if compgen -G "crates/ui/assets/fonts/Figtree-*.ttf" > /dev/null; then
-    install -Dm644 -t "$fonts_dir" crates/ui/assets/fonts/Figtree-*.ttf crates/ui/assets/fonts/OFL.txt
+# The shell writes in a system font now (Adwaita Sans or Segoe UI, chosen in
+# the settings): the Figtree of older installs goes away.
+if [ -d "$fonts_dir" ]; then
+    rm -rf -- "${fonts_dir:?}"
     if command -v fc-cache >/dev/null; then
-        fc-cache -f "$fonts_dir" >/dev/null 2>&1 || true
+        fc-cache -f >/dev/null 2>&1 || true
     fi
 fi
 
@@ -336,7 +335,6 @@ coquille est installé :
   menu             $entry
   configuration    $config  ($config_note)
   fonds d'écran    $wallpapers_dir/
-  polices          $fonts_dir/ (Figtree)
   thème GTK4       $gtk4_theme_note
   icônes           $icons_note
   écran de connexion  $session_note

@@ -2,26 +2,50 @@
 
 use coquille_ipc::ThemeName;
 pub use coquille_theme::ThemeKind;
+use std::sync::atomic::{AtomicU8, Ordering};
+
 use iced::font::{Family, Weight};
 use iced::gradient::Linear;
 use iced::widget::{button, container};
 use iced::{Background, Border, Color, Font, Gradient, Radians, Shadow, Vector};
 
-pub const FIGTREE: &[&[u8]] = &[
-    include_bytes!("../assets/fonts/Figtree-Regular.ttf"),
-    include_bytes!("../assets/fonts/Figtree-Medium.ttf"),
-    include_bytes!("../assets/fonts/Figtree-SemiBold.ttf"),
-    include_bytes!("../assets/fonts/Figtree-Bold.ttf"),
-];
+pub use coquille_theme::UiFont;
 
-pub const REGULAR: Font = Font::with_name("Figtree");
-pub const MEDIUM: Font = weighted(Weight::Medium);
-pub const SEMIBOLD: Font = weighted(Weight::Semibold);
-pub const BOLD: Font = weighted(Weight::Bold);
+/// The font chosen in the settings, as the index of [`UiFont::ALL`].
+static FONT: AtomicU8 = AtomicU8::new(0);
 
-const fn weighted(weight: Weight) -> Font {
+/// Writes every text in another font from the next drawing on. Texts drawn
+/// in the default font of the program keep the one it started with.
+pub fn set_font(font: UiFont) {
+    let index = UiFont::ALL.iter().position(|known| *known == font);
+    FONT.store(index.unwrap_or_default() as u8, Ordering::Relaxed);
+}
+
+/// The font chosen in the settings.
+pub fn font() -> UiFont {
+    let index = usize::from(FONT.load(Ordering::Relaxed));
+    UiFont::ALL.get(index).copied().unwrap_or_default()
+}
+
+pub fn regular() -> Font {
+    weighted(Weight::Normal)
+}
+
+pub fn medium() -> Font {
+    weighted(Weight::Medium)
+}
+
+pub fn semibold() -> Font {
+    weighted(Weight::Semibold)
+}
+
+pub fn bold() -> Font {
+    weighted(Weight::Bold)
+}
+
+fn weighted(weight: Weight) -> Font {
     Font {
-        family: Family::Name("Figtree"),
+        family: Family::Name(font().family()),
         weight,
         ..Font::DEFAULT
     }

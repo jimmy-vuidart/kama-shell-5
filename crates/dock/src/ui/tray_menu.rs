@@ -53,7 +53,7 @@ pub fn view<'a>(dock: &'a Dock, item: &'a TrayItem) -> Element<'a, Message> {
 
     let title = text(item.title.clone())
         .size(13)
-        .font(style::SEMIBOLD)
+        .font(style::semibold())
         .color(palette.text);
 
     let header = row![crate::ui::icons::tray_icon_element(dock, item, 20.0), title]

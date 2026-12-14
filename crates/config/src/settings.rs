@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use coquille_ipc::ThemeName;
 use coquille_model::{OutputRole, Scale};
+pub use coquille_theme::UiFont;
 use toml_edit::{DocumentMut, Item, Value};
 
 use crate::edit::{with_value, without};
@@ -200,6 +201,8 @@ pub struct Settings {
     pub theme: Option<ThemeName>,
     /// `#rrggbb`.
     pub accent: Option<String>,
+    /// The font of the whole shell.
+    pub font: Option<UiFont>,
     pub terminal: Option<String>,
     pub xwayland: Option<bool>,
     /// The connector of each screen.
@@ -291,6 +294,7 @@ impl Settings {
                 .as_deref()
                 .and_then(ThemeName::from_name),
             accent: text_of(&["accent"]).filter(|accent| is_color(accent)),
+            font: text_of(&["font"]).as_deref().and_then(UiFont::named),
             terminal: name_of(&["terminal"]),
             xwayland: switch(&["xwayland"]),
             outputs: PerScreen::from_roles(|role| name_of(&["outputs", role_name(role)])),
@@ -344,6 +348,10 @@ impl Settings {
 
     pub fn theme(&self) -> ThemeName {
         self.theme.unwrap_or_default()
+    }
+
+    pub fn font(&self) -> UiFont {
+        self.font.unwrap_or_default()
     }
 
     pub fn xwayland(&self) -> bool {
@@ -456,6 +464,13 @@ impl Settings {
     }
 }
 
+/// The font a configuration file chooses; the default when it cannot be
+/// read.
+pub fn read_font(path: &std::path::Path) -> UiFont {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    Settings::parse(&text).font()
+}
+
 /// Whether a text is a color as the file writes them: `#rrggbb`.
 pub(crate) fn is_color(text: &str) -> bool {
     let digits = text.strip_prefix('#').unwrap_or_default();
@@ -468,6 +483,7 @@ pub enum Change {
     Theme(ThemeName),
     /// `None` goes back to the accent of the theme.
     Accent(Option<String>),
+    Font(UiFont),
     /// `None` goes back to the first terminal found.
     Terminal(Option<String>),
     Xwayland(bool),
@@ -532,6 +548,7 @@ pub fn apply(text: &str, change: &Change) -> Option<String> {
                 &accent.map(|accent| accent.to_lowercase()),
             )
         }
+        Change::Font(font) => with_value(text, &["font"], font.as_str().into()),
         Change::Terminal(terminal) => text_or_nothing(text, &["terminal"], terminal),
         Change::Xwayland(on) => with_value(text, &["xwayland"], (*on).into()),
         Change::Outputs(outputs) => {
@@ -813,6 +830,7 @@ mod tests {
         let expected = Settings {
             theme: Some(ThemeName::Dark),
             accent: Some("#ff8800".into()),
+            font: None,
             terminal: Some("foot".into()),
             xwayland: Some(false),
             outputs: screens("DP-1", "DP-2", "HDMI-A-1"),
@@ -871,6 +889,14 @@ mod tests {
         assert!(text.contains("En cas de scintillement, mettre `false`.\nvrr = false\n"));
         assert!(text.contains("# left = \"left\"\ncenter = \"right\"\n# right = \"left\"\n"));
         assert!(text.starts_with("# Configuration de coquille"));
+    }
+
+    #[test]
+    fn every_font_is_written_then_read_back() {
+        for font in UiFont::ALL {
+            let text = apply(SAMPLE, &Change::Font(font)).unwrap();
+            assert_eq!(Settings::parse(&text).font(), font, "{font:?}");
+        }
     }
 
     #[test]

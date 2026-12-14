@@ -19,7 +19,7 @@ pub fn context_banner<'a>(app: &'a App, palette: Palette) -> Option<Element<'a, 
         let line = row![
             text(&picker.request.title)
                 .size(12.5)
-                .font(style::SEMIBOLD)
+                .font(style::semibold())
                 .color(palette.text),
             text("·").size(12.5).color(palette.muted),
             text(requester).size(12).color(palette.muted),
@@ -41,7 +41,7 @@ pub fn context_banner<'a>(app: &'a App, palette: Palette) -> Option<Element<'a, 
         let empty_btn = button(
             text("Vider la corbeille")
                 .size(12)
-                .font(style::SEMIBOLD)
+                .font(style::semibold())
                 .color(style::DANGER),
         )
         .padding(Padding::from([5.0, 11.0]))
@@ -114,7 +114,7 @@ pub fn footer<'a>(picker: &'a PickerState, palette: Palette) -> Element<'a, Mess
     let cancel = button(
         text("Annuler")
             .size(12.5)
-            .font(style::MEDIUM)
+            .font(style::medium())
             .color(palette.text),
     )
     .padding(Padding::from([7.0, 14.0]))
@@ -124,7 +124,7 @@ pub fn footer<'a>(picker: &'a PickerState, palette: Palette) -> Element<'a, Mess
     let accept = button(
         text(&picker.request.accept_label)
             .size(12.5)
-            .font(style::SEMIBOLD)
+            .font(style::semibold())
             .color(palette.active_text()),
     )
     .padding(Padding::from([7.0, 16.0]))

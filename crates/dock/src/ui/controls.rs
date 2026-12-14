@@ -50,7 +50,7 @@ pub fn heading<'a>(title: &'a str, detail: String, palette: Palette) -> Row<'a, 
     row![
         text(title)
             .size(15)
-            .font(style::SEMIBOLD)
+            .font(style::semibold())
             .color(palette.text),
         text(detail).size(13).color(palette.muted)
     ]
@@ -131,7 +131,7 @@ fn tile_button<'a>(
     // Long names take two lines: at a readable size they do not fit on one.
     let name = text(name)
         .size(11)
-        .font(style::SEMIBOLD)
+        .font(style::semibold())
         .color(color)
         .line_height(1.15);
     let detail = text(detail)
@@ -282,7 +282,7 @@ pub fn control_center<'a>(
     let screens_pill = container(
         text(screens_label)
             .size(12)
-            .font(style::MEDIUM)
+            .font(style::medium())
             .color(palette.text)
             .wrapping(Wrapping::None),
     )
@@ -362,7 +362,7 @@ pub fn notifications<'a>(dock: &'a Dock, palette: Palette) -> Element<'a, Messag
         let clear = button(
             text("Tout effacer")
                 .size(12)
-                .font(style::MEDIUM)
+                .font(style::medium())
                 .color(palette.muted),
         )
         .padding(Padding::from([4.0, 8.0]))
@@ -377,7 +377,7 @@ pub fn notifications<'a>(dock: &'a Dock, palette: Palette) -> Element<'a, Messag
             icons::glyph(Glyph::Bell, 28.0, style::alpha(palette.muted, 0.7)),
             text("Aucune notification")
                 .size(13)
-                .font(style::MEDIUM)
+                .font(style::medium())
                 .color(palette.muted),
         ]
         .spacing(8)
@@ -428,7 +428,7 @@ fn notice_card<'a>(
     };
     let summary = text(title.as_str())
         .size(13)
-        .font(style::SEMIBOLD)
+        .font(style::semibold())
         .color(palette.text)
         .wrapping(Wrapping::None);
     let source = text(format!(
@@ -497,7 +497,7 @@ fn notice_card<'a>(
             button(
                 text(label.as_str())
                     .size(12)
-                    .font(style::MEDIUM)
+                    .font(style::medium())
                     .color(palette.accent)
                     .wrapping(Wrapping::None),
             )
@@ -544,9 +544,14 @@ fn session<'a>(dock: &'a Dock, note: Option<&'a str>, palette: Palette) -> Eleme
         .flat_map(char::to_uppercase)
         .collect();
     let avatar_text = palette.active_text();
-    let avatar = container(text(initials).size(13).font(style::BOLD).color(avatar_text))
-        .center(36)
-        .style(move |_| style::active(palette, 18.0));
+    let avatar = container(
+        text(initials)
+            .size(13)
+            .font(style::bold())
+            .color(avatar_text),
+    )
+    .center(36)
+    .style(move |_| style::active(palette, 18.0));
     // A laptop says how its battery is doing there.
     let battery = dock
         .battery
@@ -558,7 +563,7 @@ fn session<'a>(dock: &'a Dock, note: Option<&'a str>, palette: Palette) -> Eleme
     let who = column![
         text(dock.user.clone())
             .size(14)
-            .font(style::SEMIBOLD)
+            .font(style::semibold())
             .color(palette.text)
             .wrapping(Wrapping::None),
         text(detail)
@@ -620,12 +625,12 @@ fn session<'a>(dock: &'a Dock, note: Option<&'a str>, palette: Palette) -> Eleme
 fn confirmation<'a>(action: SessionAction, palette: Palette) -> Element<'a, Message> {
     let question = text(action.question())
         .size(14)
-        .font(style::SEMIBOLD)
+        .font(style::semibold())
         .color(palette.text);
     let cancel = button(
         text("Annuler")
             .size(13)
-            .font(style::MEDIUM)
+            .font(style::medium())
             .color(palette.text),
     )
     .padding(Padding::from([10.0, 16.0]))
@@ -634,7 +639,7 @@ fn confirmation<'a>(action: SessionAction, palette: Palette) -> Element<'a, Mess
     let confirm = button(
         text(action.verb())
             .size(13)
-            .font(style::SEMIBOLD)
+            .font(style::semibold())
             .color(Color::WHITE),
     )
     .padding(Padding::from([10.0, 16.0]))
@@ -652,7 +657,7 @@ fn confirmation<'a>(action: SessionAction, palette: Palette) -> Element<'a, Mess
 fn screenshot_selector<'a>(palette: Palette) -> Element<'a, Message> {
     let title = text("Capture d'écran")
         .size(14)
-        .font(style::SEMIBOLD)
+        .font(style::semibold())
         .color(palette.text);
     let choice = |glyph: Glyph, label: &'a str, target: ScreenshotTarget| {
         button(
@@ -660,7 +665,7 @@ fn screenshot_selector<'a>(palette: Palette) -> Element<'a, Message> {
                 icons::glyph(glyph, 16.0, palette.text),
                 text(label)
                     .size(13)
-                    .font(style::MEDIUM)
+                    .font(style::medium())
                     .color(palette.text)
                     .wrapping(Wrapping::None),
             ]
@@ -674,7 +679,7 @@ fn screenshot_selector<'a>(palette: Palette) -> Element<'a, Message> {
     let cancel = button(
         text("Annuler")
             .size(13)
-            .font(style::MEDIUM)
+            .font(style::medium())
             .color(palette.muted),
     )
     .padding(Padding::from([10.0, 12.0]))
@@ -698,7 +703,7 @@ fn output_picker<'a>(dock: &'a Dock, palette: Palette) -> Element<'a, Message> {
     })
     .padding(Padding::from([5.0, 8.0]))
     .text_size(12)
-    .font(style::MEDIUM)
+    .font(style::medium())
     .style(move |_, status| {
         let border_color = match status {
             pick_list::Status::Active => palette.separator,
@@ -723,7 +728,7 @@ fn output_picker<'a>(dock: &'a Dock, palette: Palette) -> Element<'a, Message> {
 fn mixer_header<'a>(dock: &'a Dock, palette: Palette) -> Element<'a, Message> {
     let title = text("Volume par application")
         .size(14)
-        .font(style::SEMIBOLD)
+        .font(style::semibold())
         .color(palette.text);
     row![
         title,
@@ -758,7 +763,7 @@ fn mixer_lines<'a>(dock: &'a Dock, palette: Palette) -> Column<'a, Message> {
         };
         let name = text(line.identity.name.clone())
             .size(13)
-            .font(style::SEMIBOLD)
+            .font(style::semibold())
             .color(palette.text);
         let state = text(line.state.clone()).size(11).color(state_color);
         let texts = container(column![name, state].spacing(1))
@@ -813,7 +818,7 @@ pub fn mixer_panel<'a>(dock: &'a Dock, palette: Palette) -> Element<'a, Message>
         icons::glyph(Glyph::Volume, 18.0, palette.text),
         text("Général")
             .size(13)
-            .font(style::SEMIBOLD)
+            .font(style::semibold())
             .color(palette.text)
             .width(64),
         level(dock.audio.volume, palette, Message::Volume),

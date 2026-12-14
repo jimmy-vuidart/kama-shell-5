@@ -108,28 +108,25 @@ fn main() -> iced::Result {
         .as_ref()
         .map(|(_, res_path)| res_path.clone());
 
-    let mut application =
-        iced::application(move || App::new(options.clone()), App::update, App::view)
-            .title(move |app: &App| app.window_title(&window_title))
-            .subscription(App::subscription)
-            .style(App::style)
-            .theme(App::iced_theme)
-            .default_font(style::REGULAR)
-            .antialiasing(true)
-            .window(window::Settings {
-                size: initial_size,
-                min_size: Some(iced::Size::new(720.0, 480.0)),
-                decorations: false,
-                transparent: true,
-                platform_specific: window::settings::PlatformSpecific {
-                    application_id: APP_ID.to_owned(),
-                    ..Default::default()
-                },
-                ..window::Settings::default()
-            });
-    for font in style::FIGTREE {
-        application = application.font(*font);
-    }
+    style::set_font(coquille_config::read_font(&options.config_path));
+    let application = iced::application(move || App::new(options.clone()), App::update, App::view)
+        .title(move |app: &App| app.window_title(&window_title))
+        .subscription(App::subscription)
+        .style(App::style)
+        .theme(App::iced_theme)
+        .default_font(style::regular())
+        .antialiasing(true)
+        .window(window::Settings {
+            size: initial_size,
+            min_size: Some(iced::Size::new(720.0, 480.0)),
+            decorations: false,
+            transparent: true,
+            platform_specific: window::settings::PlatformSpecific {
+                application_id: APP_ID.to_owned(),
+                ..Default::default()
+            },
+            ..window::Settings::default()
+        });
 
     let result = application.run();
     // If closed via window button without explicit confirmation, write a cancelled response.

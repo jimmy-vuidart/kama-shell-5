@@ -14,8 +14,6 @@ mod helper;
 mod service;
 mod view;
 
-use std::borrow::Cow;
-
 use clap::Parser;
 use coquille_ui::style;
 use iced_layershell::settings::{LayerShellSettings, Settings, StartMode};
@@ -63,10 +61,9 @@ fn main() -> iced_layershell::Result {
         config: coquille_config::default_path(),
     };
 
-    let fonts = style::FIGTREE
-        .iter()
-        .map(|font| Cow::Borrowed(*font))
-        .collect();
+    if let Some(path) = coquille_config::default_path() {
+        style::set_font(coquille_config::read_font(&path));
+    }
     iced_layershell::daemon(
         move || Prompt::new(options.clone()),
         || "coquille-polkit".to_owned(),
@@ -81,8 +78,7 @@ fn main() -> iced_layershell::Result {
             start_mode: StartMode::Background,
             ..LayerShellSettings::default()
         },
-        fonts,
-        default_font: style::REGULAR,
+        default_font: style::regular(),
         antialiasing: true,
         ..Settings::default()
     })

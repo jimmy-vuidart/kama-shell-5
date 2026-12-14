@@ -2,9 +2,11 @@
 //!
 //! Pure data crate without any graphical dependencies (no iced, no Wayland).
 
+pub mod font;
 pub mod gtk4;
 pub mod shine;
 
+pub use font::UiFont;
 pub use gtk4::{Gtk4Options, nearest_gnome_accent_name, render_gtk3_css, render_gtk4_css};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

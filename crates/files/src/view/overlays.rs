@@ -277,7 +277,7 @@ pub fn dialog_modal<'a>(dialog: &'a Dialog, palette: Palette) -> Element<'a, Mes
         Dialog::NewFolder { input } => column![
             text("Nouveau dossier")
                 .size(16)
-                .font(style::BOLD)
+                .font(style::bold())
                 .color(palette.text),
             text_input("Nom du dossier", input)
                 .on_input(Message::DialogInputChanged)
@@ -296,7 +296,7 @@ pub fn dialog_modal<'a>(dialog: &'a Dialog, palette: Palette) -> Element<'a, Mes
         Dialog::Rename { input, .. } => column![
             text("Renommer")
                 .size(16)
-                .font(style::BOLD)
+                .font(style::bold())
                 .color(palette.text),
             text_input("Nouveau nom", input)
                 .on_input(Message::DialogInputChanged)
@@ -315,7 +315,7 @@ pub fn dialog_modal<'a>(dialog: &'a Dialog, palette: Palette) -> Element<'a, Mes
         Dialog::ConfirmDelete { paths } => column![
             text("Supprimer définitivement ?")
                 .size(16)
-                .font(style::BOLD)
+                .font(style::bold())
                 .color(palette.text),
             text(format!(
                 "{} élément(s) seront supprimés sans possibilité de restauration.",
@@ -337,7 +337,7 @@ pub fn dialog_modal<'a>(dialog: &'a Dialog, palette: Palette) -> Element<'a, Mes
             let mut details = column![
                 text(&entry.name)
                     .size(16)
-                    .font(style::BOLD)
+                    .font(style::bold())
                     .color(palette.text),
                 prop_line("Type", &entry.mime, palette),
                 prop_line("Emplacement", &entry.path.display().to_string(), palette),
@@ -457,7 +457,7 @@ pub fn drag_badge<'a>(app: &'a App, drag: &'a DragState, palette: Palette) -> El
             column![
                 text(title)
                     .size(12.5)
-                    .font(style::SEMIBOLD)
+                    .font(style::semibold())
                     .color(palette.text),
                 text(action_text).size(11).color(if has_target {
                     palette.accent
@@ -491,7 +491,7 @@ pub fn external_drop_banner<'a>(app: &'a App, palette: Palette) -> Element<'a, M
             glyph(Glyph::Download, 16.0, palette.accent),
             text(format!("Déposer ici pour copier dans « {dest} »"))
                 .size(13)
-                .font(style::SEMIBOLD)
+                .font(style::semibold())
                 .color(palette.text),
         ]
         .spacing(9)
@@ -516,7 +516,7 @@ pub fn external_drop_banner<'a>(app: &'a App, palette: Palette) -> Element<'a, M
 }
 
 pub fn toast_banner<'a>(msg: &'a str, palette: Palette) -> Element<'a, Message> {
-    let pill = button(text(msg).size(12).font(style::MEDIUM).color(palette.text))
+    let pill = button(text(msg).size(12).font(style::medium()).color(palette.text))
         .padding(Padding::from([7.0, 14.0]))
         .on_press(Message::ClearToast)
         .style(move |_, _| iced::widget::button::Style {
@@ -554,7 +554,7 @@ fn section_title<'a>(label: &'a str, palette: Palette) -> Element<'a, Message> {
     container(
         text(label)
             .size(10.5)
-            .font(style::BOLD)
+            .font(style::bold())
             .color(palette.muted),
     )
     .padding(pad(5.0, 8.0, 2.0, 8.0))
@@ -582,9 +582,9 @@ fn menu_check_item<'a>(
         palette.text
     };
     let font = if checked {
-        style::SEMIBOLD
+        style::semibold()
     } else {
-        style::REGULAR
+        style::regular()
     };
     button(
         row![
@@ -595,7 +595,7 @@ fn menu_check_item<'a>(
                 .width(Length::Fill),
             text(if checked { "✓" } else { "" })
                 .size(12.5)
-                .font(style::BOLD)
+                .font(style::bold())
                 .color(palette.accent),
         ]
         .align_y(Alignment::Center),
@@ -661,7 +661,7 @@ fn subtle_btn<'a>(label: &'a str, palette: Palette, msg: Message) -> Element<'a,
     button(
         text(label)
             .size(12.5)
-            .font(style::MEDIUM)
+            .font(style::medium())
             .color(palette.text),
     )
     .padding(Padding::from([7.0, 14.0]))
@@ -674,7 +674,7 @@ fn primary_btn<'a>(label: &'a str, palette: Palette, msg: Message) -> Element<'a
     let primary = button(
         text(label)
             .size(12.5)
-            .font(style::SEMIBOLD)
+            .font(style::semibold())
             .color(palette.active_text()),
     )
     .padding(Padding::from([7.0, 16.0]))
@@ -687,7 +687,7 @@ fn danger_btn<'a>(label: &'a str, _palette: Palette, msg: Message) -> Element<'a
     button(
         text(label)
             .size(12.5)
-            .font(style::SEMIBOLD)
+            .font(style::semibold())
             .color(Color::WHITE),
     )
     .padding(Padding::from([7.0, 16.0]))

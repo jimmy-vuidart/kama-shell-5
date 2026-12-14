@@ -392,11 +392,11 @@ fn clock_block<'a>(
 
     let time_text = text(hhmm)
         .size(metrics.clock_time_size)
-        .font(style::BOLD)
+        .font(style::bold())
         .color(palette.text);
     let date_text = text(date)
         .size(metrics.clock_date_size)
-        .font(style::SEMIBOLD)
+        .font(style::semibold())
         .color(palette.muted);
 
     container(
@@ -555,7 +555,7 @@ fn unread_badge<'a>(count: usize, metrics: Metrics) -> Element<'a, Message> {
     };
     let text_el = text(label)
         .size(metrics.unread_font)
-        .font(style::BOLD)
+        .font(style::bold())
         .color(Color::WHITE);
     container(text_el)
         .center_x(Length::Shrink)
@@ -604,7 +604,7 @@ fn layout_button<'a>(
         container(
             text(shown)
                 .size(metrics.clock_date_size + 1.0)
-                .font(style::BOLD)
+                .font(style::bold())
                 .color(color),
         )
         .center_x(metrics.btn_size)
@@ -885,7 +885,7 @@ fn hover_tooltip<'a>(
     let pill = container(
         text(&entry.identity.name)
             .size(11.5)
-            .font(style::MEDIUM)
+            .font(style::medium())
             .color(palette.text),
     )
     .padding(Padding::from([5.0, 10.0]))

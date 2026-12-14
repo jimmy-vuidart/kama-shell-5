@@ -73,7 +73,7 @@ pub fn view<'a>(dock: &'a Dock, entry: &'a Entry) -> Element<'a, Message> {
 
     let title = text(menu.title.clone())
         .size(14)
-        .font(style::SEMIBOLD)
+        .font(style::semibold())
         .color(palette.text);
     let subtitle = text(menu.subtitle.clone()).size(12).color(palette.muted);
     let header = row![
@@ -87,7 +87,7 @@ pub fn view<'a>(dock: &'a Dock, entry: &'a Entry) -> Element<'a, Message> {
     let open_on = container(
         text("OUVRIR SUR")
             .size(10)
-            .font(style::SEMIBOLD)
+            .font(style::semibold())
             .color(palette.muted),
     )
     .height(TITLE)
@@ -160,7 +160,10 @@ fn screen_tile<'a>(
     for &role in screens {
         pictures = pictures.push(mini(role));
     }
-    let label = text(label).size(12).font(style::MEDIUM).color(palette.text);
+    let label = text(label)
+        .size(12)
+        .font(style::medium())
+        .color(palette.text);
     let content = column![pictures, label]
         .spacing(7)
         .align_x(Alignment::Center);
@@ -208,7 +211,7 @@ fn item<'a>(action: MenuAction, palette: Palette) -> Element<'a, Message> {
     };
     let label = text(label.to_owned())
         .size(13)
-        .font(style::MEDIUM)
+        .font(style::medium())
         .color(color)
         .wrapping(Wrapping::None);
     let content = row![

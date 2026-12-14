@@ -1,6 +1,7 @@
 //! What the settings screen draws: the pages on the left, the settings of
 //! the chosen one on the right, each in a card.
 
+use coquille_config::UiFont;
 use coquille_config::{
     Change, DockPlace, MouseAccelProfile, PerScreen, TouchpadClick, WallpaperDefinition,
     WallpaperMode,
@@ -47,7 +48,7 @@ pub fn window(app: &App) -> Element<'_, Message> {
 fn sidebar<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
     let title = text("Paramètres")
         .size(20)
-        .font(style::SEMIBOLD)
+        .font(style::semibold())
         .color(palette.text);
     let mut pages: Column<'_, Message> = column![].spacing(4);
     for page in Page::ALL {
@@ -89,9 +90,9 @@ fn page_button<'a>(page: Page, current: bool, palette: Palette) -> Element<'a, M
         Page::System => Glyph::Sliders,
     };
     let (color, font) = if current {
-        (palette.text, style::SEMIBOLD)
+        (palette.text, style::semibold())
     } else {
-        (palette.muted, style::MEDIUM)
+        (palette.muted, style::medium())
     };
     // On metal, the page shown is in brushed gold: no mark beside it.
     let gold = current && palette.metal.is_some();
@@ -139,7 +140,7 @@ fn page<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
     let heading = column![
         text(app.page.name())
             .size(24)
-            .font(style::SEMIBOLD)
+            .font(style::semibold())
             .color(palette.text),
         text(app.page.summary()).size(13).color(palette.muted)
     ]
@@ -237,7 +238,7 @@ fn appearance<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
     let field = text_input("#rrggbb", typed)
         .on_input_maybe((!locked).then_some(Message::AccentText))
         .size(13)
-        .font(style::MEDIUM)
+        .font(style::medium())
         .width(104)
         .padding(Padding::from([7.0, 10.0]))
         .style(move |_, status| {
@@ -273,6 +274,21 @@ fn appearance<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
     ]
     .spacing(12);
 
+    let fonts = UiFont::ALL.map(|font| (font, font.label()));
+    let font = setting(
+        "Police",
+        "Celle de tout coquille : barre latérale, lanceur, barres de titre et \
+         paramètres. La police de Windows doit être installée.",
+        None,
+        segmented(
+            &fonts,
+            app.file.font(),
+            |font| Message::Change(Change::Font(font)),
+            palette,
+        ),
+        palette,
+    );
+
     let effects = vec![setting(
         "Animations",
         "Les fenêtres glissent vers leur écran, grandissent en s'ouvrant et rejoignent la \
@@ -298,7 +314,7 @@ fn appearance<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
         .style(move |_, _| slider_style(palette)),
         text(format!("{} px", app.dock_icon_size))
             .size(13)
-            .font(style::MEDIUM)
+            .font(style::medium())
             .color(palette.text)
             .width(52)
             .align_x(Alignment::End),
@@ -340,7 +356,7 @@ fn appearance<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
     column![
         section(
             "Thème",
-            card(vec![theme.into(), accent.into()], palette),
+            card(vec![theme.into(), accent.into(), font], palette),
             palette,
         ),
         section("Effets", card(effects, palette), palette),
@@ -395,7 +411,7 @@ fn wallpaper<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
             let reset_btn = button(
                 text("Rétablir")
                     .size(12)
-                    .font(style::MEDIUM)
+                    .font(style::medium())
                     .color(palette.text),
             )
             .padding(Padding::from([6.0, 12.0]))
@@ -491,9 +507,9 @@ fn theme_tile<'a>(
         .padding(8)
         .style(move |_| style::fill(scene_bg, 8.0));
     let font = if chosen {
-        style::SEMIBOLD
+        style::semibold()
     } else {
-        style::MEDIUM
+        style::medium()
     };
     let label = text(name).size(13).font(font).color(palette.text);
     let tile = column![scene, label].spacing(8).align_x(Alignment::Center);
@@ -529,7 +545,7 @@ fn usual_accent<'a>(
     let dot = container(space().width(14).height(14)).style(move |_| style::fill(color, 7.0));
     let name = text("Celle du thème")
         .size(13)
-        .font(style::MEDIUM)
+        .font(style::medium())
         .color(palette.text);
     let line = row![dot, name].spacing(8).align_y(Alignment::Center);
     button(container(line).center_y(Length::Fill))
@@ -611,7 +627,7 @@ fn api_token_control<'a>(
         .on_submit(on_submit.clone())
         .secure(!visible)
         .size(13)
-        .font(style::MEDIUM)
+        .font(style::medium())
         .width(220)
         .padding(Padding::from([7.0, 10.0]))
         .style(move |_, status| {
@@ -635,7 +651,7 @@ fn api_token_control<'a>(
     let reveal_btn = button(
         text(if visible { "Masquer" } else { "Afficher" })
             .size(12)
-            .font(style::MEDIUM)
+            .font(style::medium())
             .color(palette.text),
     )
     .padding(Padding::from([6.0, 10.0]))
@@ -648,7 +664,7 @@ fn api_token_control<'a>(
         let save_btn = button(
             text("Enregistrer")
                 .size(12)
-                .font(style::MEDIUM)
+                .font(style::medium())
                 .color(palette.active_text()),
         )
         .padding(Padding::from([6.0, 12.0]))
@@ -664,7 +680,7 @@ fn api_token_control<'a>(
         let clear_btn = button(
             text("Effacer")
                 .size(12)
-                .font(style::MEDIUM)
+                .font(style::medium())
                 .color(palette.muted),
         )
         .padding(Padding::from([6.0, 10.0]))
@@ -789,7 +805,7 @@ fn screens<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
         let title = row![
             text(model::screen_title(role, shown.len()))
                 .size(14)
-                .font(style::SEMIBOLD)
+                .font(style::semibold())
                 .color(palette.text),
             text(screen.detail()).size(13).color(palette.muted)
         ]
@@ -819,8 +835,13 @@ fn drawing<'a>(
             OutputRole::Center => "Centre",
             OutputRole::Right => "Droite",
         };
-        let name = container(text(name).size(12).font(style::MEDIUM).color(palette.muted))
-            .center(Length::Fill);
+        let name = container(
+            text(name)
+                .size(12)
+                .font(style::medium())
+                .color(palette.muted),
+        )
+        .center(Length::Fill);
         let tint = Color {
             a: 0.14,
             ..palette.accent
@@ -892,7 +913,7 @@ fn audio<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
             ),
             text(display_name)
                 .size(14)
-                .font(style::SEMIBOLD)
+                .font(style::semibold())
                 .color(palette.text),
         ]
         .spacing(8)
@@ -902,7 +923,7 @@ fn audio<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
             let active_pill = container(
                 text("Actif")
                     .size(11)
-                    .font(style::SEMIBOLD)
+                    .font(style::semibold())
                     .color(palette.active_text()),
             )
             .padding(Padding::from([2.0, 7.0]))
@@ -951,7 +972,7 @@ fn audio<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
             })
             .on_submit(Message::AudioNickSubmit(sink.name.clone()))
             .size(13)
-            .font(style::MEDIUM)
+            .font(style::medium())
             .width(200)
             .padding(Padding::from([7.0, 10.0]))
             .style(move |_, status| {
@@ -978,7 +999,7 @@ fn audio<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
             let save_btn = button(
                 text("Enregistrer")
                     .size(12)
-                    .font(style::MEDIUM)
+                    .font(style::medium())
                     .color(palette.active_text()),
             )
             .padding(Padding::from([6.0, 12.0]))
@@ -994,7 +1015,7 @@ fn audio<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
             let reset_btn = button(
                 text("Effacer")
                     .size(12)
-                    .font(style::MEDIUM)
+                    .font(style::medium())
                     .color(palette.muted),
             )
             .padding(Padding::from([6.0, 10.0]))
@@ -1071,7 +1092,7 @@ fn mouse<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
         text("Rapide").size(12).color(palette.muted),
         text(speed_label)
             .size(13)
-            .font(style::MEDIUM)
+            .font(style::medium())
             .color(palette.text)
             .width(78)
             .align_x(Alignment::End),
@@ -1170,7 +1191,7 @@ fn touchpad<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
         text("Rapide").size(12).color(palette.muted),
         text(speed_label)
             .size(13)
-            .font(style::MEDIUM)
+            .font(style::medium())
             .color(palette.text)
             .width(78)
             .align_x(Alignment::End),
@@ -1285,12 +1306,17 @@ fn keycaps<'a>(keys: &'static [&'static str], palette: Palette) -> Element<'a, M
     let mut line: Row<'_, Message> = row![].spacing(6).align_y(Alignment::Center);
     for (index, key) in keys.iter().enumerate() {
         if index > 0 {
-            line = line.push(text("+").size(12).font(style::MEDIUM).color(palette.muted));
+            line = line.push(
+                text("+")
+                    .size(12)
+                    .font(style::medium())
+                    .color(palette.muted),
+            );
         }
         let cap = container(
             text(*key)
                 .size(12)
-                .font(style::SEMIBOLD)
+                .font(style::semibold())
                 .color(palette.text),
         )
         .padding(Padding::from([5.0, 10.0]))
@@ -1466,7 +1492,7 @@ fn section<'a>(
 ) -> Element<'a, Message> {
     let title = text(title)
         .size(13)
-        .font(style::SEMIBOLD)
+        .font(style::semibold())
         .color(palette.muted);
     column![title, card].spacing(8).into()
 }
@@ -1494,8 +1520,13 @@ fn card<'a>(rows: Vec<Element<'a, Message>>, palette: Palette) -> Element<'a, Me
 
 /// The name of a setting and what it does.
 fn words<'a>(title: &'a str, detail: &'a str, palette: Palette) -> Column<'a, Message> {
-    let mut words =
-        column![text(title).size(14).font(style::MEDIUM).color(palette.text)].spacing(3);
+    let mut words = column![
+        text(title)
+            .size(14)
+            .font(style::medium())
+            .color(palette.text)
+    ]
+    .spacing(3);
     if !detail.is_empty() {
         words = words.push(text(detail).size(12).color(palette.muted));
     }
@@ -1513,9 +1544,14 @@ fn setting<'a>(
 ) -> Element<'a, Message> {
     let mut words = words(title, detail, palette);
     if let Some(tag) = tag {
-        let pill = container(text(tag).size(11).font(style::MEDIUM).color(palette.muted))
-            .padding(Padding::from([2.0, 7.0]))
-            .style(move |_| style::fill(palette.card, 6.0));
+        let pill = container(
+            text(tag)
+                .size(11)
+                .font(style::medium())
+                .color(palette.muted),
+        )
+        .padding(Padding::from([2.0, 7.0]))
+        .style(move |_| style::fill(palette.card, 6.0));
         words = words.push(container(pill).padding(Padding::from([3.0, 0.0])));
     }
     row![words.width(Length::Fill), control.into()]
@@ -1591,7 +1627,7 @@ fn segmented<'a, T: Copy + PartialEq>(
         } else {
             (Color::TRANSPARENT, palette.hover, palette.text)
         };
-        let choice = button(text(*name).size(13).font(style::MEDIUM).color(color))
+        let choice = button(text(*name).size(13).font(style::medium()).color(color))
             .padding(Padding::from([6.0, 12.0]))
             .on_press(on_pick(*value));
         let choice = if taken && palette.metal.is_some() {
@@ -1620,7 +1656,7 @@ fn picker<'a>(
         .width(width)
         .padding(Padding::from([8.0, 12.0]))
         .text_size(13)
-        .font(style::MEDIUM)
+        .font(style::medium())
         .style(move |_, status| {
             let line = match status {
                 pick_list::Status::Active => palette.rim,

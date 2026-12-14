@@ -90,7 +90,7 @@ fn column_header<'a>(sort_by: SortBy, ascending: bool, palette: Palette) -> Elem
         let color = if active { palette.text } else { palette.muted };
         let txt = text(format!("{}{arrow}", col.label()))
             .size(11.5)
-            .font(style::SEMIBOLD)
+            .font(style::semibold())
             .color(color);
         let btn = button(txt)
             .padding(Padding::from([2.0, 6.0]))
@@ -138,7 +138,7 @@ fn group_section<'a>(
         let count_btn = button(
             text(count.to_string())
                 .size(11)
-                .font(style::SEMIBOLD)
+                .font(style::semibold())
                 .color(palette.muted),
         )
         .padding(Padding::from([1.0, 7.0]))
@@ -154,7 +154,10 @@ fn group_section<'a>(
 
         let header_line = row![
             glyph(chevron, 13.0, palette.muted),
-            text(label).size(12.5).font(style::BOLD).color(palette.text),
+            text(label)
+                .size(12.5)
+                .font(style::bold())
+                .color(palette.text),
             count_btn,
             rule,
         ]
@@ -231,7 +234,7 @@ fn list_row<'a>(
         icon,
         text(entry.name.clone())
             .size(13)
-            .font(style::MEDIUM)
+            .font(style::medium())
             .color(name_color),
     ]
     .spacing(10)
@@ -348,7 +351,7 @@ fn grid_tile<'a>(app: &'a App, entry: FileEntry, palette: Palette) -> Element<'a
         icon,
         text(short_name)
             .size(12)
-            .font(style::MEDIUM)
+            .font(style::medium())
             .color(name_color)
             .align_x(Alignment::Center),
         text(format_entry_size(&entry))

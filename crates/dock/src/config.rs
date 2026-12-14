@@ -20,6 +20,8 @@ pub struct Config {
     pub theme: Option<ThemeName>,
     /// `#rrggbb`.
     pub accent: Option<String>,
+    /// The font of the whole shell.
+    pub font: coquille_config::UiFont,
     /// The applications of the bar, in order.
     pub favorites: Vec<String>,
     /// What the file says of the side bar of each screen; `None` where it
@@ -106,6 +108,7 @@ pub fn parse(text: &str) -> Config {
     Config {
         theme: text_of("theme").and_then(ThemeName::from_name),
         accent: text_of("accent").map(str::to_owned),
+        font: settings.font(),
         places: settings.docks,
         icon_size: dock_int("icon_size"),
         favorites,

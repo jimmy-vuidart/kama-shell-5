@@ -85,15 +85,13 @@ fn build_options(cli: Cli) -> Options {
 #[cfg(target_os = "linux")]
 fn main() -> iced_layershell::Result {
     use iced_layershell::settings::{LayerShellSettings, Settings, StartMode};
-    use std::borrow::Cow;
 
     let cli = Cli::parse();
     init_logging();
     let options = build_options(cli);
-    let fonts = ui::style::FIGTREE
-        .iter()
-        .map(|font| Cow::Borrowed(*font))
-        .collect();
+    if let Some(path) = coquille_config::default_path() {
+        ui::style::set_font(coquille_config::read_font(&path));
+    }
     iced_layershell::daemon(
         move || Dock::new(options.clone()),
         || "coquille-dock".to_owned(),
@@ -108,8 +106,7 @@ fn main() -> iced_layershell::Result {
             start_mode: StartMode::Background,
             ..LayerShellSettings::default()
         },
-        fonts,
-        default_font: ui::style::REGULAR,
+        default_font: ui::style::regular(),
         antialiasing: true,
         ..Settings::default()
     })
@@ -121,15 +118,15 @@ fn main() -> iced::Result {
     let cli = Cli::parse();
     init_logging();
     let options = build_options(cli);
+    if let Some(path) = coquille_config::default_path() {
+        ui::style::set_font(coquille_config::read_font(&path));
+    }
     let mut daemon = iced::daemon(move || Dock::new(options.clone()), Dock::update, Dock::view)
         .title(|_state: &Dock, _id| String::new())
         .style(Dock::style)
         .subscription(Dock::subscription)
-        .default_font(ui::style::REGULAR)
+        .default_font(ui::style::regular())
         .antialiasing(true);
-    for font in ui::style::FIGTREE {
-        daemon = daemon.font(*font);
-    }
     let result = daemon.run();
     surfaces::cleanup_all();
     result

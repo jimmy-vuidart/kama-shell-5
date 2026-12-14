@@ -170,7 +170,7 @@ fn initial<'a, Message: 'a>(name: &str, key: &str, size: f32) -> Element<'a, Mes
         .map_or('?', |letter| letter.to_ascii_uppercase());
     let label = text(letter.to_string())
         .size(size * 0.5)
-        .font(style::BOLD)
+        .font(style::bold())
         .color(Color::WHITE);
     let color = tile_color(key);
     container(label)
@@ -254,7 +254,7 @@ pub fn tray_icon_element<'a, Message: 'a>(
         .map_or('?', |c| c.to_ascii_uppercase());
     let label = text(letter.to_string())
         .size(size * 0.5)
-        .font(style::BOLD)
+        .font(style::bold())
         .color(Color::WHITE);
     let color = tile_color(&item.id);
     container(label)

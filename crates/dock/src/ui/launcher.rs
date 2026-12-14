@@ -299,7 +299,7 @@ fn apps_section<'a>(
         };
         let label = text((number + 1).to_string())
             .size(12.5)
-            .font(style::SEMIBOLD)
+            .font(style::semibold())
             .color(color);
         let page = button(container(label).center(Length::Fill))
             .width(28)
@@ -318,7 +318,7 @@ fn apps_section<'a>(
 
     let title = text("APPLICATIONS")
         .size(11.5)
-        .font(style::SEMIBOLD)
+        .font(style::semibold())
         .color(palette.muted);
     let meta = text(summary).size(11.5).color(palette.muted);
     let header = row![
@@ -398,7 +398,7 @@ fn app_tile<'a>(
     let label = container(
         text(identity.name.clone())
             .size(12)
-            .font(style::MEDIUM)
+            .font(style::medium())
             .color(palette.text)
             .wrapping(Wrapping::None),
     )

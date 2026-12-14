@@ -462,6 +462,7 @@ fn options(cli: &Cli, config: &Config, mod_key: ModKey) -> Options {
     Options {
         theme: cli.theme.or(config.theme).unwrap_or(ThemeKind::Light),
         accent: config.accent(),
+        font: config.font(),
         keyboard: keyboard_layout::detect(layout, variant),
         keyboard_pinned: cli.keyboard_layout.is_some(),
         numlock: config.keyboard.numlock(),

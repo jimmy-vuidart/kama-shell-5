@@ -1229,6 +1229,7 @@ impl Dock {
             return Task::none();
         }
         info!("configuration read again");
+        ui::style::set_font(config.font);
         let token_changed = config.tasks_token != self.config.tasks_token;
         let foundry_changed = config.foundry_token != self.config.foundry_token;
         self.config = config;

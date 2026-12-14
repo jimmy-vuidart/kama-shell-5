@@ -22,6 +22,8 @@ pub struct Config {
     pub theme: Option<ThemeKind>,
     /// The accent color, as `#rrggbb`; by default, the one of the theme.
     pub accent: Option<String>,
+    /// The font of the shell: `adwaita` or `windows`.
+    pub font: Option<String>,
     /// Sections of the dock, which reads the same file: not for the
     /// compositor, but no reason to reject the whole file either.
     pub dock: Ignored,
@@ -43,6 +45,20 @@ pub struct Config {
 
 impl Config {
     /// The accent the user chose, when it is a color.
+    /// The font of the shell; a name it does not know gives the default.
+    pub fn font(&self) -> coquille_theme::UiFont {
+        let Some(name) = self.font.as_deref() else {
+            return coquille_theme::UiFont::default();
+        };
+        coquille_theme::UiFont::named(name).unwrap_or_else(|| {
+            warn!(
+                font = name,
+                "unknown font (adwaita or windows): using adwaita"
+            );
+            coquille_theme::UiFont::default()
+        })
+    }
+
     pub fn accent(&self) -> Option<Rgba> {
         let text = self.accent.as_deref()?;
         let accent = Rgba::parse(text);
@@ -587,6 +603,7 @@ mod tests {
             Change::Theme(ThemeName::Gold),
             Change::Theme(ThemeName::Dark),
             Change::Accent(Some("#ff8800".into())),
+            Change::Font(coquille_config::UiFont::Windows),
             Change::Terminal(Some("foot".into())),
             Change::Xwayland(false),
             Change::Outputs(PerScreen {
@@ -638,6 +655,7 @@ mod tests {
             match change {
                 Change::Theme(_)
                 | Change::Accent(_)
+                | Change::Font(_)
                 | Change::Terminal(_)
                 | Change::Xwayland(_)
                 | Change::Outputs(_)
@@ -679,6 +697,7 @@ mod tests {
 
         assert_eq!(config.theme, Some(ThemeKind::Dark));
         assert_eq!(config.accent(), Some(Rgba::rgb(0xff_88_00)));
+        assert_eq!(config.font(), coquille_theme::UiFont::Windows);
         assert_eq!(config.terminal.as_deref(), Some("foot"));
         assert_eq!(config.xwayland, Some(false));
         assert_eq!(config.outputs.left.as_deref(), Some("DP-1"));

@@ -29,6 +29,7 @@ impl State {
 
         // A file that names no theme leaves the one in use.
         let kind = config.theme.unwrap_or(self.theme.kind);
+        self.painter.set_font(config.font());
         self.restyle(kind, config.accent());
         self.terminal = config.terminal.clone().unwrap_or_else(default_terminal);
         self.lock_command = config.lock_command.clone();

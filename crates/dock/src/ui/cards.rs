@@ -76,7 +76,7 @@ fn card_pager<'a>(
     };
     let label = text(format!("{} / {pages}", page + 1))
         .size(11.5)
-        .font(style::MEDIUM)
+        .font(style::medium())
         .color(palette.muted);
     Some(
         row![
@@ -156,7 +156,7 @@ fn glass_card<'a>(
         container(space().width(8).height(8)).style(move |_| style::fill(palette.accent, 4.0));
     let title_label = text(title)
         .size(12)
-        .font(style::SEMIBOLD)
+        .font(style::semibold())
         .color(palette.muted);
     let mut header = row![dot, title_label, space().width(Length::Fill)]
         .spacing(8)
@@ -165,7 +165,7 @@ fn glass_card<'a>(
         header = header.push(
             text(meta)
                 .size(11.5)
-                .font(style::MEDIUM)
+                .font(style::medium())
                 .color(palette.muted),
         );
     }
@@ -310,7 +310,7 @@ fn daily_task_row<'a>(task: &'a DailyTask, palette: Palette) -> Element<'a, Mess
     let title_color = if done { palette.muted } else { palette.text };
     let title = text(&task.title)
         .size(13)
-        .font(style::MEDIUM)
+        .font(style::medium())
         .color(title_color);
     let mut line = row![checkbox, title, space().width(Length::Fill)]
         .spacing(10)
@@ -465,7 +465,7 @@ fn project_task_row<'a>(task: &'a ProjectTask, palette: Palette) -> Element<'a, 
     let mut top = row![
         text(&task.id)
             .size(11.5)
-            .font(style::SEMIBOLD)
+            .font(style::semibold())
             .color(palette.accent),
         text(" · ").size(11.5).color(palette.muted),
         text(&task.project).size(11.5).color(palette.muted),
@@ -478,7 +478,7 @@ fn project_task_row<'a>(task: &'a ProjectTask, palette: Palette) -> Element<'a, 
 
     let title = text(&task.title)
         .size(12.5)
-        .font(style::SEMIBOLD)
+        .font(style::semibold())
         .color(palette.text);
 
     let left = column![top, title].spacing(2).width(Length::Fill);
@@ -493,7 +493,7 @@ fn project_task_row<'a>(task: &'a ProjectTask, palette: Palette) -> Element<'a, 
     let pill = container(
         text(task.status.label())
             .size(11)
-            .font(style::SEMIBOLD)
+            .font(style::semibold())
             .color(badge_color),
     )
     .padding(Padding::from([3.0, 9.0]))
@@ -601,7 +601,7 @@ fn game_tile<'a>(dock: &'a Dock, game: StartedGame, palette: Palette) -> Element
     let meta_pill = container(
         text(game.meta_pill)
             .size(10)
-            .font(style::SEMIBOLD)
+            .font(style::semibold())
             .color(Color::WHITE),
     )
     .padding(Padding::from([2.0, 7.0]))
@@ -630,7 +630,7 @@ fn game_tile<'a>(dock: &'a Dock, game: StartedGame, palette: Palette) -> Element
     let title = container(
         text(game.title)
             .size(12.5)
-            .font(style::BOLD)
+            .font(style::bold())
             .color(Color::WHITE)
             .wrapping(Wrapping::None),
     )
@@ -814,7 +814,7 @@ fn calendar_event_tile<'a>(
     let top = row![
         text(day_label(ev.day_offset, today))
             .size(11)
-            .font(style::SEMIBOLD)
+            .font(style::semibold())
             .color(day_color),
         space().width(Length::Fill),
         text(&ev.time).size(11).color(palette.muted),
@@ -823,7 +823,7 @@ fn calendar_event_tile<'a>(
 
     let title = text(&ev.title)
         .size(12.5)
-        .font(style::SEMIBOLD)
+        .font(style::semibold())
         .color(palette.text);
 
     let details = column![top, title].spacing(2).width(Length::Fill);

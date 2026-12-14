@@ -180,6 +180,7 @@ impl App {
     /// Reads the file again: the dock writes to it too.
     fn read_file(&mut self) {
         let file = read(&self.options);
+        coquille_ui::style::set_font(file.font());
         // What is being typed or dragged is only replaced by news.
         if file.accent != self.file.accent {
             self.accent_text = file.accent.clone().unwrap_or_default();

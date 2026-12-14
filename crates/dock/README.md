@@ -190,8 +190,8 @@ réécrit.
   une notification du dock lui-même prévient ; la dernière passe « Ne pas
   déranger » (pas un écran ancré : pendant un jeu, elle attend dans
   l'historique).
-- Couleurs, symboles, lien au compositeur et police Figtree (licence OFL,
-  embarquée dans le binaire) viennent de la crate `coquille-ui`, partagée
+- Couleurs, symboles, lien au compositeur et police (Adwaita Sans ou
+  Segoe UI, polices du système, `font` dans `config.toml`) viennent de la crate `coquille-ui`, partagée
   avec l'écran « Paramètres ».
 - Les panneaux retiennent les clics avec leur propre `opaque`
   (`ui/opaque.rs`) : celui d'iced demande le curseur `Idle`, dont

@@ -53,6 +53,7 @@ fn main() -> iced::Result {
             .unwrap_or_else(|| PathBuf::from("config.toml")),
         page: cli.page,
     };
+    style::set_font(coquille_config::read_font(&options.config));
 
     #[cfg(target_os = "linux")]
     let platform_specific = window::settings::PlatformSpecific {
@@ -62,23 +63,19 @@ fn main() -> iced::Result {
     #[cfg(not(target_os = "linux"))]
     let platform_specific = window::settings::PlatformSpecific::default();
 
-    let mut application =
-        iced::application(move || App::new(options.clone()), App::update, App::view)
-            .title("Paramètres")
-            .subscription(App::subscription)
-            .style(App::style)
-            .theme(App::iced_theme)
-            .default_font(style::REGULAR)
-            .antialiasing(true)
-            .window(window::Settings {
-                size: iced::Size::new(900.0, 640.0),
-                min_size: Some(iced::Size::new(720.0, 480.0)),
-                transparent: !cfg!(windows),
-                platform_specific,
-                ..window::Settings::default()
-            });
-    for font in style::FIGTREE {
-        application = application.font(*font);
-    }
+    let application = iced::application(move || App::new(options.clone()), App::update, App::view)
+        .title("Paramètres")
+        .subscription(App::subscription)
+        .style(App::style)
+        .theme(App::iced_theme)
+        .default_font(style::regular())
+        .antialiasing(true)
+        .window(window::Settings {
+            size: iced::Size::new(900.0, 640.0),
+            min_size: Some(iced::Size::new(720.0, 480.0)),
+            transparent: !cfg!(windows),
+            platform_specific,
+            ..window::Settings::default()
+        });
     application.run()
 }

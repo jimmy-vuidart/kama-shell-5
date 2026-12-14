@@ -659,13 +659,7 @@ impl PaletteCss {
 /// Deliberately avoids `.osd`, `vte-terminal`, and `textview.sourceview` so
 /// media viewers (`loupe`, `showtime`), terminals (`ptyxis`), and code editors
 /// (`gnome-text-editor`) keep their native canvases and overlays intact.
-const COMPONENT_RULES: &str = r#"/* Typography: Figtree for chrome and UI, preserving monospace widgets. */
-window,
-popover,
-tooltip {
-  font-family: "Figtree", "Adwaita Sans", sans-serif;
-}
-
+const COMPONENT_RULES: &str = r#"/* Typography: monospace widgets keep a monospace font. */
 monospace,
 .monospace,
 vte-terminal,
@@ -789,7 +783,6 @@ mod tests {
         assert!(css.contains("@media (prefers-color-scheme: dark)"));
         assert!(css.contains("@define-color accent_bg_color #8f97ff;"));
         assert!(css.contains("--window-radius: 12px;"));
-        assert!(css.contains("font-family: \"Figtree\""));
     }
 
     #[test]

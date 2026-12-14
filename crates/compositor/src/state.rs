@@ -67,6 +67,8 @@ use crate::wallpaper::{ScreenWallpaper, WallpaperManager};
 pub struct Options {
     pub theme: ThemeKind,
     /// The accent the user chose, when it is not the one of the theme.
+    /// The font of the title bars and the switcher.
+    pub font: coquille_theme::UiFont,
     pub accent: Option<Rgba>,
     pub keyboard: KeyboardLayout,
     /// The layout comes from the command line: the configuration file does
@@ -399,7 +401,11 @@ impl State {
             },
             accent: options.accent,
             applications: Applications::load(),
-            painter: Painter::new(),
+            painter: {
+                let mut painter = Painter::new();
+                painter.set_font(options.font);
+                painter
+            },
             ipc: None,
             app_theme: None,
             hover: None,

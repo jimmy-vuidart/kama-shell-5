@@ -16,7 +16,7 @@ pub fn view<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
         container(
             text("Fichiers")
                 .size(15)
-                .font(style::BOLD)
+                .font(style::bold())
                 .color(palette.text),
         )
         .width(Length::Fill)
@@ -123,7 +123,7 @@ pub fn view<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
                 glyph(Glyph::Bookmark, 14.0, palette.accent),
                 text("Déposer ici pour épingler")
                     .size(12)
-                    .font(style::MEDIUM)
+                    .font(style::medium())
                     .color(palette.text),
             ]
             .spacing(8)
@@ -218,9 +218,9 @@ fn place_row<'a>(
         .is_some_and(|dt| app.is_drop_hovered(dt));
 
     let (color, font) = if active || drop_lit {
-        (palette.text, style::SEMIBOLD)
+        (palette.text, style::semibold())
     } else {
-        (palette.muted, style::MEDIUM)
+        (palette.muted, style::medium())
     };
     let mark_color = if active || drop_lit {
         palette.accent
@@ -323,9 +323,9 @@ fn volume_row<'a>(
     let mounting = app.mounting_volume.as_deref() == Some(volume.label.as_str());
 
     let (color, font) = if active {
-        (palette.text, style::SEMIBOLD)
+        (palette.text, style::semibold())
     } else {
-        (palette.muted, style::MEDIUM)
+        (palette.muted, style::medium())
     };
     let mark_color = if active {
         palette.accent

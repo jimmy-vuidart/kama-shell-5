@@ -26,7 +26,7 @@ pub fn view<'a>(reading: Reading, palette: Palette) -> Element<'a, Message> {
         icons::glyph(symbol, 18.0, palette.text),
         text(reading.label())
             .size(13)
-            .font(style::MEDIUM)
+            .font(style::medium())
             .color(palette.text)
             .width(Length::Fill),
     ]

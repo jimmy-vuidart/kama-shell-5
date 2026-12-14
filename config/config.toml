@@ -16,6 +16,11 @@
 # "gold" impose son or (#f5c96a) et ignore ce réglage.
 # accent = "#5b63e6"
 
+# Police de tout coquille : "adwaita" (Adwaita Sans, par défaut) ou "windows"
+# (Segoe UI, à installer). La page Apparence de « Paramètres » réécrit cette
+# ligne.
+# font = "adwaita"
+
 # Terminal ouvert par Super+Entrée ; par défaut le premier trouvé parmi
 # kitty, alacritty et foot.
 # terminal = "kitty"

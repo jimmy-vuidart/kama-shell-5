@@ -49,9 +49,9 @@ pub fn view<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
             let is_last = idx + 1 == len;
             let txt_color = if is_last { palette.text } else { palette.muted };
             let font = if is_last {
-                style::SEMIBOLD
+                style::semibold()
             } else {
-                style::REGULAR
+                style::regular()
             };
             let mut inner = row![].spacing(5).align_y(Alignment::Center);
             if idx == 0
@@ -134,7 +134,7 @@ pub fn view<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
                 text("Grouper :").size(12).color(palette.muted),
                 text(fv.group_by.short_label())
                     .size(12)
-                    .font(style::SEMIBOLD)
+                    .font(style::semibold())
                     .color(palette.accent),
             ]
             .spacing(5)
@@ -212,9 +212,9 @@ pub fn tabs_bar<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
         let title = tab.location.title(app.home.as_deref());
         let color = if active { palette.text } else { palette.muted };
         let font = if active {
-            style::SEMIBOLD
+            style::semibold()
         } else {
-            style::MEDIUM
+            style::medium()
         };
         let bg = if active {
             palette.card

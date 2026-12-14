@@ -88,7 +88,7 @@ fn capsule<'a>(dock: &'a Dock, notice: &'a Notice, palette: Palette) -> Element<
     let words = column![
         text(title.as_str())
             .size(13)
-            .font(style::SEMIBOLD)
+            .font(style::semibold())
             .color(palette.text)
             .wrapping(Wrapping::None),
         text(detail)
@@ -110,7 +110,7 @@ fn capsule<'a>(dock: &'a Dock, notice: &'a Notice, palette: Palette) -> Element<
                 container(
                     text(label.as_str())
                         .size(12)
-                        .font(style::MEDIUM)
+                        .font(style::medium())
                         .color(palette.accent)
                         .wrapping(Wrapping::None),
                 )

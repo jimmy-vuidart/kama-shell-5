@@ -25,7 +25,7 @@ pub fn dialog<'a>(prompt: &'a Prompt, dialog: &'a Dialog) -> Element<'a, Message
         .style(move |_| style::fill(style::alpha(palette.accent, 0.16), 14.0));
     let title = text("Authentification requise")
         .size(17)
-        .font(style::SEMIBOLD)
+        .font(style::semibold())
         .color(palette.text);
     let action = text(&dialog.action_id).size(12).color(palette.muted);
     let header = row![badge, column![title, action].spacing(3)]
@@ -181,7 +181,7 @@ fn answers<'a>(palette: Palette, busy: bool) -> Element<'a, Message> {
     let cancel = button(
         text("Annuler")
             .size(13)
-            .font(style::MEDIUM)
+            .font(style::medium())
             .color(palette.text),
     )
     .padding(Padding::from([10.0, 16.0]))
@@ -196,7 +196,7 @@ fn answers<'a>(palette: Palette, busy: bool) -> Element<'a, Message> {
     let confirm = button(
         text(verb)
             .size(13)
-            .font(style::SEMIBOLD)
+            .font(style::semibold())
             .color(palette.active_text()),
     )
     .padding(Padding::from([10.0, 16.0]))
