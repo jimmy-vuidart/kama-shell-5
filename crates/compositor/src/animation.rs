@@ -90,6 +90,11 @@ impl Pace {
         }
     }
 
+    /// How many times longer every animation lasts.
+    pub fn slowdown(&self) -> f64 {
+        self.slowdown
+    }
+
     /// Whether things move at all.
     pub fn enabled(&self) -> bool {
         self.enabled

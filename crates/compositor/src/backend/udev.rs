@@ -1000,6 +1000,17 @@ impl State {
                     freeze,
                 )
             };
+        let splash_view = match &self.backend {
+            Backend::Udev(udev) => udev
+                .screens
+                .get(index)
+                .and_then(|screen| self.shell.screen(screen.id))
+                .map(|info| info.rect),
+            Backend::Winit(_) => None,
+        };
+        let splash = splash_view
+            .filter(|_| !locked)
+            .and_then(|view| self.splash_layer(view));
         let pointer = self.pointer_location();
         let Backend::Udev(udev) = &mut self.backend else {
             return;
@@ -1049,7 +1060,9 @@ impl State {
                         pace: self.pace,
                         pointer,
                         now: Instant::now(),
+                        splash: splash.as_ref().map(|layer| layer.look),
                     },
+                    splash: splash.as_ref(),
                 },
             )
         };

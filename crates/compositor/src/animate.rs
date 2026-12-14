@@ -15,10 +15,17 @@ use smithay::utils::IsAlive;
 use crate::animation::{Area, Arrival, Curve, DOCK_SCALE, Entrance, Exit, Look, Side, durations};
 use crate::input::Gesture;
 use crate::render::scene::PanelGhost;
+use crate::render::splash::SplashLayer;
+use crate::splash::{Reveal, Splash};
 use crate::state::State;
+use crate::theme::ThemeKind;
+use coquille_model::OutputRole;
+use tracing::{info, warn};
 
 /// The namespace of the bar of the dock.
 const BAR: &str = "coquille-dock";
+/// The namespace of the launcher of the dock, under the windows.
+const HOME: &str = "coquille-home";
 
 impl State {
     /// The model placed the windows anew: each one that changed starts its
@@ -230,9 +237,118 @@ impl State {
                 .tween(switcher.opened, durations::FADE, Curve::Linear)
                 .is_some_and(|tween| !tween.done(now))
         });
+        busy |= self.advance_splash();
         if busy {
             self.queue_redraw();
         }
+    }
+
+    /// Starts the splash of the gold theme, the compositor having just
+    /// started. The other themes start without one.
+    pub fn start_splash(&mut self) {
+        if self.theme.kind != ThemeKind::Gold {
+            return;
+        }
+        self.splash = Splash::new(
+            Instant::now(),
+            self.pace,
+            &self.shell.screens,
+            &self.splash_art.scallop,
+        );
+        if self.splash.is_some() {
+            self.redraw_whole();
+        }
+    }
+
+    /// The splash on a frame of `view`, its mark painted if it shows there.
+    pub fn splash_layer(&mut self, view: Rect) -> Option<SplashLayer> {
+        let splash = self.splash.as_ref()?;
+        let look = splash.look(Instant::now());
+        let layout = splash.layout();
+        let screens = &self.shell.screens;
+        let centre = screens
+            .iter()
+            .find(|screen| screen.role == OutputRole::Center)
+            .or_else(|| screens.first());
+        let scale = centre.map_or(1.0, |screen| screen.scale.get());
+        let screens = screens.iter().map(|screen| screen.rect).collect();
+        let marks = look.mark.map_or_else(Vec::new, |mark| {
+            self.splash_art
+                .marks(&mut self.painter, &mark, &layout, scale, view)
+        });
+        Some(SplashLayer {
+            look,
+            screens,
+            marks,
+        })
+    }
+
+    /// What the splash waits for: on each screen, the bar of the dock, and
+    /// its launcher or a window.
+    fn splash_missing(&self) -> Vec<String> {
+        let panels = self.panels();
+        let mut missing = Vec::new();
+        for screen in &self.shell.screens {
+            let has = |namespace: &str| {
+                panels.iter().any(|panel| {
+                    panel.output == screen.id
+                        && panel.surface.namespace() == namespace
+                        && !panel.surface.bbox().is_empty()
+                })
+            };
+            let window =
+                self.shell.windows.iter().any(|managed| {
+                    managed.geometry.output == screen.id && managed.geometry.visible
+                });
+            if !has(BAR) {
+                missing.push(format!("{BAR} on {:?}", screen.role));
+            }
+            if !has(HOME) && !window {
+                missing.push(format!("{HOME} on {:?}", screen.role));
+            }
+        }
+        missing
+    }
+
+    /// Moves the splash on: the reveal starts once the shell is ready, and
+    /// a game or the lock screen stops it at once. Whether it goes on.
+    fn advance_splash(&mut self) -> bool {
+        if self.splash.is_none() {
+            return false;
+        }
+        let now = Instant::now();
+        let game = self
+            .shell
+            .windows
+            .iter()
+            .any(|managed| managed.geometry.anchored);
+        if game || self.is_locked() {
+            info!(game, "splash stopped");
+            self.splash = None;
+            self.redraw_whole();
+            return false;
+        }
+        let missing = self.splash_missing();
+        let Some(splash) = self.splash.as_mut() else {
+            return false;
+        };
+        match splash.advance(now, missing.is_empty()) {
+            Some(Reveal::Ready) => crate::startup::reached("splash: the shell is ready"),
+            Some(Reveal::Capped) => {
+                warn!(
+                    ?missing,
+                    "splash: the shell was not ready in time, revealed anyway"
+                );
+            }
+            None => {}
+        }
+        if splash.is_over(now) {
+            self.splash = None;
+            crate::startup::reached("splash over");
+            self.redraw_whole();
+            return false;
+        }
+        true
     }
 }
 

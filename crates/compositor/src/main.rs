@@ -29,6 +29,7 @@ mod screenshot;
 mod session;
 mod shell;
 mod shortcuts;
+mod splash;
 mod startup;
 mod state;
 mod switcher;
@@ -175,6 +176,11 @@ struct Cli {
     /// jeux) ne pourront pas s'ouvrir.
     #[arg(long)]
     no_xwayland: bool,
+
+    /// Débogage : pas d'écran de démarrage (thème Or), le bureau tout de
+    /// suite.
+    #[arg(long)]
+    no_splash: bool,
 
     /// Session de connexion : indique l'affichage aux services de la session
     /// (activation D-Bus, portails) et pilote la cible systemd
@@ -328,6 +334,9 @@ fn main() -> anyhow::Result<()> {
             options,
         )
     })?;
+    if !cli.no_splash {
+        state.start_splash();
+    }
     state.start_ipc();
     if !nested || cli.app_theme {
         state.app_theme = app_theme::AppTheme::start(app_theme::AppAppearance {

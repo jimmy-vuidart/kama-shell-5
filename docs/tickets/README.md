@@ -49,7 +49,6 @@ quotidien (bilan du 26 octobre 2026 ; 03, 22, 23 et 35 sont faits le
 | 07 | [Le mixeur meurt si PipeWire redémarre](07-mixeur-reconnexion.md) | robustesse | imbriqué |
 | 09 | [L'écriture de `config.toml` peut détruire le fichier](09-ecriture-config.md) | bug | tests |
 | 10 | [Les programmes lancés par le compositeur restent en zombies](10-processus-zombies.md) | fuite | imbriqué |
-| 38 | [Splash « Éveil » au démarrage (thème Or)](38-splash-eveil.md) | évolution | imbriqué, session |
 
 ## Priorité faible
 

@@ -258,6 +258,24 @@ impl State {
                     freeze,
                 )
             };
+        // One pass draws every simulated screen.
+        let everywhere = self
+            .shell
+            .screens
+            .iter()
+            .fold(Rect::new(0, 0, 0, 0), |all, screen| {
+                Rect::new(
+                    0,
+                    0,
+                    all.w.max(screen.rect.right()),
+                    all.h.max(screen.rect.bottom()),
+                )
+            });
+        let splash = if locked {
+            None
+        } else {
+            self.splash_layer(everywhere)
+        };
         let full_redraw = self.redraw.take_everything().unwrap_or(false);
         let pointer = self.pointer_location();
         let Backend::Winit(winit) = &mut self.backend else {
@@ -329,7 +347,9 @@ impl State {
                                 pace: self.pace,
                                 pointer,
                                 now: Instant::now(),
+                                splash: splash.as_ref().map(|layer| layer.look),
                             },
+                            splash: splash.as_ref(),
                         },
                     );
                     (elements, self.theme.backdrop.premultiplied())

@@ -28,6 +28,9 @@ pub struct Shaders {
     pub glass: GlesTexProgram,
     /// Gaussian soft shadow for rounded rectangles.
     pub shadow: GlesPixelProgram,
+    /// The backdrop of the startup splash, and the circle that reveals the
+    /// desktop.
+    pub splash: GlesPixelProgram,
     /// Raw GL program for Dual Kawase downsampling.
     pub blur_down: BlurProgram,
     /// Raw GL program for Dual Kawase upsampling.
@@ -199,6 +202,17 @@ impl Shaders {
             ],
         )?;
 
+        let splash = renderer.compile_custom_pixel_shader(
+            include_str!("shaders/splash.frag"),
+            &[
+                UniformName::new("screen_origin", UniformType::_2f),
+                UniformName::new("time", UniformType::_1f),
+                UniformName::new("fade", UniformType::_1f),
+                UniformName::new("wave", UniformType::_4f),
+                UniformName::new("pixel", UniformType::_1f),
+            ],
+        )?;
+
         let (blur_down, blur_up) = renderer.with_context(|gl| unsafe {
             let vert = compile_shader(gl, ffi::VERTEX_SHADER, BLUR_VERT)?;
             let down = link_blur_program(gl, vert, include_str!("shaders/blur_down.frag"))?;
@@ -212,6 +226,7 @@ impl Shaders {
             clip,
             glass,
             shadow,
+            splash,
             blur_down,
             blur_up,
         })

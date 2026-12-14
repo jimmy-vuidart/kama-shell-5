@@ -7,5 +7,6 @@ pub mod per_view;
 pub mod scene;
 pub mod shaders;
 pub mod shadow;
+pub mod splash;
 
 pub use shadow::ShadowCache;

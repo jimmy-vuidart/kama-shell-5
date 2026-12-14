@@ -594,6 +594,8 @@ pub struct Layers<'a> {
     pub overlay_shapes: &'a mut OverlayShapes,
     /// How the panels of the shell come and go.
     pub panel_motion: PanelAnimation<'a>,
+    /// The startup splash, over everything while it lasts.
+    pub splash: Option<&'a super::splash::SplashLayer>,
 }
 
 pub fn rectangle(rect: Rect) -> Rectangle<i32, Logical> {
@@ -655,7 +657,7 @@ fn painted_as(
 }
 
 /// An image of `pixels` shown over `size`, logical, at `location`.
-fn image(
+pub(super) fn image(
     renderer: &mut GlesRenderer,
     buffer: &MemoryRenderBuffer,
     location: Point<f64, Physical>,
@@ -930,6 +932,10 @@ fn panel_elements(
             bbox.size.h,
         );
 
+        // Not before the circle of the startup splash reaches them.
+        if is_coquille && motion.splash.is_some_and(|splash| !splash.shows(covered)) {
+            continue;
+        }
         // The panels of the shell come in once they have something to show.
         let mut state = is_coquille.then(|| motion.motions.entry(surface.clone()).or_default());
         if let Some(state) = state.as_deref_mut() {
@@ -1089,6 +1095,9 @@ pub struct PanelAnimation<'a> {
     pub now: Instant,
     /// Where the pointer is, in the global space.
     pub pointer: Point<f64, Logical>,
+    /// While the startup splash lasts: a panel of the shell comes in when
+    /// the circle of the reveal reaches it.
+    pub splash: Option<crate::splash::SplashLook>,
 }
 
 /// Builds the render elements for a locked frame: strictly the cursor and any
@@ -1161,7 +1170,10 @@ pub fn build(
         overlay_shapes,
         overlay_alpha,
         mut panel_motion,
+        splash,
     } = layers;
+    // The pointer shows once the desktop is there.
+    let cursor = cursor.filter(|_| splash.is_none());
     let now = panel_motion.now;
     let output_size = physical_rect(Rect::from_size(view.size()), scale).size;
     // The edge of liquid glass shows more on a light theme.
@@ -1500,6 +1512,11 @@ pub fn build(
                 Err(error) => warn!(?error, "cannot upload a wallpaper"),
             }
         }
+    }
+    if let Some(splash) = splash {
+        let mut front = super::splash::elements(renderer, shaders, splash, view, scale);
+        front.append(&mut elements);
+        elements = front;
     }
     if tracing::enabled!(tracing::Level::TRACE) {
         let glass_count = elements

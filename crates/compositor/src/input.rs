@@ -182,10 +182,14 @@ impl State {
                 if self.handle_idle_button(button, button_state) {
                     return;
                 }
+                // No clicking on a desktop the startup splash still hides.
+                if self.splash.is_some() {
+                    return;
+                }
                 self.pointer_button(button, button_state, event.time());
             }
             InputEvent::PointerAxis { event, .. } => {
-                if self.handle_idle_other() {
+                if self.handle_idle_other() || self.splash.is_some() {
                     return;
                 }
                 self.on_axis::<I>(event);
@@ -319,6 +323,23 @@ impl State {
                         }
                         None => FilterResult::Forward,
                     };
+                }
+                // Nothing reaches the desktop while the startup splash
+                // hides it, but the ways out.
+                if state.splash.is_some() && key_state == KeyState::Pressed {
+                    let press = KeyPress {
+                        main: mod_key.is_held(modifiers),
+                        shift: modifiers.shift,
+                        ctrl: modifiers.ctrl,
+                        alt: modifiers.alt,
+                        syms: &handle.raw_syms(),
+                        modified: handle.modified_sym(),
+                    };
+                    state.suppressed_keys.push(keycode);
+                    return FilterResult::Intercept(match action_for(press) {
+                        Some(action @ (Action::SwitchVt(_) | Action::Quit)) => Some(action),
+                        _ => None,
+                    });
                 }
                 if state.screenshot_mode.is_some() {
                     let is_escape = handle.raw_syms().contains(&Keysym::Escape);

@@ -130,7 +130,9 @@ pub fn capture_output(state: &mut State, output_id: OutputId) -> anyhow::Result<
             pace: state.pace,
             pointer,
             now: std::time::Instant::now(),
+            splash: None,
         },
+        splash: None,
     };
     let elements = scene::build(renderer, &shaders, &mut state.shell, &state.theme, layers);
 
