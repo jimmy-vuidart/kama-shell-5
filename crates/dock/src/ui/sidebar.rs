@@ -357,6 +357,7 @@ fn launcher_button<'a>(
     palette: Palette,
 ) -> Element<'a, Message> {
     let icon = icons::glyph(Glyph::Launcher, metrics.launcher_glyph, palette.text);
+    let radius = metrics.pill_radius;
     let btn = button(
         container(icon)
             .center_x(metrics.btn_size)
@@ -366,41 +367,19 @@ fn launcher_button<'a>(
     .height(metrics.btn_size)
     .padding(0)
     .on_press(Message::Launcher(Some(screen)))
-    .style(move |_, status| {
-        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-        let bg = if active {
-            if hovered { palette.hover } else { palette.card }
-        } else if hovered {
-            palette.hover
-        } else {
-            Color::TRANSPARENT
-        };
-        let border = if active {
-            Border {
-                color: palette.rim,
-                width: 1.0,
-                radius: metrics.btn_radius.into(),
-            }
-        } else {
-            Border {
-                radius: metrics.btn_radius.into(),
-                ..Border::default()
-            }
-        };
-        button::Style {
-            background: Some(Background::Color(bg)),
-            border,
-            ..button::Style::default()
-        }
-    });
+    .style(pill_zone_style(active, palette, Radius::from(radius)));
 
+    // Same glass capsule as the tray, the layout button and the split pill.
+    let btn = shine::button(
+        container(btn)
+            .width(metrics.btn_size)
+            .style(move |_| style::outlined(palette.card, palette.rim, radius)),
+        palette,
+        radius,
+        false,
+    );
     let mark = active.then(|| outer_edge_bar(side, palette.accent));
-    let btn: Element<'a, Message> = if active {
-        shine::button(btn, palette, metrics.btn_radius, false).into()
-    } else {
-        btn.into()
-    };
-    wrap_with_outer_mark(btn, mark, side, 0.0, metrics)
+    wrap_with_outer_mark(btn.into(), mark, side, 0.0, metrics)
 }
 
 fn clock_block<'a>(
