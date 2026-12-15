@@ -35,8 +35,13 @@ logind et VT à refaire, pour rien de plus que greetd).
 - **Choix de session** : coquille par défaut, puis les sessions installées
   (GNOME, Plasma, autre), lues dans `/usr/share/wayland-sessions` et
   `/usr/share/xsessions` (`Exec`, `Name` localisé, `Hidden`/`NoDisplay`
-  respectés). Le choix ne vaut que pour cette connexion : rien n'est
-  mémorisé, la fois suivante repart sur coquille. Une session X11 est lancée
+  respectés). **Le dernier choix est mémorisé** (demande de Jimmy, le
+  15 décembre 2026) et présélectionné à la connexion suivante ; il reste
+  visible sur la pastille, donc rien n'est retenu à son insu. Stocké par
+  utilisateur dans `/var/lib/coquille-login/` (propriété de `greeter`), écrit
+  seulement après une connexion réussie ; une session disparue (paquet
+  retiré) fait revenir à coquille. La connexion automatique garde sa propre
+  session, réglée dans « Paramètres ». Une session X11 est lancée
   par `startx` ou équivalent, à trancher à l'implémentation.
 - **Thème** : le greeter ne lit pas `~/.config`. `settings` (seul à écrire la
   configuration, via la crate `config`) dépose une copie réduite (thème,
