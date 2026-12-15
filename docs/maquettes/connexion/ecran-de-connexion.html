@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Écran de connexion — coquille-login</title>
+<!--
+  Maquette de l'écran de connexion (ticket 39). Couleurs reprises de
+  crates/theme/src/lib.rs (Tokens::new) ; rayon 12 px, espacement 8 px.
+  Fait référence pour les matières et les textes, pas pour les mesures
+  exactes (la spécification l'emporte).
+-->
+<style>
+  :root { --r:12px; --s:8px; }
+  body { margin:0; font:14px/1.4 "Inter", system-ui, sans-serif; background:#202020; color:#eee; }
+  .ctl { display:flex; flex-wrap:wrap; gap:8px 16px; padding:12px 16px; align-items:center; }
+  .seg { display:inline-flex; border:1px solid #555; border-radius:8px; overflow:hidden; }
+  .seg button { font:inherit; border:0; border-right:1px solid #555; padding:6px 10px; background:#333; color:#ddd; cursor:pointer; }
+  .seg button:last-child { border-right:0; }
+  .seg button.on { background:#ddd; color:#111; }
+  .note { color:#aaa; font-size:12.5px; padding:0 16px 12px; max-width:980px; line-height:1.5; }
+
+  /* Trois écrans : 1920×1080 · 3440×1440 · 1920×1080, à l'échelle. */
+  .desk { display:flex; align-items:center; gap:6px; padding:0 16px 16px; }
+  .screen { position:relative; overflow:hidden; border-radius:4px; background:var(--backdrop); }
+  .side { width:22%; aspect-ratio:16/9; }
+  .center { width:56%; aspect-ratio:3440/1440; container-type:inline-size; }
+  .screen::before { content:""; position:absolute; inset:0; background:var(--wall); }
+
+  /* Jetons par thème (Tokens::new). */
+  .light { --backdrop:#e9e6f4; --glass:rgba(255,255,255,.46); --glass-strong:rgba(255,255,255,.80);
+    --rim:rgba(255,255,255,.84); --card:rgba(255,255,255,.60); --text:#1d2033; --muted:#6b6f85;
+    --accent:#5b63e6; --on-accent:#fff; --sep:rgba(30,34,60,.08); --shadow:rgba(65,50,135,.15);
+    --danger:#d33a40;
+    --wall: radial-gradient(60% 80% at 20% 30%, #cfc8f5 0, transparent 70%),
+            radial-gradient(50% 70% at 80% 70%, #f3d6ea 0, transparent 70%), #e9e6f4; }
+  .dark { --backdrop:#14121e; --glass:rgba(26,22,44,.46); --glass-strong:rgba(36,32,58,.82);
+    --rim:rgba(215,210,255,.18); --card:rgba(255,255,255,.07); --text:#f1f2f4; --muted:#9498a4;
+    --accent:#8f97ff; --on-accent:#0f1218; --sep:rgba(255,255,255,.07); --shadow:rgba(15,10,35,.17);
+    --danger:#ff6b70;
+    --wall: radial-gradient(60% 80% at 25% 30%, #2c2560 0, transparent 70%),
+            radial-gradient(50% 70% at 80% 75%, #3a1f4a 0, transparent 70%), #14121e; }
+  .gold { --backdrop:#0b0907; --glass:rgba(22,18,13,.74); --glass-strong:rgba(22,18,13,.92);
+    --rim:rgba(212,164,66,.28); --card:rgba(255,243,196,.06); --text:#fbf7ef; --muted:#968a73;
+    --accent:#f5c96a; --on-accent:#141009; --sep:rgba(255,243,196,.13); --shadow:rgba(0,0,0,.17);
+    --danger:#ff7a6b;
+    /* Le fond d'Éveil : obsidienne, micro-grille, halos or. */
+    --wall: radial-gradient(35% 50% at 22% 28%, rgba(245,201,106,.10) 0, transparent 70%),
+            radial-gradient(30% 45% at 78% 72%, rgba(212,164,66,.08) 0, transparent 70%),
+            repeating-linear-gradient(0deg, rgba(255,243,196,.025) 0 1px, transparent 1px 24px),
+            repeating-linear-gradient(90deg, rgba(255,243,196,.025) 0 1px, transparent 1px 24px),
+            linear-gradient(160deg, #15110c, #0b0907 60%); }
+
+  /* Tailles en cqw : 1 cqw = 34,4 px logiques sur l'écran central. */
+  .ui { position:absolute; inset:0; color:var(--text); }
+  .clock { position:absolute; top:9cqw; left:0; right:0; text-align:center; }
+  .clock .h { font-size:3.2cqw; font-weight:300; letter-spacing:.02em; }
+  .clock .d { font-size:.62cqw; color:var(--muted); margin-top:.2cqw; }
+
+  .card { position:absolute; left:50%; top:52%; transform:translate(-50%,-50%);
+    width:11.6cqw; /* 400 px */ padding:.93cqw; /* 32 px */
+    background:var(--glass-strong); border:1px solid var(--rim); border-radius:.35cqw; /* 12 px */
+    box-shadow:0 .7cqw 2cqw var(--shadow); backdrop-filter:blur(24px);
+    display:flex; flex-direction:column; align-items:center; gap:.47cqw; /* 16 px */ }
+  .gold .card { border-color:transparent;
+    background: linear-gradient(var(--glass-strong),var(--glass-strong)) padding-box,
+      linear-gradient(115deg, rgba(158,111,30,.34), rgba(255,248,220,.9) 45%, rgba(212,164,66,.6) 55%, rgba(158,111,30,.34)) border-box; }
+
+  .avatar { width:2.8cqw; height:2.8cqw; border-radius:50%; display:grid; place-items:center;
+    font-size:1.1cqw; font-weight:600; background:var(--accent); color:var(--on-accent);
+    box-shadow:0 0 0 .1cqw var(--rim); }
+  .gold .avatar { background:linear-gradient(135deg,#c9a452,#ddbd6e 30%,#f3e3aa 50%,#e3c77c 68%,#cda656); color:#141009; }
+  .name { font-size:.7cqw; font-weight:600; }
+
+  .field { width:100%; display:flex; gap:.23cqw; }
+  .input { flex:1; height:1.16cqw; /* 40 px */ border-radius:.35cqw; padding:0 .35cqw;
+    background:var(--card); border:1px solid var(--sep); display:flex; align-items:center;
+    font-size:.47cqw; color:var(--muted); }
+  .input.focus { border-color:var(--accent); box-shadow:0 0 0 .09cqw color-mix(in srgb, var(--accent) 30%, transparent); color:var(--text); letter-spacing:.15em; }
+  .input.err { border-color:var(--danger); animation:shake .3s; }
+  .go { width:1.16cqw; height:1.16cqw; border-radius:.35cqw; border:0; display:grid; place-items:center;
+    background:var(--accent); color:var(--on-accent); font-size:.55cqw; }
+  .gold .go { background:linear-gradient(135deg,#c9a452,#ddbd6e 30%,#f3e3aa 50%,#e3c77c 68%,#cda656); border:1px solid #a8822f; }
+  .go.busy { opacity:.6; }
+  .msg { min-height:.6cqw; font-size:.4cqw; color:var(--muted); text-align:center; }
+  .msg.err { color:var(--danger); }
+  .msg.warn { color:var(--accent); }
+
+  .bottom { position:absolute; bottom:.93cqw; left:.93cqw; right:.93cqw; display:flex; justify-content:space-between; align-items:center; }
+  .pill { display:flex; gap:.23cqw; padding:.23cqw; border-radius:.35cqw; background:var(--glass); border:1px solid var(--rim); backdrop-filter:blur(24px); }
+  .pill span { font-size:.4cqw; padding:.17cqw .35cqw; border-radius:.23cqw; color:var(--text); }
+  .pill span.icon { font-size:.5cqw; }
+  .pill span:hover { background:var(--card); }
+
+  .spin { display:inline-block; width:.45cqw; height:.45cqw; border:2px solid currentColor; border-right-color:transparent; border-radius:50%; animation:r 1s linear infinite; }
+  @keyframes r { to { transform:rotate(360deg); } }
+  @keyframes shake { 25%{transform:translateX(-4px)} 50%{transform:translateX(4px)} 75%{transform:translateX(-2px)} }
+</style>
+</head>
+<body>
+<div class="ctl">
+  <span class="seg" id="themes">
+    <button data-t="light">Clair</button><button data-t="dark">Sombre</button><button data-t="gold" class="on">Or</button>
+  </span>
+  <span class="seg" id="states">
+    <button data-s="idle" class="on">Au repos</button>
+    <button data-s="typing">Saisie</button>
+    <button data-s="caps">Verr. Maj</button>
+    <button data-s="busy">Vérification</button>
+    <button data-s="err">Erreur</button>
+    <button data-s="locked">Compte bloqué</button>
+    <button data-s="power">Éteindre ?</button>
+  </span>
+</div>
+<p class="note">Les écrans latéraux ne montrent que le fond du thème. L'écran central porte l'heure, la carte de connexion (un seul compte, pas de liste) et, en bas, la disposition du clavier à gauche, « Redémarrer » et « Éteindre » à droite. Thème, accent et police sont ceux de la session (copie lisible par l'utilisateur <code>greeter</code>). Après la connexion, le fond d'Éveil reste en place et le splash de la session part de là.</p>
+
+<div class="desk gold" id="desk">
+  <div class="screen side"></div>
+  <div class="screen center">
+    <div class="ui">
+      <div class="clock"><div class="h">10:42</div><div class="d">mardi 15 décembre</div></div>
+      <div class="card">
+        <div class="avatar">J</div>
+        <div class="name">Jimmy</div>
+        <div class="field"><div class="input" id="in">Mot de passe</div><button class="go" id="go">→</button></div>
+        <div class="msg" id="msg"></div>
+      </div>
+      <div class="bottom">
+        <div class="pill"><span>⌨ Français (AZERTY)</span></div>
+        <div class="pill"><span class="icon" title="Redémarrer">↻ Redémarrer</span><span class="icon" title="Éteindre">⏻ Éteindre</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="screen side"></div>
+</div>
+
+<script>
+const desk = document.getElementById('desk'), input = document.getElementById('in'),
+      msg = document.getElementById('msg'), go = document.getElementById('go');
+const states = {
+  idle:   ['', 'Mot de passe', '', '', '→'],
+  typing: ['focus', '••••••', '', '', '→'],
+  caps:   ['focus', '•••', 'warn', 'Verrouillage des majuscules activé', '→'],
+  busy:   ['focus', '••••••••', '', 'Ouverture de la session…', '<span class="spin"></span>'],
+  err:    ['err', 'Mot de passe', 'err', 'Mot de passe incorrect', '→'],
+  locked: ['', 'Mot de passe', 'err', 'Trop d’essais : réessayez dans 9 min', '→'],
+  power:  ['', 'Mot de passe', 'warn', 'Éteindre l’ordinateur ? Cliquez à nouveau sur « Éteindre »', '→'],
+};
+function seg(id, f) {
+  document.querySelectorAll('#'+id+' button').forEach(b => b.onclick = () => {
+    document.querySelectorAll('#'+id+' button').forEach(x => x.classList.toggle('on', x === b)); f(b.dataset);
+  });
+}
+seg('themes', d => desk.className = 'desk ' + d.t);
+seg('states', d => {
+  const [cls, txt, mcls, m, g] = states[d.s];
+  input.className = 'input ' + cls; input.textContent = txt;
+  msg.className = 'msg ' + mcls; msg.textContent = m;
+  go.innerHTML = g; go.className = 'go' + (d.s === 'busy' ? ' busy' : '');
+});
+</script>
+</body>
+</html>

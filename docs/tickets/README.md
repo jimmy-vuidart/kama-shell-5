@@ -12,7 +12,7 @@ reste **à confirmer** par un essai.
 
 Un ticket terminé est supprimé dans le commit qui le règle (l'historique git
 en garde la trace), et sa ligne retirée de ce tableau. Les numéros ne sont
-jamais réutilisés : le suivant est le 39.
+jamais réutilisés : le suivant est le 40.
 
 ## Faits, à vérifier sur le matériel
 
@@ -39,6 +39,7 @@ quotidien (bilan du 26 octobre 2026 ; 03, 22, 23 et 35 sont faits le
 | 02 | [Les fenêtres cachées ne reçoivent pas de « frame callback »](02-frame-callbacks-fenetres-cachees.md) | bug | imbriqué |
 | 04 | [XWayland n'est jamais relancé](04-relance-xwayland.md) | robustesse | imbriqué |
 | 33 | [Pas de partage d'écran](33-partage-d-ecran.md) (phase 5, étape 5) | fonction manquante | imbriqué, matériel |
+| 39 | [Écran de connexion : greetd et `coquille-login`](39-ecran-de-connexion.md) (phase 5, étape 8) | fonction manquante | imbriqué, matériel |
 
 ## Priorité moyenne
 

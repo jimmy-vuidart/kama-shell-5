@@ -26,7 +26,7 @@ captures d'écran depuis le centre de contrôle ; déconnexion, redémarrage, ex
 | Dépendance | Paquet | Gravité |
 |---|---|---|
 | `gsettings get org.gnome.desktop.interface icon-theme` (`apps/src/icons.rs`) | glib2, gsettings-desktop-schemas | faible : ni l'un ni l'autre n'est un bureau, et ce n'est qu'un repli sans Reversal |
-| écran de connexion `plasmalogin` | **plasma-login-manager** | haute : c'est aussi lui qui déverrouille le trousseau (PAM) |
+| écran de connexion GDM | **gdm** (GNOME) | haute : remplacé par greetd et `coquille-login`, ticket 39 |
 
 ## Étapes
 
@@ -95,8 +95,9 @@ gros morceau (la capture pour le partage d'écran) ensuite.
       liquide), répétition à rythme fixe (pas celui du clavier), jamais
       essayé avec un vrai lecteur.
 - [ ] 8. **Écran de connexion.**
-      - Remplacer plasma-login-manager (SDDM seul, ou greetd avec un
-        greeter) en reportant `pam_gnome_keyring` dans sa configuration PAM.
+      - Remplacer GDM par greetd et un greeter à nous, `coquille-login`
+        (ticket 39, maquette `docs/maquettes/connexion/`). Le trousseau
+        n'a plus besoin de PAM.
         Ne rien changer sans l'accord de Jimmy (voir « Sécurité » dans
         `CLAUDE.md`).
       - [x] Pont des icônes X11 : fait, le dock est la zone de notification
