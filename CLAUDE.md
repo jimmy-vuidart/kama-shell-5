@@ -1,6 +1,6 @@
 # coquille — compositeur Wayland en Rust
 
-Compositeur Wayland construit sur **Smithay**, avec son shell (barre latérale et lanceur, paramètres, fichiers, trousseau, agent polkit). Il vise un PC de bureau à trois écrans (centre ultra-large, NVIDIA) et un portable 4K à un écran (Intel). On l'utilise **à la souris**, pour **jouer** et **développer**.
+Compositeur Wayland construit sur **Smithay**, avec son shell (barre latérale et lanceur, paramètres, fichiers, trousseau, agent polkit, écran de connexion). Il vise un PC de bureau à trois écrans (centre ultra-large, NVIDIA) et un portable 4K à un écran (Intel). On l'utilise **à la souris**, pour **jouer** et **développer**.
 
 Ce fichier ne contient que des consignes stables. Pour le reste :
 
@@ -38,7 +38,7 @@ Workspace Cargo, `crates/` :
 
 - `model` : **toute règle de placement vit ici et y est testée**, sans aucune dépendance Wayland. Le compositeur ne fait qu'appliquer ses décisions.
 - `compositor` (binaire `coquille`) : Smithay, rendu GLES, entrées, décorations, mode jeu. Les décisions pures du mode jeu sont dans `game.rs`, testées.
-- programmes du shell, écrits avec **iced** et reliés au compositeur par le socket de la crate `ipc` (JSON par lignes, état complet poussé à chaque changement) : `dock` (barre latérale de chaque écran, lanceur, notifications, centre de contrôle), `settings`, `files`, `keyring`, `polkit`.
+- programmes du shell, écrits avec **iced** et reliés au compositeur par le socket de la crate `ipc` (JSON par lignes, état complet poussé à chaque changement) : `dock` (barre latérale de chaque écran, lanceur, notifications, centre de contrôle), `settings`, `files`, `keyring`, `polkit`, `login` (écran de connexion, greeter de greetd, sans socket du shell).
 - crates partagées : `ipc`, `config` (**seul endroit qui écrit `config.toml`**, via `toml_edit`, commentaires conservés), `theme` (jetons purs), `ui` (commun aux programmes iced), `apps` (fichiers `.desktop`, icônes).
 - `vendor/` : code tiers modifié (Smithay copié avec un correctif, iced). Voir `vendor/README.md` avant d'y toucher ou de changer de version.
 

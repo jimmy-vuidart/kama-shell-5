@@ -447,7 +447,7 @@ impl State {
         }
         // The shell modifier alone, pressed and released: the launcher of the
         // dock, and with it the way out of a game that holds the pointer.
-        if tapped {
+        if tapped && !self.greeter {
             self.toggle_launcher();
         }
         // Alt + Shift, as on Windows: QWERTY for games, or the usual layout
@@ -483,6 +483,9 @@ impl State {
 
     fn run(&mut self, action: Action) {
         debug!(?action, "shortcut");
+        if self.greeter && !matches!(action, Action::SwitchVt(_) | Action::Quit) {
+            return;
+        }
         match action {
             Action::Quit => {
                 info!("quitting on request");

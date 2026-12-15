@@ -1474,12 +1474,57 @@ fn system<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
     .spacing(4);
     column![
         section("Clavier", card(keyboard, palette), palette),
+        section("Écran de connexion", login_screen(app, palette), palette),
         section("Énergie", card(power, palette), palette),
         section("Applications", card(applications, palette), palette),
         file_note
     ]
     .spacing(18)
     .into()
+}
+
+/// The automatic login of the login screen of coquille (greetd).
+fn login_screen<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
+    let login = &app.login;
+    if !login.installed {
+        let note = text(
+            "L'écran de connexion de coquille (greetd) n'est pas installé : \
+             scripts/install.sh --greeter.",
+        )
+        .size(13)
+        .color(palette.muted);
+        return card(vec![note.into()], palette);
+    }
+    let on = login.on_for(&crate::login::user());
+    // A second change waits for the first: `App::set_autologin`.
+    let toggle = switch(on, Message::Autologin, palette);
+    let mut rows = vec![setting(
+        "Connexion automatique",
+        "Ouvre la session au démarrage, sans demander le mot de passe. Le changer demande \
+         celui d'un administrateur.",
+        None,
+        toggle,
+        palette,
+    )];
+    if on {
+        let choices: Vec<Choice> = login
+            .sessions
+            .iter()
+            .map(|session| Choice::new(&session.id, session.label(&login.sessions)))
+            .collect();
+        let chosen = model::chosen(&choices, login.session().map(|s| s.id.as_str()));
+        rows.push(setting(
+            "Session ouverte",
+            "",
+            None,
+            picker(choices, chosen, Message::AutologinSession, 280.0, palette),
+            palette,
+        ));
+    }
+    if let Some(error) = &app.login_error {
+        rows.push(text(error.as_str()).size(13).color(style::DANGER).into());
+    }
+    card(rows, palette)
 }
 
 // ---- The shapes every page shares ----

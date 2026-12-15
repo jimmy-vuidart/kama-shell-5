@@ -190,6 +190,13 @@ struct Cli {
     #[arg(long)]
     export_environment: bool,
 
+    /// Écran de connexion (lancé par greetd) : ni XWayland, ni écran de
+    /// démarrage, ni canal du shell, aucun raccourci qui lance un programme ;
+    /// seules les commandes `--spawn` démarrent, et le compositeur s'arrête
+    /// quand la première se termine.
+    #[arg(long, conflicts_with = "export_environment")]
+    greeter: bool,
+
     /// Mode imbriqué : donne aussi le thème clair ou sombre aux applications
     /// (réglages GNOME et fichiers de GTK de l'utilisateur, que la session
     /// hôte partage). Sur les vrais écrans, c'est toujours le cas.
@@ -200,6 +207,12 @@ struct Cli {
     /// essai sur le matériel.
     #[arg(long, value_name = "SECONDES")]
     exit_after: Option<u64>,
+
+    /// Laisse l'apparence de la session (thème, écrans, clavier) à l'écran
+    /// de connexion de coquille, dans /var/lib/coquille-login, puis quitte.
+    /// La session le fait d'elle-même à chaque changement.
+    #[arg(long)]
+    share_appearance: bool,
 
     /// Débogage : examine la carte graphique et les écrans sans rien
     /// afficher, puis quitte. Fonctionne depuis une session graphique.
@@ -258,6 +271,20 @@ fn main() -> anyhow::Result<()> {
         coquille_apps::sync_gtk4_theme(kind, config.accent(), config.glass.blur, activate)
             .context("cannot install GTK4 theme")?;
         coquille_apps::install_gold_gtk3_theme().context("cannot install the gold GTK 3 theme")?;
+        return Ok(());
+    }
+    if cli.share_appearance {
+        let path = cli.config.clone().or_else(config::default_path);
+        let text = path
+            .and_then(|path| fs::read_to_string(path).ok())
+            .unwrap_or_default();
+        let user = std::env::var("USER").context("USER is not set")?;
+        let root = Path::new(coquille_config::login::LOGIN_DIR);
+        let written = coquille_config::login::write_appearance(root, &user, &text)
+            .context("cannot leave the appearance to the login screen")?;
+        if !written && !coquille_config::login::appearance_dir(root).is_dir() {
+            anyhow::bail!("the login screen of coquille is not installed");
+        }
         return Ok(());
     }
     if cli.probe {
@@ -334,18 +361,20 @@ fn main() -> anyhow::Result<()> {
             options,
         )
     })?;
-    if !cli.no_splash {
+    if !cli.no_splash && !cli.greeter {
         state.start_splash();
     }
-    state.start_ipc();
-    if !nested || cli.app_theme {
+    if !cli.greeter {
+        state.start_ipc();
+    }
+    if !cli.greeter && (!nested || cli.app_theme) {
         state.app_theme = app_theme::AppTheme::start(app_theme::AppAppearance {
             kind: state.theme.kind,
             accent: state.accent,
             glass_blur: state.glass.blur,
         });
     }
-    if !cli.no_xwayland && config.xwayland.unwrap_or(true) {
+    if !cli.no_xwayland && !cli.greeter && config.xwayland.unwrap_or(true) {
         // What the X server says goes next to the compositor's own log.
         let log = cli.log_file.as_deref().and_then(Path::parent);
         let log = log.map(|directory| directory.join("xwayland.log"));
@@ -358,6 +387,9 @@ fn main() -> anyhow::Result<()> {
         let session = cli
             .export_environment
             .then(|| session::Session::start(&state));
+        if cli.export_environment {
+            state.share_appearance();
+        }
         state.center_pointer();
         // The first frame must not wait for the first input event.
         handle.insert_idle(|state| state.redraw_screens());
@@ -411,8 +443,22 @@ fn main() -> anyhow::Result<()> {
             .map_err(|error| anyhow::anyhow!("cannot arm a debug input timer: {error}"))?;
     }
 
-    for command in &cli.spawn {
-        state.spawn(command);
+    if cli.greeter {
+        // greetd starts the session once the login screen is gone: the
+        // compositor goes with its first program.
+        let mut children = cli
+            .spawn
+            .iter()
+            .filter_map(|command| state.spawn_child(command));
+        if let Some(login) = children.next() {
+            watch_login(&handle, login)?;
+        }
+        children.for_each(drop);
+        state.spawn_closed = true;
+    } else {
+        for command in &cli.spawn {
+            state.spawn(command);
+        }
     }
 
     event_loop.run(None, &mut state, |state| {
@@ -428,6 +474,33 @@ fn main() -> anyhow::Result<()> {
         udev.leave_screens();
     }
     info!("stopped");
+    Ok(())
+}
+
+/// Stops the compositor when the login screen ends, whatever its outcome:
+/// greetd then starts the session, or the login screen again.
+fn watch_login(
+    handle: &LoopHandle<'static, State>,
+    mut login: std::process::Child,
+) -> anyhow::Result<()> {
+    const PACE: Duration = Duration::from_millis(100);
+    handle
+        .insert_source(Timer::from_duration(PACE), move |_, _, state| {
+            match login.try_wait() {
+                Ok(None) => TimeoutAction::ToDuration(PACE),
+                Ok(Some(status)) => {
+                    info!(%status, "the login screen ended: quitting");
+                    state.loop_signal.stop();
+                    TimeoutAction::Drop
+                }
+                Err(error) => {
+                    error!(%error, "cannot watch the login screen: quitting");
+                    state.loop_signal.stop();
+                    TimeoutAction::Drop
+                }
+            }
+        })
+        .map_err(|error| anyhow::anyhow!("cannot watch the login screen: {error}"))?;
     Ok(())
 }
 
@@ -491,6 +564,8 @@ fn options(cli: &Cli, config: &Config, mod_key: ModKey) -> Options {
         glass: config.glass.clone(),
         wallpaper: config.wallpaper.clone(),
         pace: Pace::new(config.animations.enabled(), cli.animation_slowdown),
+        greeter: cli.greeter,
+        shares_appearance: cli.export_environment,
     }
 }
 

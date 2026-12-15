@@ -4,6 +4,7 @@
 
 mod app;
 mod defaults;
+mod login;
 mod model;
 mod view;
 

@@ -6,6 +6,7 @@
 //! setting is an error there): nothing written from here may surprise it.
 
 mod edit;
+pub mod login;
 pub mod paths;
 mod settings;
 

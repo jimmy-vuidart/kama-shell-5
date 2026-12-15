@@ -1,0 +1,35 @@
+#!/bin/sh
+# The login screen of coquille, started by greetd as its user `greeter`
+# (/etc/greetd/config.toml, `default_session`). The compositor runs in its
+# greeter mode and quits with coquille-login; greetd then starts the session
+# that was chosen, on the screens as the login screen left them.
+#
+# The appearance (theme, screens, keyboard) is the one the session left in
+# /var/lib/coquille-login/appearance/ (see `coquille_config::login`). The
+# logs go to /var/lib/coquille-login/log/, the previous ones kept beside.
+
+root=/var/lib/coquille-login
+logs="$root/log"
+here="$(dirname "$(readlink -f "$0")")"
+
+for log in compositor login; do
+    if [ -f "$logs/$log.log" ]; then
+        mv -f "$logs/$log.log" "$logs/$log.previous.log"
+    fi
+done
+
+# The first appearance found: one account, never a list.
+config=
+for file in "$root"/appearance/*.toml; do
+    if [ -f "$file" ]; then
+        config="$file"
+        break
+    fi
+done
+
+if [ -n "$config" ]; then
+    set -- --config "$config"
+fi
+exec "$here/coquille" --backend hardware --greeter "$@" \
+    --log-file "$logs/compositor.log" \
+    --spawn "exec \"$here/coquille-login\" 2>>\"$logs/login.log\""

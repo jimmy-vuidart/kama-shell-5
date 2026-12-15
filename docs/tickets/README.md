@@ -24,6 +24,7 @@ jamais réutilisés : le suivant est le 40.
 | 03 | [Écran éteint puis rallumé : à essayer sur le matériel](03-evenements-de-connecteur.md) | vérification |
 | 22 | [Veille des écrans : à essayer sur le matériel](22-veille-des-ecrans.md) (phase 5, étape 4) | vérification |
 | 23 | [Verrouillage : à essayer avec un vrai locker](23-verrouillage-de-session.md) (phase 5, étape 4) | vérification |
+| 39 | [Écran de connexion : greetd et `coquille-login`, à essayer](39-ecran-de-connexion.md) (phase 5, étape 8) | vérification |
 | 35 | [Démarrage de la session : à essayer depuis l'écran de connexion](35-demarrage-de-la-session.md) (phase 5, étape 3) | vérification |
 
 ## Priorité haute
@@ -39,7 +40,6 @@ quotidien (bilan du 26 octobre 2026 ; 03, 22, 23 et 35 sont faits le
 | 02 | [Les fenêtres cachées ne reçoivent pas de « frame callback »](02-frame-callbacks-fenetres-cachees.md) | bug | imbriqué |
 | 04 | [XWayland n'est jamais relancé](04-relance-xwayland.md) | robustesse | imbriqué |
 | 33 | [Pas de partage d'écran](33-partage-d-ecran.md) (phase 5, étape 5) | fonction manquante | imbriqué, matériel |
-| 39 | [Écran de connexion : greetd et `coquille-login`](39-ecran-de-connexion.md) (phase 5, étape 8) | fonction manquante | imbriqué, matériel |
 
 ## Priorité moyenne
 

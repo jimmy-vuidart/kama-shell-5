@@ -96,8 +96,9 @@ gros morceau (la capture pour le partage d'écran) ensuite.
       essayé avec un vrai lecteur.
 - [ ] 8. **Écran de connexion.**
       - Remplacer GDM par greetd et un greeter à nous, `coquille-login`
-        (ticket 39, maquette `docs/maquettes/connexion/`). Le trousseau
-        n'a plus besoin de PAM.
+        (ticket 39, maquette `docs/maquettes/connexion/`). Écrit le
+        15 décembre 2026, à essayer sur le matériel. Le trousseau n'a plus
+        besoin de PAM.
         Ne rien changer sans l'accord de Jimmy (voir « Sécurité » dans
         `CLAUDE.md`).
       - [x] Pont des icônes X11 : fait, le dock est la zone de notification

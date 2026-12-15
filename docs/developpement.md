@@ -38,6 +38,19 @@ Le dock démarre avec le compositeur, dans la session comme depuis l'entrée de 
 
 `scripts/install.sh --session` ajoute en plus deux sessions à l'écran de connexion (`/usr/share/wayland-sessions/`) : « coquille » et « coquille (essai, 60 secondes) », et le portail du trousseau (`/usr/share/xdg-desktop-portal/portals/coquille.portal`) ; ce sont les seuls endroits qui demandent `sudo`. La session par défaut n'est jamais modifiée. `scripts/install.sh --uninstall` retire tout.
 
+### Écran de connexion (greetd)
+
+Essai sans greetd, en imbriqué : `coquille --backend nested --role center --greeter --config <apparence.toml> --spawn "coquille-login --demo --root <dossier>"`. Le faux greetd accepte « coquille » et bloque le compte après trois échecs. `<dossier>/appearance/<compte>.toml` donne le thème (une copie réduite de `config.toml`).
+
+`scripts/install.sh --greeter` installe l'écran de connexion **sans changer de gestionnaire de connexion** (`sudo`) : `coquille`, `coquille-login`, `coquille-login-config` et `coquille-greeter` dans `/usr/local/bin`, les fonds dans `/usr/local/share/coquille/wallpapers`, la règle polkit de la connexion automatique, `/var/lib/coquille-login/` (apparence, dernière session, journaux `log/compositor.log` et `log/login.log`), et `/etc/greetd/config.toml` (l'ancien gardé en `config.toml.orig`). Il faut le paquet `greetd` (`sudo pacman -S greetd`, jamais installé par le script). Relancer `--greeter` après un changement du compositeur ou de l'écran de connexion : les copies de `/usr/local` ne suivent pas `install.sh` seul.
+
+Passer de GDM à greetd, **avec un autre terminal ou SSH ouvert** :
+
+```
+sudo systemctl disable gdm && sudo systemctl enable greetd   # puis redémarrer
+sudo systemctl disable greetd && sudo systemctl enable gdm   # retour arrière
+```
+
 Journaux : `~/.local/state/coquille/session.log` (et `session.previous.log` pour le démarrage d'avant), paniques comprises. Ce que dit le serveur X va à côté, dans `xwayland.log`, ce que dit le dock dans `dock.log` (et `dock.previous.log`), ce que dit le trousseau dans `keyring.log` (et `keyring.previous.log`), et ce que dit l'agent polkit dans `polkit.log` (et `polkit.previous.log`).
 
 ## Références à étudier avant de coder

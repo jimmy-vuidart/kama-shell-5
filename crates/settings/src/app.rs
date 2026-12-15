@@ -15,8 +15,29 @@ use tokio::sync::mpsc::UnboundedSender;
 use tracing::{info, warn};
 
 use crate::defaults::{DefaultApps, DefaultCategory};
+use crate::login::{self, LoginScreen};
 use crate::model::{self, Choice, Layouts, Page};
 use crate::view;
+
+impl App {
+    /// Has the helper turn the automatic login on in `session`, or off.
+    fn set_autologin(&mut self, session: Option<String>) -> Task<Message> {
+        if self.login_busy {
+            return Task::none();
+        }
+        self.login_busy = true;
+        self.login_error = None;
+        info!(?session, "automatic login");
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || login::set(session.as_deref()))
+                    .await
+                    .unwrap_or_else(|error| Err(error.to_string()))
+            },
+            Message::AutologinSet,
+        )
+    }
+}
 
 /// Asks `pactl` for the audio outputs on a blocking thread.
 fn load_audio_sinks() -> Task<Message> {
@@ -90,6 +111,12 @@ pub enum Message {
     FoundryTokenChanged(String),
     FoundryTokenSubmit,
     FoundryTokenToggleVisible,
+    /// The automatic login of the login screen, on or off.
+    Autologin(bool),
+    /// The session the automatic login opens.
+    AutologinSession(Choice),
+    /// The helper is done: the configuration of greetd is read again.
+    AutologinSet(Result<(), String>),
 }
 
 pub struct App {
@@ -129,6 +156,12 @@ pub struct App {
     pub foundry_token_input: String,
     /// Whether the Kama-Foundry API token field is shown in clear text.
     pub foundry_token_visible: bool,
+    /// The login screen of coquille and its automatic login.
+    pub login: LoginScreen,
+    /// The helper is running (polkit is asking for the password).
+    pub login_busy: bool,
+    /// Why the automatic login could not change.
+    pub login_error: Option<String>,
 }
 
 impl App {
@@ -147,6 +180,9 @@ impl App {
             tasks_token_visible: false,
             foundry_token_input: file.foundry_token.clone().unwrap_or_default(),
             foundry_token_visible: false,
+            login: LoginScreen::load(),
+            login_busy: false,
+            login_error: None,
             file,
             error: None,
             snapshot: None,
@@ -334,6 +370,18 @@ impl App {
                     Some(text.trim().to_owned())
                 };
                 self.change(Change::AudioNick { device, nick });
+            }
+            Message::Autologin(on) => {
+                let session = self.login.session().map(|session| session.id.clone());
+                return self.set_autologin(if on { session } else { None });
+            }
+            Message::AutologinSession(choice) => {
+                return self.set_autologin(choice.value);
+            }
+            Message::AutologinSet(result) => {
+                self.login_busy = false;
+                self.login_error = result.err();
+                self.login = LoginScreen::load();
             }
             Message::AudioSinksLoaded(sinks) => {
                 self.pactl_sinks = sinks;

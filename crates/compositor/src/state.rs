@@ -92,6 +92,12 @@ pub struct Options {
     pub wallpaper: WallpaperConfig,
     /// Whether animations run, and how fast.
     pub pace: Pace,
+    /// The login screen (`--greeter`): no shortcut that starts a program,
+    /// no program started once the login screen is.
+    pub greeter: bool,
+    /// The session leaves its appearance to the login screen of coquille
+    /// (`coquille_config::login`).
+    pub shares_appearance: bool,
 }
 
 /// A screen as clients see it.
@@ -183,6 +189,11 @@ pub struct State {
     pub scale_pinned: bool,
     /// The configuration file, when it is not the usual one.
     pub config_path: Option<PathBuf>,
+    /// The login screen: see [`Options::greeter`].
+    pub greeter: bool,
+    /// Once the login screen is started, nothing more is.
+    pub spawn_closed: bool,
+    pub shares_appearance: bool,
 
     pub outputs: Vec<ScreenOutput>,
     pub backend: Backend,
@@ -395,6 +406,9 @@ impl State {
             keyboard_pinned: options.keyboard_pinned,
             scale_pinned: options.scale_pinned,
             config_path: options.config_path,
+            greeter: options.greeter,
+            spawn_closed: false,
+            shares_appearance: options.shares_appearance,
             outputs,
             backend,
             shell: Shell::new(infos),
@@ -613,6 +627,17 @@ impl State {
 
     /// Runs a shell command as a client of this compositor.
     pub fn spawn(&self, command: &str) {
+        // Reaped elsewhere, or not at all (ticket 10).
+        let _ = self.spawn_child(command);
+    }
+
+    /// Runs a shell command as a client of this compositor, and gives its
+    /// process.
+    pub fn spawn_child(&self, command: &str) -> Option<std::process::Child> {
+        if self.spawn_closed {
+            warn!(command, "the login screen starts nothing");
+            return None;
+        }
         let mut child = Command::new("sh");
         child
             .arg("-c")
@@ -633,8 +658,39 @@ impl State {
             None => child.env_remove("DISPLAY"),
         };
         match child.spawn() {
-            Ok(child) => info!(command, pid = child.id(), "spawned"),
-            Err(error) => warn!(command, %error, "cannot spawn"),
+            Ok(child) => {
+                info!(command, pid = child.id(), "spawned");
+                Some(child)
+            }
+            Err(error) => {
+                warn!(command, %error, "cannot spawn");
+                None
+            }
+        }
+    }
+
+    /// Leaves the appearance of the session to the login screen of coquille,
+    /// when it is installed (`coquille_config::login`).
+    pub fn share_appearance(&self) {
+        if !self.shares_appearance {
+            return;
+        }
+        let Some(path) = self
+            .config_path
+            .clone()
+            .or_else(crate::config::default_path)
+        else {
+            return;
+        };
+        let Some(user) = std::env::var_os("USER") else {
+            return;
+        };
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let root = std::path::Path::new(coquille_config::login::LOGIN_DIR);
+        match coquille_config::login::write_appearance(root, &user.to_string_lossy(), &text) {
+            Ok(true) => info!("appearance left to the login screen"),
+            Ok(false) => {}
+            Err(error) => warn!(%error, "cannot leave the appearance to the login screen"),
         }
     }
 }

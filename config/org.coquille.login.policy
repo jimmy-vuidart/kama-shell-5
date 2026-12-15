@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- The only thing coquille does as root from the settings screen: turn the
+     automatic login of greetd on or off. Installed in
+     /usr/share/polkit-1/actions/ by scripts/install.sh --greeter. -->
+<policyconfig>
+  <vendor>coquille</vendor>
+  <action id="org.coquille.login.autologin">
+    <description>Change the automatic login</description>
+    <description xml:lang="fr">Changer la connexion automatique</description>
+    <message>Authentication is required to change the automatic login</message>
+    <message xml:lang="fr">Une authentification est nécessaire pour changer la connexion automatique</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/bin/coquille-login-config</annotate>
+  </action>
+</policyconfig>

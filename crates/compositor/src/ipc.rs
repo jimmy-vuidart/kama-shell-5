@@ -562,6 +562,7 @@ impl State {
     /// the user chose.
     pub fn set_theme(&mut self, kind: ThemeKind) {
         self.restyle(kind, self.accent);
+        self.share_appearance();
     }
 
     /// Gives the chrome a theme and an accent; `None` is the accent of the

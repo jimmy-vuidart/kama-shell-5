@@ -3,13 +3,18 @@
 #
 #   scripts/install.sh               build and install in the home directory
 #   scripts/install.sh --session     same, and add coquille to the login screen
+#   scripts/install.sh --greeter     same, and install the login screen of coquille
+#                                    for greetd (without making greetd the login manager)
 #   scripts/install.sh --uninstall   remove everything that was installed
 #
 # The icons come from the AUR package reversal-icon-theme-git: the script
 # says when it is missing, and never installs it.
 #
-# Only --session needs root, for the two files of the login screen and the
-# portal file of the keyring; it never changes the default session. PREFIX
+# Only --session and --greeter need root: --session for the two files of the
+# login screen and the portal file of the keyring, --greeter for the login
+# screen of coquille (programs in /usr/local, where the user `greeter` can
+# run them, the configuration of greetd, the polkit rule of the automatic
+# login). Neither changes the default session nor the login manager. PREFIX
 # (default ~/.local) chooses where the rest goes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -39,6 +44,14 @@ log_dir="${XDG_STATE_HOME:-$HOME/.local/state}/coquille"
 # Where display managers look for Wayland sessions.
 sessions="${SESSIONS_DIR:-/usr/share/wayland-sessions}"
 session_entries=("$sessions/coquille.desktop" "$sessions/coquille-essai.desktop")
+# The login screen of coquille (--greeter): its programs, where greeter can
+# read them, and its directory (`coquille_config::login`).
+greeter_bin_dir="${GREETER_PREFIX:-/usr/local}/bin"
+greeter_share="${GREETER_PREFIX:-/usr/local}/share/coquille"
+greeter_programs=(coquille coquille-login coquille-login-config coquille-greeter)
+login_dir="${LOGIN_DIR:-/var/lib/coquille-login}"
+greetd_config="${GREETD_DIR:-/etc/greetd}/config.toml"
+login_policy="${POLKIT_ACTIONS_DIR:-/usr/share/polkit-1/actions}/org.coquille.login.policy"
 # Where xdg-desktop-portal looks for its backends (system-wide only), and for
 # the choices of the user among them.
 portals="${PORTALS_DIR:-/usr/share/xdg-desktop-portal/portals}"
@@ -99,6 +112,19 @@ if [[ "${1:-}" == "--uninstall" ]]; then
     if [[ -e "$files_portal_entry" ]]; then
         as_root "$portals" rm -f -- "${files_portal_entry:?}"
     fi
+    if [[ -e "$greeter_bin_dir/coquille-greeter" ]]; then
+        if grep -q coquille-greeter "$greetd_config" 2>/dev/null; then
+            echo "greetd utilise encore l'écran de connexion de coquille ($greetd_config) :" >&2
+            echo "rétablir d'abord GDM (systemctl disable greetd && systemctl enable gdm)," >&2
+            echo "puis remettre $greetd_config.orig à sa place." >&2
+        fi
+        for program in "${greeter_programs[@]}"; do
+            as_root "$greeter_bin_dir" rm -f -- "${greeter_bin_dir:?}/$program"
+        done
+        as_root "$greeter_share" rm -rf -- "${greeter_share:?}"
+        as_root "$login_policy" rm -f -- "${login_policy:?}"
+        echo "Restent : $login_dir (apparence et journaux de l'écran de connexion)"
+    fi
     echo "coquille est désinstallé."
     echo "Restent, si vous voulez les supprimer : $config et $log_dir"
     echo "(le trousseau y est : keyring.bin, et sa clé scellée keyring.key)"
@@ -106,7 +132,7 @@ if [[ "${1:-}" == "--uninstall" ]]; then
 fi
 
 cargo build --release --locked -p coquille -p coquille-dock -p coquille-settings \
-    -p coquille-files -p coquille-keyring -p coquille-polkit
+    -p coquille-files -p coquille-keyring -p coquille-polkit -p coquille-login
 install -Dm755 target/release/coquille "$bin"
 install -Dm755 target/release/coquille-dock "$dock_bin"
 install -Dm755 target/release/coquille-settings "$settings_bin"
@@ -310,6 +336,55 @@ DESKTOP
     session_note="installée dans $sessions"
     as_root "$portals" install -Dm644 -t "$portals" config/coquille.portal config/coquille-files.portal
 fi
+greeter_note="non installé (scripts/install.sh --greeter)"
+if [[ "${1:-}" == "--greeter" ]]; then
+    greeter_user=greeter
+    if ! getent passwd "$greeter_user" >/dev/null; then
+        echo "Il manque l'utilisateur $greeter_user : il vient avec greetd, à installer d'abord :" >&2
+        echo "  sudo pacman -S greetd" >&2
+        exit 1
+    fi
+    echo "Installation de l'écran de connexion de coquille (droits administrateur) :"
+    staging="$(mktemp -d)"
+    install -m755 target/release/coquille target/release/coquille-login \
+        target/release/coquille-login-config scripts/coquille-greeter "$staging/"
+    as_root "$greeter_bin_dir" install -Dm755 -t "$greeter_bin_dir" \
+        "$staging/coquille" "$staging/coquille-login" "$staging/coquille-login-config" \
+        "$staging/coquille-greeter"
+    # Found by the compositor beside its program (../share/coquille).
+    if compgen -G "assets/wallpapers/*.png" > /dev/null; then
+        as_root "$greeter_share" install -Dm644 -t "$greeter_share/wallpapers" assets/wallpapers/*.png
+    fi
+    as_root "$login_policy" install -Dm644 config/org.coquille.login.policy "$login_policy"
+    # appearance/: written by the session of this account; last-session/
+    # and log/: by the login screen.
+    as_root "$login_dir" install -d -m755 "$login_dir"
+    as_root "$login_dir" install -d -m755 -o "$USER" -g "$(id -gn)" "$login_dir/appearance"
+    as_root "$login_dir" install -d -m755 -o "$greeter_user" -g "$greeter_user" \
+        "$login_dir/last-session" "$login_dir/log"
+    if grep -q coquille-greeter "$greetd_config" 2>/dev/null; then
+        greetd_note="déjà configuré"
+    else
+        if [[ -e "$greetd_config" ]]; then
+            as_root "$greetd_config" cp -n -- "$greetd_config" "$greetd_config.orig"
+        fi
+        as_root "$greetd_config" install -Dm644 config/greetd.toml "$greetd_config"
+        greetd_note="configuré (l'ancien fichier gardé en config.toml.orig)"
+    fi
+    # The appearance is left at once, not at the next login.
+    if [[ -e "$config" ]]; then
+        "$bin" --share-appearance || true
+    fi
+    rm -rf -- "$staging"
+    greeter_note="installé dans $greeter_bin_dir, greetd $greetd_note"
+    if systemctl is-enabled greetd >/dev/null 2>&1; then
+        greeter_note="$greeter_note, greetd actif"
+    else
+        greeter_note="$greeter_note ; greetd n'est pas activé (voir docs/developpement.md)"
+    fi
+elif [[ -e "$greeter_bin_dir/coquille-greeter" ]]; then
+    greeter_note="installé dans $greeter_bin_dir, PAS mis à jour (scripts/install.sh --greeter)"
+fi
 if [[ -e "$portal_entry" ]]; then
     portal_note="portail $portal_entry"
 else
@@ -338,6 +413,7 @@ coquille est installé :
   thème GTK4       $gtk4_theme_note
   icônes           $icons_note
   écran de connexion  $session_note
+  connexion coquille  $greeter_note
   journaux         $log_dir/
 
 Dans la session actuelle (fenêtre) :   coquille --three-screens

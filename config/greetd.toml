@@ -1,0 +1,15 @@
+# The configuration of greetd with the login screen of coquille, installed
+# in /etc/greetd/config.toml by `scripts/install.sh --greeter` (the one it
+# replaces is kept as config.toml.orig). It does not make greetd the login
+# manager: `systemctl enable greetd` does, after `systemctl disable gdm`.
+
+[terminal]
+# The virtual terminal of the login screen, the one GDM used.
+vt = 1
+
+[default_session]
+command = "/usr/local/bin/coquille-greeter"
+user = "greeter"
+
+# The automatic login is set from the settings of coquille (page « Système »,
+# « Connexion automatique »), through coquille-login-config.

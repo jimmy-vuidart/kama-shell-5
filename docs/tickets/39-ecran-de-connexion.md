@@ -1,9 +1,9 @@
 # 39 — Écran de connexion : greetd et `coquille-login`
 
 - **Priorité :** haute (phase 5, étape 8)
-- **Nature :** fonction manquante
+- **Nature :** vérification
 - **Zone :** nouvelle crate `crates/login`, `crates/compositor` (mode `--greeter`), `scripts/install.sh`, `config/`
-- **Se vérifie :** imbriqué (`fakegreet`), puis sur le matériel avec Jimmy
+- **Se vérifie :** sur le matériel, avec Jimmy
 - **Maquette :** `docs/maquettes/connexion/ecran-de-connexion.html`
 
 ## Pourquoi
@@ -71,17 +71,41 @@ logind et VT à refaire, pour rien de plus que greetd).
   `coquille-keyring`, scellé par `systemd-creds`, sans PAM).
 - La copie de configuration du greeter ne contient rien de privé.
 
-## Étapes
+## Fait (15 décembre 2026)
 
-1. Spécification (`specification.md`, « Écran de connexion ») et décision
-   (`decisions-techniques.md`).
-2. `coquille-login` et `coquille --greeter`, développés en imbriqué contre
-   `fakegreet` (greetd), captures des trois thèmes.
-3. Copie de configuration écrite par `settings`, testée ; liste des sessions
-   (logique pure, testée) ; interrupteur d'autologin et son assistant polkit.
-4. Essai réel **avec Jimmy** : installation de greetd (commande montrée
-   avant), `systemctl disable gdm && systemctl enable greetd`, TTY de secours
-   ouvert. Retour arrière : `systemctl disable greetd && systemctl enable gdm`.
-   GDM reste installé pendant l'essai.
-5. Une fois validé : retrait de GDM, puis inventaire du reste de GNOME
-   (applis gardées au choix de Jimmy).
+- `crates/login` : `coquille-login` (écran, iced) et `coquille-login-config`
+  (connexion automatique, en root par `pkexec`) ; protocole, conversation,
+  sessions, compte et dernière session testés ;
+- `coquille --greeter` et `--share-appearance` ; la session écrit son
+  apparence dans `/var/lib/coquille-login/appearance/` (c'est le
+  compositeur qui le fait, pas « Paramètres » : le dock change aussi le
+  thème) ;
+- « Paramètres », page Système, « Écran de connexion » : interrupteur et
+  session ouverte ;
+- `scripts/coquille-greeter`, `config/greetd.toml`,
+  `config/org.coquille.login.policy`, `scripts/install.sh --greeter` ;
+- spécification (« Écran de connexion »), décision technique,
+  `docs/developpement.md`, `crates/login/README.md`.
+
+Vérifié en imbriqué avec le faux greetd (`--demo`) : les trois thèmes,
+l'erreur de mot de passe, le menu des sessions. **Pas exercé** : greetd
+réel, PAM, `pam_faillock`, `pkexec`, le passage de main sur le matériel,
+une session X11.
+
+## À vérifier avec Jimmy
+
+1. `sudo pacman -S greetd`, puis `scripts/install.sh --greeter` ;
+2. avec un TTY de secours ou SSH : `sudo systemctl disable gdm && sudo
+   systemctl enable greetd`, redémarrer ;
+3. connexion par mot de passe, mauvais mot de passe, choix de GNOME puis
+   retour à coquille (dernier choix retenu), Redémarrer/Éteindre ;
+4. connexion automatique depuis Paramètres, activée puis coupée ;
+5. passage de main sans écran noir ni `Flip event timeout` (`journalctl -k`) ;
+6. retour arrière si besoin : `sudo systemctl disable greetd && sudo
+   systemctl enable gdm`.
+
+Ensuite : retrait de GDM, puis inventaire du reste de GNOME (applis gardées
+au choix de Jimmy).
+
+Pas fait : l'avertissement « Verrouillage des majuscules » de la maquette
+(iced ne dit pas l'état de la touche).

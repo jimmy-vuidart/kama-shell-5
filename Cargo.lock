@@ -1006,6 +1006,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "coquille-login"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "clap",
+ "coquille-config",
+ "coquille-ipc",
+ "coquille-ui",
+ "iced",
+ "iced_layershell",
+ "serde",
+ "serde_json",
+ "tokio",
+ "toml_edit",
+ "tracing",
+ "tracing-subscriber",
+ "zeroize",
+]
+
+[[package]]
 name = "coquille-model"
 version = "0.1.0"
 dependencies = [
@@ -1039,6 +1059,7 @@ dependencies = [
  "clap",
  "coquille-config",
  "coquille-ipc",
+ "coquille-login",
  "coquille-model",
  "coquille-ui",
  "iced",

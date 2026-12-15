@@ -26,6 +26,7 @@ impl State {
             return;
         };
         info!("configuration read again");
+        self.share_appearance();
 
         // A file that names no theme leaves the one in use.
         let kind = config.theme.unwrap_or(self.theme.kind);
