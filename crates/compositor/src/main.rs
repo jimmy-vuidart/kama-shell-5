@@ -177,8 +177,7 @@ struct Cli {
     #[arg(long)]
     no_xwayland: bool,
 
-    /// Débogage : pas d'écran de démarrage (thème Or), le bureau tout de
-    /// suite.
+    /// Débogage : pas d'écran de démarrage, le bureau tout de suite.
     #[arg(long)]
     no_splash: bool,
 

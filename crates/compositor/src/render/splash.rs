@@ -20,20 +20,15 @@ use super::scene::{SceneElement, image, rectangle};
 use super::shaders::Shaders;
 use crate::decoration::paint::{Letter, Painter};
 use crate::splash::{
-    FILL, Layout, MARK_STILL, MarkLook, OUTLINE, PEARL, RIBS, SHELL_STROKE, SHINE_PERIOD,
-    SHINE_START, SHINE_SWEEP, SPARK, Scallop, SplashLook, WORD, WORD_SIZE, WORD_TEXT, ease_in_out,
-    ease_out, progress,
+    FILL, Inks, Layout, MARK_STILL, MarkLook, OUTLINE, PEARL, RIBS, Rgb, SHELL_STROKE,
+    SHINE_PERIOD, SHINE_START, SHINE_SWEEP, SPARK, Scallop, SplashLook, WORD, WORD_SIZE, WORD_TEXT,
+    ease_in_out, ease_out, progress,
 };
 
 /// Half the width of the word at its widest.
 const WORD_HALF_WIDTH: i32 = 340;
 /// Room around the shell for the glow of the point of light.
 const MARK_MARGIN: f64 = 60.0;
-
-/// Brushed gold, the accent, and the ivory of the brightest light.
-const GOLD: (u8, u8, u8) = (207, 159, 62);
-const ACCENT: (u8, u8, u8) = (245, 201, 106);
-const IVORY: (u8, u8, u8) = (255, 248, 220);
 
 /// What the splash shows on a frame, ready to draw.
 pub struct SplashLayer {
@@ -43,6 +38,8 @@ pub struct SplashLayer {
     /// The mark as painted (the shell, the word), with where each part
     /// goes in the global space before it swells.
     pub marks: Vec<(MemoryRenderBuffer, Rect)>,
+    /// The colors of the theme.
+    pub inks: Inks,
 }
 
 /// What a painted part of the mark looks like: painted again only when it
@@ -56,15 +53,36 @@ struct Key {
 
 /// The shell of the splash, the letters of its word, and the parts of the
 /// mark last painted.
-#[derive(Default)]
 pub struct SplashArt {
     pub scallop: Scallop,
+    pub inks: Inks,
     shell: Option<(Key, MemoryRenderBuffer)>,
     word: Option<(Key, MemoryRenderBuffer)>,
     letters: Option<(f64, Vec<Letter>)>,
 }
 
+impl Default for SplashArt {
+    fn default() -> Self {
+        Self {
+            scallop: Scallop::default(),
+            inks: Inks::GOLD,
+            shell: None,
+            word: None,
+            letters: None,
+        }
+    }
+}
+
 impl SplashArt {
+    /// The colors of the theme: what was painted in others goes.
+    pub fn set_inks(&mut self, inks: Inks) {
+        if self.inks != inks {
+            self.inks = inks;
+            self.shell = None;
+            self.word = None;
+        }
+    }
+
     /// Where the shell goes, around its hinge, logical.
     fn shell_area(&self) -> Rect {
         let (left, top, right, bottom) = self.scallop.bounds;
@@ -118,10 +136,11 @@ impl SplashArt {
             };
             let area = self.shell_area();
             let scallop = &self.scallop;
+            let inks = self.inks;
             let buffer = cached(&mut self.shell, key, area, scale, |pixmap, s| {
                 let at =
                     Transform::from_row(s, 0.0, 0.0, s, -area.x as f32 * s, -area.y as f32 * s);
-                paint_shell(pixmap, scallop, t, at);
+                paint_shell(pixmap, scallop, &inks, t, at);
             });
             marks.extend(buffer.map(|buffer| (buffer, shell)));
         }
@@ -140,8 +159,9 @@ impl SplashArt {
                 .map_or(&[][..], |(_, letters)| letters);
             let area = Self::word_area(layout);
             let baseline = (layout.word.1 - layout.hinge.1) as f32 - area.y as f32;
+            let inks = self.inks;
             let buffer = cached(&mut self.word, key, area, scale, |pixmap, s| {
-                paint_word(pixmap, letters, t, (-area.x as f32, baseline), s);
+                paint_word(pixmap, letters, &inks, t, (-area.x as f32, baseline), s);
             });
             marks.extend(buffer.map(|buffer| (buffer, word)));
         }
@@ -187,7 +207,7 @@ fn shine(t: f64) -> Option<f64> {
     (phase < 1.0).then_some(phase)
 }
 
-fn color(rgb: (u8, u8, u8), alpha: f64) -> Color {
+fn color(rgb: Rgb, alpha: f64) -> Color {
     Color::from_rgba8(
         rgb.0,
         rgb.1,
@@ -196,15 +216,16 @@ fn color(rgb: (u8, u8, u8), alpha: f64) -> Color {
     )
 }
 
-/// Brushed gold across `from` to `to`.
-fn gold(from: Point, to: Point, alpha: f64) -> Option<Shader<'static>> {
+/// The metal of the theme (brushed gold on the gold theme) across `from`
+/// to `to`.
+fn metal(inks: &Inks, from: Point, to: Point, alpha: f64) -> Option<Shader<'static>> {
     LinearGradient::new(
         from,
         to,
         vec![
-            GradientStop::new(0.0, color(GOLD, alpha)),
-            GradientStop::new(0.5, color(ACCENT, alpha)),
-            GradientStop::new(1.0, color(GOLD, alpha)),
+            GradientStop::new(0.0, color(inks.metal, alpha)),
+            GradientStop::new(0.5, color(inks.accent, alpha)),
+            GradientStop::new(1.0, color(inks.metal, alpha)),
         ],
         SpreadMode::Pad,
         Transform::identity(),
@@ -212,7 +233,14 @@ fn gold(from: Point, to: Point, alpha: f64) -> Option<Shader<'static>> {
 }
 
 /// A round glow of light at `(x, y)`, `strength` from 0 to 1.
-fn glow(pixmap: &mut Pixmap, (x, y): (f32, f32), radius: f32, strength: f64, at: Transform) {
+fn glow(
+    pixmap: &mut Pixmap,
+    inks: &Inks,
+    (x, y): (f32, f32),
+    radius: f32,
+    strength: f64,
+    at: Transform,
+) {
     if strength <= 0.0 || radius <= 0.0 {
         return;
     }
@@ -223,9 +251,9 @@ fn glow(pixmap: &mut Pixmap, (x, y): (f32, f32), radius: f32, strength: f64, at:
         center,
         radius,
         vec![
-            GradientStop::new(0.0, color(IVORY, 0.95 * strength)),
-            GradientStop::new(0.28, color(ACCENT, 0.42 * strength)),
-            GradientStop::new(1.0, color(ACCENT, 0.0)),
+            GradientStop::new(0.0, color(inks.light, 0.95 * strength)),
+            GradientStop::new(0.28, color(inks.accent, 0.42 * strength)),
+            GradientStop::new(1.0, color(inks.accent, 0.0)),
         ],
         SpreadMode::Pad,
         Transform::identity(),
@@ -245,13 +273,13 @@ fn glow(pixmap: &mut Pixmap, (x, y): (f32, f32), radius: f32, strength: f64, at:
 }
 
 /// The shell as drawn at `t`, its hinge at the origin of `at`.
-fn paint_shell(pixmap: &mut Pixmap, scallop: &Scallop, t: f64, at: Transform) {
+fn paint_shell(pixmap: &mut Pixmap, scallop: &Scallop, inks: &Inks, t: f64, at: Transform) {
     if t < SPARK.0 {
         return;
     }
     let (left, top, right, bottom) = scallop.bounds;
     let corner = |x: f64, y: f64| Point::from_xy(x as f32, y as f32);
-    let Some(brushed) = gold(corner(left, top), corner(right, bottom), 1.0) else {
+    let Some(brushed) = metal(inks, corner(left, top), corner(right, bottom), 1.0) else {
         return;
     };
     let stroke = Stroke {
@@ -281,7 +309,7 @@ fn paint_shell(pixmap: &mut Pixmap, scallop: &Scallop, t: f64, at: Transform) {
         path.close();
         if let Some(path) = path.finish() {
             let mut paint = Paint::default();
-            paint.set_color(color(ACCENT, 0.07 * filled));
+            paint.set_color(color(inks.accent, 0.07 * filled));
             paint.anti_alias = true;
             pixmap.fill_path(&path, &paint, FillRule::Winding, at, None);
         }
@@ -333,7 +361,14 @@ fn paint_shell(pixmap: &mut Pixmap, scallop: &Scallop, t: f64, at: Transform) {
                 pixmap.stroke_path(&path, &lines, &stroke, at, None);
             }
             if grown < 1.0 {
-                glow(pixmap, (end.0 as f32, end.1 as f32), 22.0, 1.0 - grown, at);
+                glow(
+                    pixmap,
+                    inks,
+                    (end.0 as f32, end.1 as f32),
+                    22.0,
+                    1.0 - grown,
+                    at,
+                );
             }
         }
     }
@@ -342,18 +377,32 @@ fn paint_shell(pixmap: &mut Pixmap, scallop: &Scallop, t: f64, at: Transform) {
     // as a pearl.
     if t < OUTLINE.1 {
         let spark = ease_out(progress(t, SPARK));
-        glow(pixmap, (tip.0 as f32, tip.1 as f32), 48.0, spark, at);
+        glow(pixmap, inks, (tip.0 as f32, tip.1 as f32), 48.0, spark, at);
     }
     let pearl = ease_out(progress(t, PEARL));
     if pearl > 0.0 {
-        glow(pixmap, (0.0, 8.0), (18.0 + 14.0 * pearl) as f32, 0.9, at);
+        glow(
+            pixmap,
+            inks,
+            (0.0, 8.0),
+            (18.0 + 14.0 * pearl) as f32,
+            0.9,
+            at,
+        );
     }
 }
 
 /// The word at `t`, centred on `(x, baseline)` (logical, in the pixmap
 /// `s` times larger): it fades in as its letters close up, then a band of
 /// light crosses it now and then. Light only falls on the letters.
-fn paint_word(pixmap: &mut Pixmap, letters: &[Letter], t: f64, (x, baseline): (f32, f32), s: f32) {
+fn paint_word(
+    pixmap: &mut Pixmap,
+    letters: &[Letter],
+    inks: &Inks,
+    t: f64,
+    (x, baseline): (f32, f32),
+    s: f32,
+) {
     let shown = ease_out(progress(t, WORD));
     if shown <= 0.0 || letters.is_empty() {
         return;
@@ -393,7 +442,8 @@ fn paint_word(pixmap: &mut Pixmap, letters: &[Letter], t: f64, (x, baseline): (f
     ) else {
         return;
     };
-    let Some(brushed) = gold(
+    let Some(brushed) = metal(
+        inks,
         Point::from_xy(start, baseline - size),
         Point::from_xy(end, baseline),
         shown,
@@ -411,7 +461,7 @@ fn paint_word(pixmap: &mut Pixmap, letters: &[Letter], t: f64, (x, baseline): (f
     if let Some(phase) = shine(t) {
         let x = start - 120.0 + (end - start + 240.0) * ease_in_out(phase) as f32;
         let tilt = size * 18f32.to_radians().tan();
-        let light = |alpha: f64| color((255, 250, 224), alpha * shown);
+        let light = |alpha: f64| color(inks.light, alpha * shown);
         if let Some(shader) = LinearGradient::new(
             Point::from_xy(x - 40.0, baseline),
             Point::from_xy(x + 40.0 + tilt, baseline - size),
@@ -443,6 +493,7 @@ pub fn elements(
     scale: f64,
 ) -> Vec<SceneElement> {
     let look = &layer.look;
+    let inks = layer.inks;
     let mut elements = Vec::new();
     if let Some(mark) = look.mark {
         // It swells around the hinge.
@@ -507,11 +558,24 @@ pub fn elements(
                 Uniform::new("fade", look.fade as f32),
                 Uniform::new("wave", wave),
                 Uniform::new("pixel", (1.0 / scale) as f32),
+                Uniform::new("backdrop_light", rgb(inks.backdrop[0])),
+                Uniform::new("backdrop_middle", rgb(inks.backdrop[1])),
+                Uniform::new("backdrop_edge", rgb(inks.backdrop[2])),
+                Uniform::new("halo_color", rgb(inks.halo)),
+                Uniform::new("halo_deep", rgb(inks.halo_deep)),
+                Uniform::new("halo_pale", rgb(inks.halo_pale)),
+                Uniform::new("glow_color", rgb(inks.accent)),
+                Uniform::new("light_color", rgb(inks.light)),
             ],
             Kind::Unspecified,
         )));
     }
     elements
+}
+
+/// A color as the shader takes it.
+fn rgb((r, g, b): Rgb) -> [f32; 3] {
+    [r, g, b].map(|channel| f32::from(channel) / 255.0)
 }
 
 fn overlaps(a: Rect, b: Rect) -> bool {

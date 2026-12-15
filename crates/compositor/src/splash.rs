@@ -1,5 +1,5 @@
-//! The splash « Éveil », shown when the compositor starts on the gold
-//! theme: the backdrop of the theme fades in from the black the login screen
+//! The splash « Éveil », shown when the compositor starts, in the colors
+//! of its theme ([`Inks`]): the backdrop of the theme fades in from the black the login screen
 //! left, a point of light draws a scallop shell on the centre screen, and
 //! once the shell of coquille is ready a circle of light grows from the
 //! hinge of the shell and reveals the desktop, screen after screen.
@@ -15,6 +15,76 @@ use coquille_model::{OutputRole, Rect};
 
 use crate::animation::Pace;
 use crate::shell::ScreenInfo;
+use crate::theme::{Rgba, ThemeKind};
+
+/// A color without alpha.
+pub type Rgb = (u8, u8, u8);
+
+/// The colors of the splash in a theme. The gold theme has the brushed gold
+/// of the mockup; the light and dark themes take their backdrop, and their
+/// accent where the gold theme has gold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Inks {
+    /// The radial gradient of the backdrop, from the light to the edges.
+    pub backdrop: [Rgb; 3],
+    /// The micro-grid and the first halo.
+    pub halo: Rgb,
+    /// The second halo.
+    pub halo_deep: Rgb,
+    /// The two faint halos.
+    pub halo_pale: Rgb,
+    /// The ends of the metal of the shell and the word.
+    pub metal: Rgb,
+    /// Its middle, the glow of the wave and of the point of light.
+    pub accent: Rgb,
+    /// The brightest light: the rim of the wave, the heart of the point.
+    pub light: Rgb,
+}
+
+impl Inks {
+    pub const GOLD: Self = Self {
+        backdrop: [(36, 27, 17), (20, 16, 11), (11, 9, 7)],
+        halo: (245, 201, 106),
+        halo_deep: (184, 134, 43),
+        halo_pale: (255, 243, 196),
+        metal: (207, 159, 62),
+        accent: (245, 201, 106),
+        light: (255, 248, 220),
+    };
+
+    /// The colors of `kind`, with its `accent` (ignored by the gold theme,
+    /// which imposes its own).
+    pub fn new(kind: ThemeKind, accent: Rgba) -> Self {
+        let accent = (accent.r, accent.g, accent.b);
+        match kind {
+            ThemeKind::Gold => Self::GOLD,
+            ThemeKind::Dark => Self {
+                backdrop: [(40, 34, 70), (26, 22, 44), (20, 18, 30)],
+                halo: accent,
+                halo_deep: (124, 92, 245),
+                halo_pale: (215, 210, 255),
+                metal: mix(accent, (255, 255, 255), 0.25),
+                accent,
+                light: (246, 245, 255),
+            },
+            ThemeKind::Light => Self {
+                backdrop: [(252, 251, 255), (241, 238, 251), (233, 230, 244)],
+                halo: accent,
+                halo_deep: (214, 120, 196),
+                halo_pale: (190, 182, 245),
+                metal: mix(accent, (0, 0, 0), 0.3),
+                accent,
+                light: (255, 255, 255),
+            },
+        }
+    }
+}
+
+/// `a` moved towards `b` by `t`.
+fn mix(a: Rgb, b: Rgb, t: f64) -> Rgb {
+    let channel = |a: u8, b: u8| (f64::from(a) + (f64::from(b) - f64::from(a)) * t).round() as u8;
+    (channel(a.0, b.0), channel(a.1, b.1), channel(a.2, b.2))
+}
 
 /// The backdrop fades in from black.
 pub const FADE_IN: (f64, f64) = (0.0, 450.0);
@@ -459,6 +529,23 @@ mod tests {
     use coquille_model::{OutputId, Scale};
 
     use super::*;
+
+    #[test]
+    fn every_theme_has_its_splash() {
+        let accent = Rgba::rgb(0x5b_63_e6);
+        assert_eq!(Inks::new(ThemeKind::Gold, accent), Inks::GOLD);
+        let light = Inks::new(ThemeKind::Light, accent);
+        let dark = Inks::new(ThemeKind::Dark, accent);
+        assert_eq!(light.accent, (0x5b, 0x63, 0xe6));
+        assert_eq!(dark.halo, (0x5b, 0x63, 0xe6));
+        // The light backdrop is light, the dark one dark.
+        let sum = |c: Rgb| u32::from(c.0) + u32::from(c.1) + u32::from(c.2);
+        assert!(light.backdrop.iter().all(|c| sum(*c) > 600));
+        assert!(dark.backdrop.iter().all(|c| sum(*c) < 200));
+        // The metal of the word stands out from its backdrop.
+        assert!(sum(light.metal) < sum(light.accent));
+        assert!(sum(dark.metal) > sum(dark.accent));
+    }
 
     fn screens() -> Vec<ScreenInfo> {
         let screen = |id, role, x, w, h| ScreenInfo {

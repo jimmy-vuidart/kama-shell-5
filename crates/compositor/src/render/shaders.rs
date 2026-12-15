@@ -210,6 +210,14 @@ impl Shaders {
                 UniformName::new("fade", UniformType::_1f),
                 UniformName::new("wave", UniformType::_4f),
                 UniformName::new("pixel", UniformType::_1f),
+                UniformName::new("backdrop_light", UniformType::_3f),
+                UniformName::new("backdrop_middle", UniformType::_3f),
+                UniformName::new("backdrop_edge", UniformType::_3f),
+                UniformName::new("halo_color", UniformType::_3f),
+                UniformName::new("halo_deep", UniformType::_3f),
+                UniformName::new("halo_pale", UniformType::_3f),
+                UniformName::new("glow_color", UniformType::_3f),
+                UniformName::new("light_color", UniformType::_3f),
             ],
         )?;
 

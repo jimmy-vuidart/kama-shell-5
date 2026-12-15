@@ -18,7 +18,6 @@ use crate::render::scene::PanelGhost;
 use crate::render::splash::SplashLayer;
 use crate::splash::{Reveal, Splash};
 use crate::state::State;
-use crate::theme::ThemeKind;
 use coquille_model::OutputRole;
 use tracing::{info, warn};
 
@@ -243,12 +242,11 @@ impl State {
         }
     }
 
-    /// Starts the splash of the gold theme, the compositor having just
-    /// started. The other themes start without one.
+    /// Starts the splash, in the colors of the theme, the compositor having
+    /// just started.
     pub fn start_splash(&mut self) {
-        if self.theme.kind != ThemeKind::Gold {
-            return;
-        }
+        self.splash_art
+            .set_inks(crate::splash::Inks::new(self.theme.kind, self.theme.accent));
         self.splash = Splash::new(
             Instant::now(),
             self.pace,
@@ -280,6 +278,7 @@ impl State {
             look,
             screens,
             marks,
+            inks: self.splash_art.inks,
         })
     }
 
