@@ -583,13 +583,24 @@ pub struct AudioDeviceCard {
     pub active: bool,
 }
 
-/// Parses the output of `pactl -f json list sinks` and matches it with the current settings.
+/// Parses the output of `pactl -f json list sinks`, with the idle HDMI
+/// outputs of `pactl -f json list cards` after them
+/// (`coquille_ui::audio`), and matches them with the current settings.
 pub fn parse_audio_sinks(
     json: &str,
+    cards_json: &str,
     default_sink: Option<&str>,
     settings: &Settings,
 ) -> Vec<AudioDeviceCard> {
-    let sinks: Vec<serde_json::Value> = serde_json::from_str(json).unwrap_or_default();
+    let mut sinks: Vec<serde_json::Value> = serde_json::from_str(json).unwrap_or_default();
+    for idle in coquille_ui::audio::idle_outputs(cards_json) {
+        if !sinks
+            .iter()
+            .any(|sink| sink["name"].as_str() == Some(&idle.sink))
+        {
+            sinks.push(serde_json::json!({"name": idle.sink, "description": idle.description}));
+        }
+    }
     sinks
         .into_iter()
         .filter_map(|sink| {
@@ -618,6 +629,8 @@ pub fn parse_audio_sinks(
 pub struct PactlSinks {
     /// The output of `pactl -f json list sinks`.
     pub json: String,
+    /// The output of `pactl -f json list cards`.
+    pub cards_json: String,
     /// The name of the default sink.
     pub default_sink: Option<String>,
 }
@@ -625,7 +638,12 @@ pub struct PactlSinks {
 impl PactlSinks {
     /// The audio outputs matched with the settings.
     pub fn cards(&self, settings: &Settings) -> Vec<AudioDeviceCard> {
-        parse_audio_sinks(&self.json, self.default_sink.as_deref(), settings)
+        parse_audio_sinks(
+            &self.json,
+            &self.cards_json,
+            self.default_sink.as_deref(),
+            settings,
+        )
     }
 }
 
@@ -651,7 +669,17 @@ pub fn query_audio_sinks() -> PactlSinks {
             .ok()
             .and_then(|out| String::from_utf8(out.stdout).ok())
             .unwrap_or_default();
-        PactlSinks { json, default_sink }
+        let cards_json = std::process::Command::new("pactl")
+            .args(["-f", "json", "list", "cards"])
+            .output()
+            .ok()
+            .and_then(|out| String::from_utf8(out.stdout).ok())
+            .unwrap_or_default();
+        PactlSinks {
+            json,
+            cards_json,
+            default_sink,
+        }
     }
 }
 
@@ -1135,6 +1163,7 @@ hidden = ["alsa_output.pci-0000_01_00.1.hdmi-stereo"]
         let settings = Settings::parse(config);
         let sinks = parse_audio_sinks(
             json,
+            "",
             Some("alsa_output.usb-SteelSeries_Arctis_Nova_Pro-00.analog-stereo"),
             &settings,
         );

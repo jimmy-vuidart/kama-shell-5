@@ -1080,6 +1080,7 @@ dependencies = [
  "coquille-ipc",
  "coquille-theme",
  "iced",
+ "serde_json",
  "tokio",
  "tracing",
 ]

@@ -185,7 +185,21 @@ async fn read() -> Option<Audio> {
     let default = parse_default(&pactl(&["-f", "json", "info"]).await?)?;
     let sinks_json = pactl(&["-f", "json", "list", "sinks"]).await?;
     let (output, volume, muted) = parse_output(&sinks_json, &default)?;
-    let sinks = parse_sinks(&sinks_json);
+    let mut sinks = parse_sinks(&sinks_json);
+    // The other HDMI outputs of a graphics card, reached by switching its
+    // profile.
+    if let Some(cards) = pactl(&["-f", "json", "list", "cards"]).await {
+        let idle = coquille_ui::audio::idle_outputs(&cards);
+        sinks.extend(
+            idle.into_iter()
+                .filter(|output| !sinks.iter().any(|sink| sink.name == output.sink))
+                .map(|output| AudioSink {
+                    name: output.sink,
+                    description: output.description,
+                })
+                .collect::<Vec<_>>(),
+        );
+    }
     let inputs = pactl(&["-f", "json", "list", "sink-inputs"]).await?;
     let mic_muted = pactl(&["get-source-mute", "@DEFAULT_SOURCE@"])
         .await
@@ -210,9 +224,7 @@ async fn apply(request: Request) {
         Request::Mute(muted) => {
             pactl(&["set-sink-mute", "@DEFAULT_SINK@", flag(muted)]).await;
         }
-        Request::SelectOutput(name) => {
-            pactl(&["set-default-sink", &name]).await;
-        }
+        Request::SelectOutput(name) => select_output(&name).await,
         Request::MicMute(muted) => {
             pactl(&["set-source-mute", "@DEFAULT_SOURCE@", flag(muted)]).await;
         }
@@ -233,6 +245,29 @@ async fn apply(request: Request) {
         }
         _ => {}
     }
+}
+
+/// Makes `name` the output: when it is an idle output of a card, its
+/// profile first, then once its sink is there.
+async fn select_output(name: &str) {
+    let cards = pactl(&["-f", "json", "list", "cards"])
+        .await
+        .unwrap_or_default();
+    let idle = coquille_ui::audio::idle_outputs(&cards);
+    if let Some(output) = idle.iter().find(|output| output.sink == name) {
+        pactl(&["set-card-profile", &output.card, &output.profile]).await;
+        // PipeWire makes the sink a moment later.
+        for _ in 0..20 {
+            let sinks = pactl(&["-f", "json", "list", "sinks"])
+                .await
+                .unwrap_or_default();
+            if parse_sinks(&sinks).iter().any(|sink| sink.name == name) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+    pactl(&["set-default-sink", name]).await;
 }
 
 /// Listens to one stream, to tell how loud it is. The sound is read at a
