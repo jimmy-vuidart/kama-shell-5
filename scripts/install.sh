@@ -52,6 +52,10 @@ greeter_programs=(coquille coquille-login coquille-login-config coquille-greeter
 login_dir="${LOGIN_DIR:-/var/lib/coquille-login}"
 greetd_config="${GREETD_DIR:-/etc/greetd}/config.toml"
 login_policy="${POLKIT_ACTIONS_DIR:-/usr/share/polkit-1/actions}/org.coquille.login.policy"
+# No PipeWire for the user greeter: see config/greeter-no-audio.conf.
+systemd_user_system_dir="${SYSTEMD_USER_DIR:-/etc/systemd/user}"
+greeter_audio_units=(pipewire.socket pipewire.service pipewire-pulse.socket pipewire-pulse.service
+    wireplumber.service)
 # Where xdg-desktop-portal looks for its backends (system-wide only), and for
 # the choices of the user among them.
 portals="${PORTALS_DIR:-/usr/share/xdg-desktop-portal/portals}"
@@ -123,6 +127,10 @@ if [[ "${1:-}" == "--uninstall" ]]; then
         done
         as_root "$greeter_share" rm -rf -- "${greeter_share:?}"
         as_root "$login_policy" rm -f -- "${login_policy:?}"
+        for unit in "${greeter_audio_units[@]}"; do
+            as_root "$systemd_user_system_dir" rm -f -- \
+                "${systemd_user_system_dir:?}/$unit.d/coquille-greeter.conf"
+        done
         echo "Restent : $login_dir (apparence et journaux de l'écran de connexion)"
     fi
     echo "coquille est désinstallé."
@@ -356,6 +364,10 @@ if [[ "${1:-}" == "--greeter" ]]; then
         as_root "$greeter_share" install -Dm644 -t "$greeter_share/wallpapers" assets/wallpapers/*.png
     fi
     as_root "$login_policy" install -Dm644 config/org.coquille.login.policy "$login_policy"
+    for unit in "${greeter_audio_units[@]}"; do
+        as_root "$systemd_user_system_dir" install -Dm644 config/greeter-no-audio.conf \
+            "$systemd_user_system_dir/$unit.d/coquille-greeter.conf"
+    done
     # appearance/: written by the session of this account; last-session/
     # and log/: by the login screen.
     as_root "$login_dir" install -d -m755 "$login_dir"
