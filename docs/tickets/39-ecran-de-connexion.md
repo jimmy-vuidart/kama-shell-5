@@ -32,12 +32,26 @@ logind et VT à refaire, pour rien de plus que greetd).
 - **`coquille-login`** (iced, crates `ui` et `theme`) : l'heure, un seul
   compte (pas de liste), le mot de passe, la disposition du clavier,
   « Redémarrer » et « Éteindre » (avec confirmation). Textes en français.
+- **Choix de session** : coquille par défaut, puis les sessions installées
+  (GNOME, Plasma, autre), lues dans `/usr/share/wayland-sessions` et
+  `/usr/share/xsessions` (`Exec`, `Name` localisé, `Hidden`/`NoDisplay`
+  respectés). Le choix ne vaut que pour cette connexion : rien n'est
+  mémorisé, la fois suivante repart sur coquille. Une session X11 est lancée
+  par `startx` ou équivalent, à trancher à l'implémentation.
 - **Thème** : le greeter ne lit pas `~/.config`. `settings` (seul à écrire la
   configuration, via la crate `config`) dépose une copie réduite (thème,
   accent, police, disposition du clavier, modes des écrans) dans un dossier
   lisible par `greeter`, posé par `install.sh --session`.
 - **Autologin** gardé : `initial_session` de greetd. L'écran ne sert qu'après
   une déconnexion, ou si l'autologin est coupé.
+- **Autologin réglable dans « Paramètres »** (comme GDM dans GNOME), page
+  « Utilisateurs » ou « Système » : un interrupteur « Connexion automatique »
+  et la session ouverte automatiquement. `/etc/greetd/config.toml` appartient
+  à root : `settings` passe par une petite action polkit (`pkexec` sur un
+  assistant `coquille-login-config` qui ne sait faire que ça : activer ou
+  couper `initial_session`, avec un utilisateur et une session validés),
+  la demande de mot de passe étant celle de `coquille-polkit`. L'interrupteur
+  reflète le fichier tel qu'il est, relu à l'ouverture de la page.
 - **Transition** : après la connexion, le greeter laisse le fond du thème ; le
   splash « Éveil » de la session repart de ce fond plutôt que du noir.
 
@@ -58,7 +72,8 @@ logind et VT à refaire, pour rien de plus que greetd).
    (`decisions-techniques.md`).
 2. `coquille-login` et `coquille --greeter`, développés en imbriqué contre
    `fakegreet` (greetd), captures des trois thèmes.
-3. Copie de configuration écrite par `settings`, testée.
+3. Copie de configuration écrite par `settings`, testée ; liste des sessions
+   (logique pure, testée) ; interrupteur d'autologin et son assistant polkit.
 4. Essai réel **avec Jimmy** : installation de greetd (commande montrée
    avant), `systemctl disable gdm && systemctl enable greetd`, TTY de secours
    ouvert. Retour arrière : `systemctl disable greetd && systemctl enable gdm`.

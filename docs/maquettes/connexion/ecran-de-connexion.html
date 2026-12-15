@@ -89,6 +89,13 @@
   .bottom { position:absolute; bottom:.93cqw; left:.93cqw; right:.93cqw; display:flex; justify-content:space-between; align-items:center; }
   .pill { display:flex; gap:.23cqw; padding:.23cqw; border-radius:.35cqw; background:var(--glass); border:1px solid var(--rim); backdrop-filter:blur(24px); }
   .pill span { font-size:.4cqw; padding:.17cqw .35cqw; border-radius:.23cqw; color:var(--text); }
+  .left { position:relative; }
+  .menu { display:none; position:absolute; bottom:calc(100% + .23cqw); left:0; min-width:5.5cqw; padding:.23cqw;
+    flex-direction:column; gap:.06cqw; border-radius:.35cqw; background:var(--glass-strong); border:1px solid var(--rim);
+    box-shadow:0 .35cqw 1cqw var(--shadow); backdrop-filter:blur(24px); }
+  .menu.open { display:flex; }
+  .menu span { font-size:.4cqw; padding:.17cqw .35cqw; border-radius:.23cqw; }
+  .menu span.on { background:var(--card); color:var(--accent); }
   .pill span.icon { font-size:.5cqw; }
   .pill span:hover { background:var(--card); }
 
@@ -110,9 +117,10 @@
     <button data-s="err">Erreur</button>
     <button data-s="locked">Compte bloqué</button>
     <button data-s="power">Éteindre ?</button>
+    <button data-s="session">Choix de session</button>
   </span>
 </div>
-<p class="note">Les écrans latéraux ne montrent que le fond du thème. L'écran central porte l'heure, la carte de connexion (un seul compte, pas de liste) et, en bas, la disposition du clavier à gauche, « Redémarrer » et « Éteindre » à droite. Thème, accent et police sont ceux de la session (copie lisible par l'utilisateur <code>greeter</code>). Après la connexion, le fond d'Éveil reste en place et le splash de la session part de là.</p>
+<p class="note">Les écrans latéraux ne montrent que le fond du thème. L'écran central porte l'heure, la carte de connexion (un seul compte, pas de liste) et, en bas, à gauche, le choix de session (coquille par défaut, puis les sessions installées : GNOME, Plasma…, lues dans <code>wayland-sessions</code> et <code>xsessions</code>) et la disposition du clavier ; à droite, « Redémarrer » et « Éteindre ». Thème, accent et police sont ceux de la session (copie lisible par l'utilisateur <code>greeter</code>). Après la connexion, le fond d'Éveil reste en place et le splash de la session part de là.</p>
 
 <div class="desk gold" id="desk">
   <div class="screen side"></div>
@@ -126,7 +134,12 @@
         <div class="msg" id="msg"></div>
       </div>
       <div class="bottom">
-        <div class="pill"><span>⌨ Français (AZERTY)</span></div>
+        <div class="left">
+          <div class="menu" id="menu">
+            <span class="on">✓ coquille</span><span>GNOME</span><span>Plasma (Wayland)</span><span>Plasma (X11)</span>
+          </div>
+          <div class="pill"><span id="sess">◫ Session : coquille ▾</span><span>⌨ Français (AZERTY)</span></div>
+        </div>
         <div class="pill"><span class="icon" title="Redémarrer">↻ Redémarrer</span><span class="icon" title="Éteindre">⏻ Éteindre</span></div>
       </div>
     </div>
@@ -144,6 +157,7 @@ const states = {
   busy:   ['focus', '••••••••', '', 'Ouverture de la session…', '<span class="spin"></span>'],
   err:    ['err', 'Mot de passe', 'err', 'Mot de passe incorrect', '→'],
   locked: ['', 'Mot de passe', 'err', 'Trop d’essais : réessayez dans 9 min', '→'],
+  session:['', 'Mot de passe', '', '', '→'],
   power:  ['', 'Mot de passe', 'warn', 'Éteindre l’ordinateur ? Cliquez à nouveau sur « Éteindre »', '→'],
 };
 function seg(id, f) {
@@ -156,6 +170,7 @@ seg('states', d => {
   const [cls, txt, mcls, m, g] = states[d.s];
   input.className = 'input ' + cls; input.textContent = txt;
   msg.className = 'msg ' + mcls; msg.textContent = m;
+  document.getElementById('menu').classList.toggle('open', d.s === 'session');
   go.innerHTML = g; go.className = 'go' + (d.s === 'busy' ? ' busy' : '');
 });
 </script>
