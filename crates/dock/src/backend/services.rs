@@ -58,9 +58,11 @@ pub fn parse_network(networking: &str, devices: &str) -> Switch {
         }
     }
     let fallback = if on { "Déconnecté" } else { "Désactivé" };
+    let detail = detail.filter(|_| on);
     Switch {
         on,
-        detail: detail.filter(|_| on).unwrap_or_else(|| fallback.to_owned()),
+        linked: detail.is_some(),
+        detail: detail.unwrap_or_else(|| fallback.to_owned()),
         available: true,
     }
 }
@@ -83,6 +85,7 @@ pub fn parse_bluetooth(controller: &str, devices: &str) -> Switch {
     };
     Switch {
         on,
+        linked: on && !names.is_empty(),
         detail,
         available: controller.contains("Controller"),
     }
@@ -365,6 +368,7 @@ mod tests {
         let network = parse_network("enabled", "ethernet:unavailable:\n");
 
         assert!(network.on);
+        assert!(!network.linked);
         assert_eq!(network.detail, "Déconnecté");
     }
 

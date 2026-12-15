@@ -741,7 +741,7 @@ fn split_pill<'a>(
 
     let wifi_color = if ctrl_open {
         palette.accent
-    } else if dock.network.on {
+    } else if dock.network.linked {
         palette.text
     } else {
         palette.muted

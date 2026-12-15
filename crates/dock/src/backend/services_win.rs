@@ -147,6 +147,7 @@ fn query_network() -> Switch {
                 on: true,
                 detail,
                 available: true,
+                linked: true,
             };
         }
     }
@@ -161,6 +162,7 @@ fn query_network() -> Switch {
                 "Désactivé".to_owned()
             },
             available: true,
+            linked: false,
         };
     }
 
@@ -168,6 +170,7 @@ fn query_network() -> Switch {
         on: false,
         detail: "Déconnecté".to_owned(),
         available: true,
+        linked: false,
     }
 }
 
@@ -177,11 +180,13 @@ fn query_bluetooth() -> Switch {
             on: true,
             detail: "Activé".to_owned(),
             available: true,
+            linked: false,
         },
         Some(false) => Switch {
             on: false,
             detail: "Désactivé".to_owned(),
             available: true,
+            linked: false,
         },
         None => Switch::default(),
     }

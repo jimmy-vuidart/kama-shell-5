@@ -132,6 +132,7 @@ pub fn network() -> Switch {
         on: true,
         detail: "Ethernet".to_owned(),
         available: true,
+        linked: true,
     }
 }
 
@@ -140,6 +141,7 @@ pub fn bluetooth() -> Switch {
         on: true,
         detail: "Casque".to_owned(),
         available: true,
+        linked: true,
     }
 }
 

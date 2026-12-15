@@ -80,6 +80,9 @@ pub struct Switch {
     pub detail: String,
     /// The service behind it answers; otherwise the switch is greyed.
     pub available: bool,
+    /// Something goes through it: a network joined, a device connected.
+    /// The icon of the bar is greyed without, even when the switch is on.
+    pub linked: bool,
 }
 
 /// An audio output device reported by the audio server.
