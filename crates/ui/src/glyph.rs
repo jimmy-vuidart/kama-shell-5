@@ -87,6 +87,11 @@ pub enum Glyph {
     SyncthingWorking,
     SyncthingPaused,
     SyncthingDisconnected,
+    /// Google Drive (rclone) status indicator.
+    GdriveIdle,
+    GdriveWorking,
+    GdriveDisconnected,
+    GdriveError,
 }
 
 impl Glyph {
@@ -264,7 +269,11 @@ impl Glyph {
             Self::SyncthingIdle
             | Self::SyncthingWorking
             | Self::SyncthingPaused
-            | Self::SyncthingDisconnected => "",
+            | Self::SyncthingDisconnected
+            | Self::GdriveIdle
+            | Self::GdriveWorking
+            | Self::GdriveDisconnected
+            | Self::GdriveError => "",
         }
     }
 
@@ -283,6 +292,14 @@ impl Glyph {
             Self::SyncthingDisconnected => Some(include_bytes!(
                 "../assets/icons/syncthing-disconnected-symbolic.svg"
             )),
+            Self::GdriveIdle => Some(include_bytes!("../assets/icons/gdrive-idle-symbolic.svg")),
+            Self::GdriveWorking => Some(include_bytes!(
+                "../assets/icons/gdrive-working-symbolic.svg"
+            )),
+            Self::GdriveDisconnected => Some(include_bytes!(
+                "../assets/icons/gdrive-disconnected-symbolic.svg"
+            )),
+            Self::GdriveError => Some(include_bytes!("../assets/icons/gdrive-error-symbolic.svg")),
             _ => None,
         }
     }
@@ -388,6 +405,10 @@ mod tests {
             Glyph::SyncthingWorking,
             Glyph::SyncthingPaused,
             Glyph::SyncthingDisconnected,
+            Glyph::GdriveIdle,
+            Glyph::GdriveWorking,
+            Glyph::GdriveDisconnected,
+            Glyph::GdriveError,
         ];
         for glyph in glyphs {
             let source = match glyph.raw_svg() {

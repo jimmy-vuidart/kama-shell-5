@@ -101,7 +101,7 @@ impl Metrics {
             tray_pad: (5.0 * scale).round(),
             pill_radius: (btn_size * (14.0 / 38.0)).round(),
             pill_top_height: (34.0 * scale).round(),
-            pill_base_height: (116.0 * scale).round(),
+            pill_base_height: (140.0 * scale).round(),
             bell_size: (16.0 * scale).round(),
             sys_icon: (15.0 * scale).round(),
             sys_gap: (9.0 * scale).round(),
@@ -787,10 +787,21 @@ fn split_pill<'a>(
         palette.text
     };
 
+    let gdrive_color = if dock.gdrive.is_error() {
+        style::DANGER
+    } else if ctrl_open {
+        palette.accent
+    } else if !dock.gdrive.is_active() {
+        palette.muted
+    } else {
+        palette.text
+    };
+
     let mut sys_icons = column![
         icons::glyph(Glyph::Wifi, metrics.sys_icon, wifi_color),
         icons::glyph(audio_glyph, metrics.sys_icon, audio_color),
         icons::glyph(dock.syncthing.glyph(), metrics.sys_icon, syncthing_color),
+        icons::glyph(dock.gdrive.glyph(), metrics.sys_icon, gdrive_color),
     ]
     .spacing(metrics.sys_gap)
     .align_x(Alignment::Center);

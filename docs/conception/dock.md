@@ -34,7 +34,7 @@ mesures (`ui/sidebar.rs`, `model/launcher.rs`).
     pastille rouge des non-lus ;
   - la **zone de notification** : icônes SNI et XEmbed, deux par ligne ;
   - une **pilule** en deux : la cloche (avec le nombre de non-lus) ouvre
-    les Notifications ; le reste (réseau, son, Syncthing, batterie) ouvre
+    les Notifications ; le reste (réseau, son, Syncthing, Google Drive, batterie) ouvre
     le centre de contrôle.
 - **Clic** sur une application : fermée, elle se lance sur cet écran ;
   ouverte ici, sa fenêtre s'affiche et prend le focus (la suivante quand
@@ -78,8 +78,8 @@ clavier exclusif) ; un clic à côté ou `Échap` les ferme.
   corps, actions, croix), « Tout effacer », défilement ; une cloche quand il
   n'y en a pas.
 - **Centre de contrôle**, dans une carte : bascules deux par deux (Réseau,
-  Bluetooth, Ne pas déranger, Éclairage nocturne, Syncthing ; activée = fond
-  d'accent ; le thème se choisit dans « Paramètres »), curseurs Volume (une
+  Bluetooth, Ne pas déranger, Éclairage nocturne, Syncthing, Google Drive ; activée = fond
+  d'accent ; erreur Google Drive = teinte rouge ; clic Google Drive : monte le point de montage fstab ou l'ouvre dans Fichiers ; le thème se choisit dans « Paramètres »), curseurs Volume (une
   flèche ouvre le mixeur) et Luminosité l'un sous l'autre, puis
   l'utilisateur (avatar, nom, batterie) sur sa ligne, et dessous Capture,
   Paramètres, Verrouiller, Se déconnecter, Veille, Redémarrer, Éteindre (en

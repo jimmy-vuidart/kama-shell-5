@@ -100,33 +100,49 @@ fn level<'a>(
         .into()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TileTone {
+    Active,
+    Neutral,
+    Danger,
+    Disabled,
+}
+
 fn tile_button<'a>(
     glyph: Glyph,
     name: &'a str,
     detail: String,
-    on: bool,
-    available: bool,
+    tone: TileTone,
     on_press: Message,
     palette: Palette,
 ) -> Element<'a, Message> {
-    let active = on && available;
-    let (idle, color) = match (on, available) {
-        (true, true) => (palette.accent, palette.active_text()),
-        (_, false) => (
+    let available = tone != TileTone::Disabled;
+    let active = tone == TileTone::Active;
+    let (idle, color) = match tone {
+        TileTone::Active => (palette.accent, palette.active_text()),
+        TileTone::Danger => (style::alpha(style::DANGER, 0.16), style::DANGER),
+        TileTone::Disabled => (
             style::alpha(palette.card, palette.card.a * 0.5),
             palette.muted,
         ),
-        (false, true) => (palette.glass_strong, palette.text),
+        TileTone::Neutral => (palette.glass_strong, palette.text),
     };
-    let hover = style::mix(idle, palette.text, 0.08);
-    let border = if active {
-        palette.active_border(10.0)
-    } else {
-        Border {
+    let hover = match tone {
+        TileTone::Danger => style::alpha(style::DANGER, 0.24),
+        _ => style::mix(idle, palette.text, 0.08),
+    };
+    let border = match tone {
+        TileTone::Active => palette.active_border(10.0),
+        TileTone::Danger => Border {
+            color: style::alpha(style::DANGER, 0.45),
+            width: 1.0,
+            radius: 10.0.into(),
+        },
+        TileTone::Neutral | TileTone::Disabled => Border {
             color: palette.rim,
             width: 1.0,
             radius: 10.0.into(),
-        }
+        },
     };
     // Long names take two lines: at a readable size they do not fit on one.
     let name = text(name)
@@ -178,15 +194,12 @@ fn switch<'a>(
     toggle: Toggle,
     palette: Palette,
 ) -> Element<'a, Message> {
-    tile_button(
-        glyph,
-        name,
-        detail,
-        on,
-        available,
-        Message::Toggle(toggle),
-        palette,
-    )
+    let tone = match (on, available) {
+        (_, false) => TileTone::Disabled,
+        (true, true) => TileTone::Active,
+        (false, true) => TileTone::Neutral,
+    };
+    tile_button(glyph, name, detail, tone, Message::Toggle(toggle), palette)
 }
 
 /// The control center: switches two by two, the sliders one under the other,
@@ -216,13 +229,36 @@ pub fn control_center<'a>(
     let tile = |glyph, name, (detail, on, available): (String, bool, bool), toggle| {
         switch(glyph, name, detail, on, available, toggle, palette)
     };
+    let syncthing_tone = if !dock.syncthing.is_available() {
+        TileTone::Disabled
+    } else if dock.syncthing.is_active() {
+        TileTone::Active
+    } else {
+        TileTone::Neutral
+    };
     let syncthing_tile = tile_button(
         dock.syncthing.glyph(),
         "Syncthing",
         dock.syncthing.detail().to_owned(),
-        dock.syncthing.is_active(),
-        dock.syncthing.is_available(),
+        syncthing_tone,
         Message::OpenSyncthing,
+        palette,
+    );
+    let gdrive_tone = if !dock.gdrive.is_available() {
+        TileTone::Disabled
+    } else if dock.gdrive.is_error() {
+        TileTone::Danger
+    } else if dock.gdrive.is_active() {
+        TileTone::Active
+    } else {
+        TileTone::Neutral
+    };
+    let gdrive_tile = tile_button(
+        dock.gdrive.glyph(),
+        "Google Drive",
+        dock.gdrive.detail_text().to_owned(),
+        gdrive_tone,
+        Message::OpenGdrive,
         palette,
     );
     let mut tiles = vec![
@@ -236,6 +272,7 @@ pub fn control_center<'a>(
         ),
         tile(Glyph::Moon, "Éclairage nocturne", night, Toggle::NightLight),
         syncthing_tile,
+        gdrive_tile,
     ]
     .into_iter();
     let mut switches: Column<'_, Message> = column![].spacing(6);

@@ -4,6 +4,7 @@
 pub mod bar;
 pub mod battery;
 pub mod calendar;
+pub mod gdrive;
 pub mod launcher;
 pub mod mixer;
 pub mod notify;

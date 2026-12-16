@@ -10,6 +10,7 @@ pub mod battery;
 pub mod clock;
 pub mod compositor;
 pub mod foundry;
+pub mod gdrive;
 pub mod installed;
 pub mod mock;
 #[cfg(target_os = "linux")]
@@ -53,12 +54,14 @@ pub enum Backend {
     Battery,
     /// Local Syncthing synchronization status.
     Syncthing,
+    /// Google Drive rclone FUSE mount status.
+    Gdrive,
 }
 
 impl Backend {
     /// The backends that are real unless the dock is told otherwise: all
     /// of them.
-    pub const DEFAULT: [Self; 10] = [
+    pub const DEFAULT: [Self; 11] = [
         Self::Compositor,
         Self::Audio,
         Self::Network,
@@ -69,6 +72,7 @@ impl Backend {
         Self::Notifications,
         Self::Battery,
         Self::Syncthing,
+        Self::Gdrive,
     ];
 }
 
@@ -126,6 +130,8 @@ pub enum Update {
     Battery(Option<crate::model::battery::Battery>),
     /// Local Syncthing status.
     Syncthing(crate::model::syncthing::Syncthing),
+    /// Google Drive rclone mount status.
+    Gdrive(crate::model::gdrive::Gdrive),
     Notify(Notice),
     /// What is installed, summed up: when it changes, the applications and
     /// the games are read again.
@@ -183,6 +189,8 @@ pub enum Request {
         id: u32,
         key: String,
     },
+    /// Mount the Google Drive rclone entry declared in `/etc/fstab`.
+    GdriveMount,
 }
 
 impl Request {
@@ -205,6 +213,7 @@ impl Request {
             | Self::TrayContextMenu { .. }
             | Self::TrayMenuItem { .. } => Backend::Tray,
             Self::NotifyClose { .. } | Self::NotifyAction { .. } => Backend::Notifications,
+            Self::GdriveMount => Backend::Gdrive,
         }
     }
 }
@@ -250,7 +259,8 @@ mod tests {
         assert!(Backend::DEFAULT.contains(&Backend::Notifications));
         assert!(Backend::DEFAULT.contains(&Backend::Battery));
         assert!(Backend::DEFAULT.contains(&Backend::Syncthing));
-        assert_eq!(Backend::DEFAULT.len(), 10);
+        assert!(Backend::DEFAULT.contains(&Backend::Gdrive));
+        assert_eq!(Backend::DEFAULT.len(), 11);
     }
 
     #[test]

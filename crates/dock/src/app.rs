@@ -27,6 +27,7 @@ use crate::backend::{
 use crate::config::{self, Config};
 use crate::model::bar::{self, Click, Entry, MenuAction};
 use crate::model::battery::{self, Alert, Battery, Charge};
+use crate::model::gdrive::{Gdrive, GdriveState};
 use crate::model::launcher;
 use crate::model::mixer::{self, Volumes};
 use crate::model::notify::{
@@ -299,6 +300,8 @@ pub enum Message {
     OpenExternalUrl(String),
     /// Open the local Syncthing Web UI in the default browser.
     OpenSyncthing,
+    /// Mount Google Drive if unmounted, or open its mount point in the file manager.
+    OpenGdrive,
 }
 
 /// An audio output sink choice displayed in the launcher selector.
@@ -387,6 +390,9 @@ pub struct Dock {
     /// Local Syncthing status (indicator in the pill of the bar, card in the
     /// control center).
     pub syncthing: Syncthing,
+    /// Google Drive rclone mount status (indicator in the pill of the bar,
+    /// tile in the control center).
+    pub gdrive: Gdrive,
     pub do_not_disturb: bool,
     pub night_light: bool,
     pub notify: NotifyState,
@@ -472,6 +478,11 @@ impl Dock {
                 mock::syncthing()
             } else {
                 Syncthing::disconnected()
+            },
+            gdrive: if simulated(Backend::Gdrive) {
+                mock::gdrive()
+            } else {
+                Gdrive::unavailable()
             },
             unread: if simulated(Backend::Compositor) {
                 mock::unread(&config.favorites)
@@ -1161,6 +1172,10 @@ impl Dock {
             | Request::TrayMenuItem { .. }
             | Request::NotifyClose { .. }
             | Request::NotifyAction { .. } => {}
+            Request::GdriveMount => {
+                self.gdrive.state = GdriveState::Working;
+                self.gdrive.detail = Some("Montage…".to_owned());
+            }
         }
     }
 
@@ -2844,6 +2859,30 @@ impl Dock {
                 }
                 Task::none()
             }
+            Message::OpenGdrive => {
+                if !self.options.is_real(Backend::Gdrive) {
+                    if self.gdrive.mounted {
+                        self.gdrive.mounted = false;
+                        self.gdrive.state = GdriveState::Unmounted;
+                        self.gdrive.detail = None;
+                    } else {
+                        self.gdrive.mounted = true;
+                        self.gdrive.state = GdriveState::Idle;
+                        self.gdrive.detail = None;
+                    }
+                    return Task::none();
+                }
+                if self.gdrive.mounted {
+                    if let Some(path) = self.gdrive.mount_point.clone() {
+                        spawn(&files_command(&path));
+                        let close_pop = self.close_popover();
+                        return close_pop.chain(self.update(Message::CloseLauncher));
+                    }
+                } else if self.gdrive.mount_point.is_some() {
+                    self.request(Request::GdriveMount);
+                }
+                Task::none()
+            }
             // The messages added for the layer shell are handled by it.
             #[cfg(target_os = "linux")]
             _ => Task::none(),
@@ -3013,6 +3052,7 @@ impl Dock {
                 }
             }
             backend::Update::Syncthing(syncthing) => self.syncthing = syncthing,
+            backend::Update::Gdrive(gdrive) => self.gdrive = gdrive,
             backend::Update::Installed(installed) => return self.read_installed(installed),
             backend::Update::Tray(items) => self.tray = items,
             backend::Update::Notify(notice) => {
@@ -3130,6 +3170,9 @@ impl Dock {
         }
         if self.options.is_real(Backend::Syncthing) {
             subscriptions.push(backend::syncthing::subscription().map(Message::Backend));
+        }
+        if self.options.is_real(Backend::Gdrive) {
+            subscriptions.push(backend::gdrive::subscription().map(Message::Backend));
         }
         #[cfg(target_os = "linux")]
         if self.options.is_real(Backend::Notifications) {
@@ -3254,6 +3297,22 @@ fn settings_command(config: &Path) -> String {
     format!("{} --config {}", quoted(&program), quoted(&config))
 }
 
+/// The command that opens `path` in `coquille-files` (installed next to this
+/// binary, else on `PATH`).
+fn files_command(path: &Path) -> String {
+    #[cfg(windows)]
+    const PROGRAM: &str = "coquille-files.exe";
+    #[cfg(not(windows))]
+    const PROGRAM: &str = "coquille-files";
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|dock| Some(dock.parent()?.join(PROGRAM)))
+        .filter(|program| program.is_file());
+    let program = beside.map_or_else(|| PROGRAM.to_owned(), |path| path.display().to_string());
+    let target = path.display().to_string();
+    format!("{} {}", quoted(&program), quoted(&target))
+}
+
 /// Starts a program of the user, detached from the dock.
 pub fn spawn(command: &str) {
     info!(command, "starting");
@@ -3323,5 +3382,13 @@ mod tests {
 
         assert!(command.contains("coquille-settings"));
         assert!(command.ends_with(" --config '/tmp/essai/config.toml'"));
+    }
+
+    #[test]
+    fn the_file_manager_opens_on_the_requested_directory() {
+        let command = files_command(Path::new("/mnt/google-drive"));
+
+        assert!(command.contains("coquille-files"));
+        assert!(command.ends_with(" '/mnt/google-drive'"));
     }
 }

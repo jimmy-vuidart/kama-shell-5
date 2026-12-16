@@ -152,6 +152,15 @@ pub fn syncthing() -> crate::model::syncthing::Syncthing {
     }
 }
 
+pub fn gdrive() -> crate::model::gdrive::Gdrive {
+    crate::model::gdrive::Gdrive {
+        state: crate::model::gdrive::GdriveState::Idle,
+        mount_point: Some(std::path::PathBuf::from("/mnt/google-drive")),
+        mounted: true,
+        detail: None,
+    }
+}
+
 /// Unread messages: only the simulation has some for now.
 pub fn unread(favorites: &[String]) -> Vec<(String, u32)> {
     let messenger = favorites

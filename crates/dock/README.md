@@ -13,7 +13,7 @@ fait.
   appli ouverte ici, anneau creux pour une appli ouverte ailleurs, pastille
   des non-lus) ; en bas, la zone de notification (icônes SNI et XEmbed, deux
   par ligne) au-dessus d'une pilule en deux : la **cloche** ouvre les
-  notifications, le **reste** (réseau, son, Syncthing, batterie) le centre
+  notifications, le **reste** (réseau, son, Syncthing, Google Drive, batterie) le centre
   de contrôle et son mixeur (`coquille-controls`).
 - **Lanceur** : sur chaque écran sans fenêtre affichée, en permanence
   (`coquille-home`, calque `Bottom`) ; sur un écran qui en montre une,
@@ -67,7 +67,7 @@ qui le relance s'il tombe (cinq chutes d'affilée et il renonce).
 | Option | Effet |
 |---|---|
 | `--mock` | Simule tout : fenêtres, son, réseau, Bluetooth, luminosité, batterie, session. |
-| `--backends a,b,…` | Les services réels à utiliser, les autres étant simulés : `compositor`, `audio`, `network`, `bluetooth`, `brightness`, `session`, `tray`, `notifications`, `battery`, `syncthing`. Sans l'option : tous. |
+| `--backends a,b,…` | Les services réels à utiliser, les autres étant simulés : `compositor`, `audio`, `network`, `bluetooth`, `brightness`, `session`, `tray`, `notifications`, `battery`, `syncthing`, `gdrive`. Sans l'option : tous. |
 | `--output NOM` | L'écran où s'afficher. Par défaut, celui que le compositeur désigne comme écran gauche. |
 | `--config FICHIER` | Fichier de configuration (défaut : `~/.config/coquille/config.toml`). |
 | `--state-dir DOSSIER` | Où garder les volumes par application (défaut : `~/.local/state/coquille`, et un dossier temporaire avec `--mock`). |
