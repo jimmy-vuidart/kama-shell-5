@@ -20,6 +20,8 @@ use crate::model::entry::format_bytes;
 pub const SEARCH_INPUT: &str = "search";
 /// Widget id of the path field, focused when the path is edited.
 pub const PATH_INPUT: &str = "path";
+/// Widget id of the text field of the New Folder and Rename dialogs.
+pub const DIALOG_INPUT: &str = "dialog-input";
 
 /// Width of the left places/volumes sidebar (matches `coquille-settings`).
 pub const SIDEBAR_WIDTH: f32 = 232.0;

@@ -1259,6 +1259,7 @@ impl App {
                     self.dialog = Some(Dialog::NewFolder {
                         input: "Nouveau dossier".to_owned(),
                     });
+                    return focus_dialog_input();
                 }
                 Task::none()
             }
@@ -1268,7 +1269,7 @@ impl App {
                     path: entry.path,
                     input: entry.name,
                 });
-                Task::none()
+                focus_dialog_input()
             }
             Message::DialogInputChanged(val) => {
                 if let Some(Dialog::NewFolder { input } | Dialog::Rename { input, .. }) =
@@ -1731,4 +1732,13 @@ impl App {
             iced::Theme::Light
         }
     }
+}
+
+/// Focuses the text field of the open dialog and selects its text, so the
+/// user can type the name right away.
+fn focus_dialog_input<T: Send + 'static>() -> Task<T> {
+    Task::batch([
+        operation::focus(crate::view::DIALOG_INPUT),
+        operation::select_all(crate::view::DIALOG_INPUT),
+    ])
 }

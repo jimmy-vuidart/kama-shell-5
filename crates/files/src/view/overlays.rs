@@ -280,6 +280,7 @@ pub fn dialog_modal<'a>(dialog: &'a Dialog, palette: Palette) -> Element<'a, Mes
                 .font(style::bold())
                 .color(palette.text),
             text_input("Nom du dossier", input)
+                .id(super::DIALOG_INPUT)
                 .on_input(Message::DialogInputChanged)
                 .on_submit(Message::DialogSubmit)
                 .padding(8),
@@ -299,6 +300,7 @@ pub fn dialog_modal<'a>(dialog: &'a Dialog, palette: Palette) -> Element<'a, Mes
                 .font(style::bold())
                 .color(palette.text),
             text_input("Nouveau nom", input)
+                .id(super::DIALOG_INPUT)
                 .on_input(Message::DialogInputChanged)
                 .on_submit(Message::DialogSubmit)
                 .padding(8),
