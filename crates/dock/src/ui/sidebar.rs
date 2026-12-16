@@ -235,7 +235,7 @@ pub fn view<'a>(dock: &'a Dock, bar: &'a BarState, palette: Palette) -> Element<
 
     let top_block = column![
         launcher_button(bar.screen, side, launcher_visible, metrics, palette),
-        clock_block(dock.now, metrics, palette),
+        clock_block(dock, bar, metrics, palette),
         separator_line(metrics, palette),
     ]
     .spacing(metrics.top_gap)
@@ -382,32 +382,52 @@ fn launcher_button<'a>(
     wrap_with_outer_mark(btn.into(), mark, side, 0.0, metrics)
 }
 
+/// The time and the date; a click opens the month calendar beside the bar.
 fn clock_block<'a>(
-    now: DateTime<Local>,
+    dock: &'a Dock,
+    bar: &'a BarState,
     metrics: Metrics,
     palette: Palette,
 ) -> Element<'a, Message> {
+    let now = dock.now;
+    let open = dock
+        .popover
+        .as_ref()
+        .is_some_and(|p| p.screen == bar.screen && p.kind == PopoverKind::Calendar);
     let hhmm = format!("{:02}:{:02}", now.hour(), now.minute());
     let date = format_short_date(now);
 
     let time_text = text(hhmm)
         .size(metrics.clock_time_size)
         .font(style::bold())
-        .color(palette.text);
+        .color(if open { palette.accent } else { palette.text });
     let date_text = text(date)
         .size(metrics.clock_date_size)
         .font(style::semibold())
         .color(palette.muted);
 
-    container(
+    let face = container(
         column![time_text, date_text]
             .spacing(2)
             .align_x(Alignment::Center),
     )
     .height(metrics.clock_height)
-    .center_x(metrics.width as f32)
-    .center_y(metrics.clock_height)
-    .into()
+    .center_x(metrics.btn_size)
+    .center_y(metrics.clock_height);
+
+    let clock = button(face)
+        .width(metrics.btn_size)
+        .padding(0)
+        .on_press(Message::PopoverToggle(bar.screen, PopoverKind::Calendar))
+        .style(pill_zone_style(
+            open,
+            palette,
+            Radius::from(metrics.pill_radius),
+        ));
+    container(clock)
+        .height(metrics.clock_height)
+        .center_x(metrics.width as f32)
+        .into()
 }
 
 fn taskbar<'a>(

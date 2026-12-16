@@ -1,11 +1,12 @@
-//! The popovers beside the side bar: the notifications, or the control
-//! center with its mixer.
+//! The popovers beside the side bar: the notifications, the control
+//! center with its mixer, or the month calendar.
 
 use iced::widget::{Row, container, mouse_area, space, stack};
 use iced::{Alignment, Color, Element, Length, Padding};
 
 use crate::app::{Dock, Message, Popover, PopoverKind};
 use crate::model::Side;
+use crate::ui::calendar;
 use crate::ui::controls::{self, ControlView};
 use crate::ui::opaque::opaque;
 use crate::ui::style::{self, Palette};
@@ -65,11 +66,17 @@ pub fn view<'a>(dock: &'a Dock, popover: &'a Popover, palette: Palette) -> Eleme
             };
             controls::control_center(dock, view, palette)
         }
+        PopoverKind::Calendar => calendar::calendar(dock, popover.month, palette),
+    };
+    // The calendar takes the width of its month and of its events.
+    let width = match popover.kind {
+        PopoverKind::Calendar => Length::Shrink,
+        _ => Length::Fixed(POPOVER_WIDTH),
     };
 
     let popover_card = opaque(shine::panel(
         container(body)
-            .width(POPOVER_WIDTH)
+            .width(width)
             .padding(POPOVER_PADDING)
             .style(move |_| container::Style {
                 shadow: palette.shadow(),
@@ -103,7 +110,12 @@ pub fn view<'a>(dock: &'a Dock, popover: &'a Popover, palette: Palette) -> Eleme
         .height(Length::Fill)
         .padding(Padding::from([EDGE_MARGIN, EDGE_MARGIN]))
         .align_x(align_x)
-        .align_y(Alignment::End);
+        // The calendar opens at the top, by the clock it comes from.
+        .align_y(if popover.kind == PopoverKind::Calendar {
+            Alignment::Start
+        } else {
+            Alignment::End
+        });
 
     stack![backdrop, foreground].into()
 }

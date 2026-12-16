@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Local};
+use chrono::{DateTime, Local, NaiveDate};
 use coquille_ipc::{Command, Event, GlassShape, MediaKey, ScreenshotTarget, Snapshot};
 use coquille_model::OutputRole;
 use iced::widget::operation;
@@ -131,6 +131,8 @@ pub struct Launcher {
 pub enum PopoverKind {
     Notifications,
     Controls,
+    /// The month calendar, opened from the clock.
+    Calendar,
 }
 
 /// The notifications or the control center, beside the side bar.
@@ -144,6 +146,8 @@ pub struct Popover {
     pub confirm: Option<SessionAction>,
     pub screenshot_prompt: bool,
     pub note: Option<String>,
+    /// The first day of the month the calendar shows.
+    pub month: NaiveDate,
 }
 
 /// The launcher always there (`Layer::Bottom`) on a screen without window.
@@ -249,6 +253,8 @@ pub enum Message {
     /// Opens or closes the notifications or the control center of a screen.
     PopoverToggle(OutputRole, PopoverKind),
     ClosePopover,
+    /// Moves the calendar by some months; 0 comes back to this month.
+    CalendarMonth(i32),
     /// The layout button of a side bar: forces QWERTY, or gives the usual
     /// layout back.
     ToggleQwerty,
@@ -996,6 +1002,7 @@ impl Dock {
                 popover.confirm = None;
                 popover.screenshot_prompt = false;
                 popover.note = None;
+                popover.month = crate::model::calendar::month_start(self.now.date_naive());
                 self.request(Request::Levels(false));
                 return close_menus.chain(self.sync_toasts());
             }
@@ -1020,6 +1027,7 @@ impl Dock {
             confirm: None,
             screenshot_prompt: false,
             note: None,
+            month: crate::model::calendar::month_start(self.now.date_naive()),
         });
         close_menus
             .chain(close_prev)
@@ -2609,6 +2617,17 @@ impl Dock {
             }
             Message::PopoverToggle(screen, kind) => self.toggle_popover(screen, kind),
             Message::ClosePopover => self.close_popover(),
+            Message::CalendarMonth(delta) => {
+                let this_month = crate::model::calendar::month_start(self.now.date_naive());
+                if let Some(popover) = &mut self.popover {
+                    popover.month = if delta == 0 {
+                        this_month
+                    } else {
+                        crate::model::calendar::shift_month(popover.month, delta)
+                    };
+                }
+                Task::none()
+            }
             Message::ToggleQwerty => {
                 let on = !self.snapshot.qwerty;
                 self.send(Command::SetQwerty { on });
