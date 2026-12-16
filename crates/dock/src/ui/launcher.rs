@@ -350,7 +350,11 @@ fn apps_section<'a>(
         let visible = launcher::page(&filtered, current_page, page_size);
         let cells: Vec<Element<'a, Message>> = visible
             .iter()
-            .map(|app| app_tile(dock, surface_id, screen, &app.id, palette))
+            .enumerate()
+            .map(|(index, app)| {
+                let preselected = is_preselected(query, current_page, index);
+                app_tile(dock, surface_id, screen, &app.id, preselected, palette)
+            })
             .collect();
 
         let mut rows: Column<'_, Message> = column![].spacing(APP_ROW_GAP);
@@ -386,11 +390,18 @@ fn apps_section<'a>(
         .into()
 }
 
+/// Whether the tile at `(page, index)` is the first search result that
+/// pressing Enter will launch.
+fn is_preselected(query: &str, page: usize, index: usize) -> bool {
+    !query.trim().is_empty() && page == 0 && index == 0
+}
+
 fn app_tile<'a>(
     dock: &'a Dock,
     surface_id: window::Id,
     screen: OutputRole,
     app_id: &str,
+    preselected: bool,
     palette: Palette,
 ) -> Element<'a, Message> {
     let identity = dock.identify(app_id);
@@ -436,12 +447,17 @@ fn app_tile<'a>(
         .width(Length::Fill);
 
     let key = identity.key.clone();
+    let idle = if preselected {
+        palette.hover
+    } else {
+        Color::TRANSPARENT
+    };
     let launch_btn = button(tile_content)
         .width(Length::Fill)
         .height(APP_TILE_HEIGHT)
         .padding(Padding::from([8.0, 6.0]))
         .on_press(Message::LaunchApp(screen, key.clone()))
-        .style(style::flat(palette.hover, 16.0));
+        .style(style::tinted(idle, palette.hover, 16.0));
 
     mouse_area(launch_btn)
         .on_right_press(Message::AppMenu(surface_id, screen, key))
@@ -503,5 +519,14 @@ mod tests {
             app_presence(&windows, &term_names, "kitty", OutputRole::Left),
             AppPresence::None
         );
+    }
+
+    #[test]
+    fn first_result_is_preselected_only_while_searching() {
+        assert!(!is_preselected("", 0, 0));
+        assert!(!is_preselected("   ", 0, 0));
+        assert!(is_preselected("fire", 0, 0));
+        assert!(!is_preselected("fire", 0, 1));
+        assert!(!is_preselected("fire", 1, 0));
     }
 }
