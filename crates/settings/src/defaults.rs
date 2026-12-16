@@ -78,11 +78,6 @@ impl DefaultCategory {
         }
     }
 
-    /// Primary MIME type queried to detect the current default.
-    pub const fn primary_mime(self) -> &'static str {
-        self.mimes()[0]
-    }
-
     /// MIME types updated together when the user picks an app for this category.
     pub const fn mimes(self) -> &'static [&'static str] {
         match self {
@@ -158,10 +153,12 @@ impl DefaultApps {
 
         let mut current = HashMap::new();
         for cat in DefaultCategory::ALL {
-            let cur = defaults_map
-                .get(cat.primary_mime())
-                .cloned()
-                .or_else(|| query_xdg_mime_default(cat.primary_mime()));
+            let cur = uniform_default(cat.mimes(), |mime| {
+                defaults_map
+                    .get(mime)
+                    .cloned()
+                    .or_else(|| query_xdg_mime_default(mime))
+            });
             if let Some(id) = cur {
                 current.insert(cat, id);
             }
@@ -201,6 +198,19 @@ impl DefaultApps {
         self.current.insert(category, desktop_id.to_owned());
         Ok(())
     }
+}
+
+/// The application that opens every MIME type of a category, or `None` when
+/// they disagree (e.g. PNG in an image viewer but JPEG in a browser): showing
+/// the first type's app would claim a default that only half applies.
+pub fn uniform_default(
+    mimes: &[&str],
+    mut lookup: impl FnMut(&str) -> Option<String>,
+) -> Option<String> {
+    let mut ids = mimes.iter().map(|mime| lookup(mime));
+    let first = ids.next()??;
+    ids.all(|id| id.as_deref() == Some(first.as_str()))
+        .then_some(first)
 }
 
 /// Default path of the user's `mimeapps.list` (`~/.config/mimeapps.list`).
@@ -500,6 +510,29 @@ pub fn short_mimeapps_path(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn category_default_requires_every_mime_to_agree() {
+        let mimes = ["image/png", "image/jpeg"];
+        let mixed = |m: &str| {
+            Some(
+                if m == "image/png" {
+                    "loupe.desktop"
+                } else {
+                    "opera.desktop"
+                }
+                .to_owned(),
+            )
+        };
+        assert_eq!(uniform_default(&mimes, mixed), None);
+        let same = |_: &str| Some("loupe.desktop".to_owned());
+        assert_eq!(
+            uniform_default(&mimes, same).as_deref(),
+            Some("loupe.desktop")
+        );
+        let missing = |m: &str| (m == "image/png").then(|| "loupe.desktop".to_owned());
+        assert_eq!(uniform_default(&mimes, missing), None);
+    }
 
     #[test]
     fn disambiguates_duplicate_app_names_such_as_files() {
