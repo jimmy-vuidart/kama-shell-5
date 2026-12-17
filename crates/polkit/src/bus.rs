@@ -7,13 +7,15 @@
 
 use std::collections::HashMap;
 use std::os::unix::fs::MetadataExt;
+use std::sync::Mutex;
+use std::time::Duration;
 
 use futures_util::StreamExt;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
 use tracing::{debug, info, warn};
 use zbus::message::Header;
-use zbus::names::BusName;
+use zbus::names::{BusName, WellKnownName};
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 use zbus::{Connection, fdo, interface};
 
@@ -25,6 +27,10 @@ const AUTHORITY: &str = "org.freedesktop.PolicyKit1";
 const AUTHORITY_PATH: &str = "/org/freedesktop/PolicyKit1/Authority";
 const AUTHORITY_INTERFACE: &str = "org.freedesktop.PolicyKit1.Authority";
 
+/// Maximum time `getent passwd` may take before we give up resolving names.
+const GETENT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Retry interval when `polkitd` is not yet on the system bus at boot.
+const RETRY_INTERVAL: Duration = Duration::from_secs(2);
 #[derive(Debug, zbus::DBusError)]
 #[zbus(prefix = "org.freedesktop.PolicyKit1.Error")]
 pub enum AgentError {
@@ -45,6 +51,8 @@ pub enum FromBus {
     },
     /// polkit no longer needs this cookie.
     Cancel(String),
+    /// polkit vanished or restarted: drop every active and queued request.
+    AuthorityLost,
 }
 
 /// Who the agent works for.
@@ -57,30 +65,146 @@ pub enum Subject {
     Process(u32),
 }
 
+/// Tracks `BeginAuthentication` cookies currently awaiting `users_of()` so a
+/// concurrent `CancelAuthentication` is never lost and duplicate cookies are
+/// rejected before entering the service channel.
+#[derive(Default)]
+struct Pending {
+    /// Cookie -> `true` if cancelled (by `CancelAuthentication` or authority loss).
+    cookies: HashMap<String, bool>,
+}
+
+struct PendingGuard<'a> {
+    pending: &'a Mutex<Pending>,
+    cookie: Option<String>,
+}
+
+impl Drop for PendingGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(cookie) = self.cookie.take()
+            && let Ok(mut pending) = self.pending.lock()
+        {
+            pending.cookies.remove(&cookie);
+        }
+    }
+}
+
 /// The agent on the bus: answers polkit for as long as the connection
-/// lives, and registers again when polkit starts again.
+/// lives, waits if polkit is not running yet at boot, and registers again
+/// when polkit starts again.
 pub async fn serve(to_agent: UnboundedSender<FromBus>, subject: &Subject) -> zbus::Result<()> {
+    let pending = std::sync::Arc::new(Mutex::new(Pending::default()));
     let connection = zbus::connection::Builder::system()?
-        .serve_at(AGENT_PATH, AgentObject { to_agent })?
+        .serve_at(
+            AGENT_PATH,
+            AgentObject {
+                to_agent: to_agent.clone(),
+                pending: std::sync::Arc::clone(&pending),
+            },
+        )?
         .build()
         .await?;
     let subject = subject_of(&connection, subject).await?;
-    register(&connection, &subject).await?;
 
+    // Watch `NameOwnerChanged` before registering so a restart or delayed boot
+    // of `polkitd` between registration and subscription cannot be missed.
     let dbus = fdo::DBusProxy::new(&connection).await?;
     let mut changes = dbus
         .receive_name_owner_changed_with_args(&[(0, AUTHORITY)])
         .await?;
-    while let Some(change) = changes.next().await {
-        let Ok(args) = change.args() else { continue };
-        if args.new_owner().is_some() {
-            info!("polkit started again");
-            if let Err(error) = register(&connection, &subject).await {
-                warn!(%error, "cannot register with polkit again");
+
+    let mut registered = try_register_initial(&connection, &dbus, &subject).await?;
+    let mut retry = tokio::time::interval(RETRY_INTERVAL);
+    retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // Skip the immediate first tick; `try_register_initial` already ran.
+    retry.tick().await;
+
+    loop {
+        tokio::select! {
+            change = changes.next() => {
+                let Some(change) = change else {
+                    break;
+                };
+                let Ok(args) = change.args() else { continue };
+                if args.old_owner().is_some() {
+                    cancel_all_pending(&pending, &to_agent);
+                    registered = false;
+                }
+                if args.new_owner().is_some() {
+                    info!("polkit started again");
+                    match register(&connection, &subject).await {
+                        Ok(()) => registered = true,
+                        Err(error) => warn!(%error, "cannot register with polkit again"),
+                    }
+                }
+            }
+            _ = retry.tick(), if !registered => {
+                if authority_present(&dbus).await {
+                    match register(&connection, &subject).await {
+                        Ok(()) => registered = true,
+                        Err(error) => {
+                            if !is_transient_dbus_error(&error) {
+                                return Err(error);
+                            }
+                            warn!(%error, "retrying polkit registration");
+                        }
+                    }
+                }
             }
         }
     }
+    cancel_all_pending(&pending, &to_agent);
     Ok(())
+}
+
+fn cancel_all_pending(pending: &Mutex<Pending>, to_agent: &UnboundedSender<FromBus>) {
+    if let Ok(mut guard) = pending.lock() {
+        for cancelled in guard.cookies.values_mut() {
+            *cancelled = true;
+        }
+        let _ = to_agent.send(FromBus::AuthorityLost);
+    }
+}
+
+async fn authority_present(dbus: &fdo::DBusProxy<'_>) -> bool {
+    let Ok(name) = WellKnownName::try_from(AUTHORITY) else {
+        return false;
+    };
+    dbus.name_has_owner(BusName::from(name))
+        .await
+        .unwrap_or(false)
+}
+
+fn is_transient_dbus_error(error: &zbus::Error) -> bool {
+    match error {
+        zbus::Error::MethodError(name, _, _) => matches!(
+            name.as_str(),
+            "org.freedesktop.DBus.Error.ServiceUnknown"
+                | "org.freedesktop.DBus.Error.NameHasNoOwner"
+                | "org.freedesktop.DBus.Error.NoReply"
+                | "org.freedesktop.DBus.Error.Timeout"
+        ),
+        _ => false,
+    }
+}
+
+async fn try_register_initial(
+    connection: &Connection,
+    dbus: &fdo::DBusProxy<'_>,
+    subject: &Wire,
+) -> zbus::Result<bool> {
+    if !authority_present(dbus).await {
+        info!("polkit is not running yet; waiting to register");
+        return Ok(false);
+    }
+    match register(connection, subject).await {
+        Ok(()) => Ok(true),
+        Err(error) if is_transient_dbus_error(&error) => {
+            warn!(%error, "polkit unavailable at startup; will retry");
+            Ok(false)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// A subject of polkit, as it goes on the bus.
@@ -190,6 +314,7 @@ fn locale() -> String {
 
 struct AgentObject {
     to_agent: UnboundedSender<FromBus>,
+    pending: std::sync::Arc<Mutex<Pending>>,
 }
 
 #[interface(name = "org.freedesktop.PolicyKit1.AuthenticationAgent")]
@@ -212,6 +337,24 @@ impl AgentObject {
             warn!("a request that does not come from polkit was refused");
             return Err(AgentError::NotAuthorized("only polkit may ask".to_owned()));
         }
+        {
+            let mut pending = self
+                .pending
+                .lock()
+                .map_err(|_| AgentError::Failed("internal state error".to_owned()))?;
+            if pending.cookies.contains_key(&cookie) {
+                warn!("duplicate polkit cookie refused");
+                return Err(AgentError::Failed(
+                    "duplicate authentication request".to_owned(),
+                ));
+            }
+            pending.cookies.insert(cookie.clone(), false);
+        }
+        let mut guard = PendingGuard {
+            pending: &self.pending,
+            cookie: Some(cookie.clone()),
+        };
+
         let uids: Vec<u32> = identities.iter().filter_map(uid_of).collect();
         let users = agent::ordered(users_of(&uids).await, my_uid());
         info!(
@@ -220,13 +363,26 @@ impl AgentObject {
             "polkit asks for a password"
         );
         let request = Request {
-            cookie,
+            cookie: cookie.clone(),
             action_id,
             message,
             users,
         };
         let (reply, outcome) = oneshot::channel();
-        let sent = self.to_agent.send(FromBus::Begin { request, reply });
+        // Hold `pending` across the non-blocking send so `cancel_authentication`
+        // either observes the in-flight entry or enqueues `Cancel` strictly after `Begin`.
+        let sent = {
+            let mut pending = self
+                .pending
+                .lock()
+                .map_err(|_| AgentError::Failed("internal state error".to_owned()))?;
+            guard.cookie = None;
+            let cancelled = pending.cookies.remove(&cookie).unwrap_or(true);
+            if cancelled {
+                return Err(AgentError::Cancelled("dismissed".to_owned()));
+            }
+            self.to_agent.send(FromBus::Begin { request, reply })
+        };
         if sent.is_err() {
             return Err(AgentError::Failed("the agent stopped".to_owned()));
         }
@@ -236,6 +392,9 @@ impl AgentObject {
             Ok(Outcome::Impossible) => {
                 Err(AgentError::Failed("no account can authenticate".to_owned()))
             }
+            Ok(Outcome::Rejected) => Err(AgentError::Failed(
+                "duplicate authentication request".to_owned(),
+            )),
             Err(_) => Err(AgentError::Failed("the agent stopped".to_owned())),
         }
     }
@@ -250,7 +409,13 @@ impl AgentObject {
             return Err(AgentError::NotAuthorized("only polkit may ask".to_owned()));
         }
         debug!("polkit cancels a request");
-        let _ = self.to_agent.send(FromBus::Cancel(cookie));
+        if let Ok(mut pending) = self.pending.lock() {
+            if let Some(cancelled) = pending.cookies.get_mut(&cookie) {
+                *cancelled = true;
+            } else {
+                let _ = self.to_agent.send(FromBus::Cancel(cookie));
+            }
+        }
         Ok(())
     }
 }
@@ -296,20 +461,23 @@ pub async fn users_of(uids: &[u32]) -> Vec<User> {
     if uids.is_empty() {
         return Vec::new();
     }
-    let output = tokio::process::Command::new("getent")
-        .arg("passwd")
+    let mut cmd = tokio::process::Command::new("getent");
+    cmd.arg("passwd")
         .args(uids.iter().map(u32::to_string))
-        .output()
-        .await;
-    match output {
+        .kill_on_drop(true);
+    match tokio::time::timeout(GETENT_TIMEOUT, cmd.output()).await {
         // `getent` fails when one of them is unknown, and still lists the
         // others.
-        Ok(output) => String::from_utf8_lossy(&output.stdout)
+        Ok(Ok(output)) => String::from_utf8_lossy(&output.stdout)
             .lines()
             .filter_map(account)
             .collect(),
-        Err(error) => {
+        Ok(Err(error)) => {
             warn!(%error, "cannot read the accounts");
+            Vec::new()
+        }
+        Err(_) => {
+            warn!("timed out reading accounts via getent");
             Vec::new()
         }
     }

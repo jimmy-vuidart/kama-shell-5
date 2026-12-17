@@ -3,7 +3,7 @@
 //! takes the keyboard. The compositor draws the background of the theme
 //! around it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use chrono::{Local, Timelike};
@@ -97,14 +97,20 @@ pub struct Login {
     surface: Option<window::Id>,
 }
 
+/// Reads the chosen default account and its shared appearance settings.
+pub fn load_initial_appearance(root: &Path) -> (Option<Account>, Option<Settings>) {
+    let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
+    let account = account::choose(account::people(&passwd), &account::shared(root));
+    let appearance = account.as_ref().map(|account| {
+        let path = coquille_config::login::appearance_file(root, &account.user);
+        Settings::parse(&std::fs::read_to_string(path).unwrap_or_default())
+    });
+    (account, appearance)
+}
+
 impl Login {
     pub fn new(options: Options) -> (Self, Task<Message>) {
-        let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
-        let account = account::choose(account::people(&passwd), &account::shared(&options.root));
-        let appearance = account.as_ref().map(|account| {
-            let path = coquille_config::login::appearance_file(&options.root, &account.user);
-            Settings::parse(&std::fs::read_to_string(path).unwrap_or_default())
-        });
+        let (account, appearance) = load_initial_appearance(&options.root);
         let sessions = sessions::installed("fr");
         let last = account
             .as_ref()
@@ -115,6 +121,7 @@ impl Login {
         if let Some(appearance) = &appearance {
             coquille_ui::style::set_font(appearance.font());
         }
+        coquille_ui::shine::set_motion(appearance.as_ref().is_none_or(Settings::animations));
         let layout = coquille_login::words::layout(
             appearance
                 .as_ref()
@@ -195,6 +202,10 @@ impl Login {
                 self.flow.lost();
                 Task::none()
             }
+            Message::Service(Update::Shutdown) => {
+                self.requests = None;
+                iced::exit()
+            }
             Message::Window(id, window::Event::Opened { .. }) if Some(id) == self.surface => {
                 operation::focus(FIELD)
             }
@@ -236,7 +247,11 @@ impl Login {
             Message::Power(power) => {
                 if self.confirming() == Some(power) {
                     self.confirming = None;
-                    run_power(power);
+                    if self.options.mode == Mode::Demo {
+                        info!(?power, "demo: ignoring power action");
+                    } else {
+                        run_power(power);
+                    }
                 } else {
                     self.confirming = Some((power, Instant::now()));
                 }
@@ -378,6 +393,12 @@ mod tests {
         login.confirming = Some((Power::PowerOff, Instant::now()));
         assert_eq!(login.confirming(), Some(Power::PowerOff));
         login.confirming = Some((Power::PowerOff, Instant::now() - CONFIRM));
+        assert_eq!(login.confirming(), None);
+
+        // In demo mode, confirming a power action clears state without invoking systemctl.
+        let _ = login.update(Message::Power(Power::Restart));
+        assert_eq!(login.confirming(), Some(Power::Restart));
+        let _ = login.update(Message::Power(Power::Restart));
         assert_eq!(login.confirming(), None);
     }
 }

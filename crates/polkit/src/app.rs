@@ -126,7 +126,10 @@ impl Prompt {
                 Task::none()
             }
             Message::Submit => {
-                if self.dialog.as_ref().is_some_and(|dialog| !dialog.busy()) {
+                if self.dialog.as_ref().is_some_and(|dialog| {
+                    !dialog.busy()
+                        && (!self.password.as_str().is_empty() || dialog.allows_empty_answer())
+                }) {
                     let password = std::mem::take(&mut self.password);
                     self.tell(Action::Answer {
                         generation: self.generation,

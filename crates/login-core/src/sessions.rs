@@ -38,7 +38,11 @@ impl Session {
             // An X session needs its server: startx starts it, then the
             // session as its client.
             Kind::X11 => {
-                let mut cmd = vec!["startx".to_owned(), "/usr/bin/env".to_owned()];
+                let mut cmd = vec![
+                    "startx".to_owned(),
+                    "/usr/bin/env".to_owned(),
+                    "--".to_owned(),
+                ];
                 cmd.extend(self.exec.iter().cloned());
                 (cmd, "x11")
             }
@@ -253,7 +257,7 @@ mod tests {
         let mut gnome = session("gnome-xorg", "GNOME", Kind::X11);
         gnome.desktops = Some("GNOME".into());
         let (cmd, env) = gnome.start();
-        assert_eq!(cmd, ["startx", "/usr/bin/env", "gnome-xorg"]);
+        assert_eq!(cmd, ["startx", "/usr/bin/env", "--", "gnome-xorg"]);
         assert!(env.contains(&"XDG_SESSION_TYPE=x11".to_owned()));
         assert!(env.contains(&"XDG_CURRENT_DESKTOP=GNOME".to_owned()));
         let (cmd, env) = session("coquille", "coquille", Kind::Wayland).start();

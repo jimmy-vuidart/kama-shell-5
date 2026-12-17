@@ -79,6 +79,8 @@ pub enum Outcome {
     Cancelled,
     /// No account polkit offered can authenticate here.
     Impossible,
+    /// Refused without showing (for example, a duplicate cookie).
+    Rejected,
 }
 
 /// What the agent asks the outside world to do.
@@ -139,6 +141,13 @@ impl Dialog {
     pub fn busy(&self) -> bool {
         matches!(self.phase, Phase::Starting | Phase::Checking)
     }
+
+    /// Whether an empty submission is accepted in the current phase.
+    /// Hidden password prompts refuse empty input so we do not burn a
+    /// `pam_faillock` attempt.
+    pub fn allows_empty_answer(&self) -> bool {
+        matches!(self.phase, Phase::Asking { echo: true, .. })
+    }
 }
 
 /// Said when a wrong password ends a conversation without PAM saying why.
@@ -170,13 +179,36 @@ impl Agent {
         Self::default()
     }
 
+    /// Whether a request with `cookie` is currently shown or queued.
+    pub fn has_cookie(&self, cookie: &str) -> bool {
+        self.shown_cookie() == Some(cookie) || self.waiting.iter().any(|r| r.cookie == cookie)
+    }
+
     /// polkit asks for someone to authenticate.
     pub fn begin(&mut self, request: Request) -> Vec<Effect> {
+        if self.has_cookie(&request.cookie) {
+            return vec![finish(request.cookie, Outcome::Rejected)];
+        }
         if self.shown.is_some() {
             self.waiting.push_back(request);
             return Vec::new();
         }
         self.show(request)
+    }
+
+    /// Cancels every queued and active request (for example when `polkitd` restarts).
+    pub fn cancel_all(&mut self) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        while let Some(request) = self.waiting.pop_front() {
+            effects.push(finish(request.cookie, Outcome::Cancelled));
+        }
+        if let Some(shown) = self.shown.take() {
+            if shown.phase != Phase::Ready {
+                effects.push(Effect::Stop);
+            }
+            effects.push(finish(shown.request.cookie, Outcome::Cancelled));
+        }
+        effects
     }
 
     /// polkit no longer needs `cookie` (the application gave up).
@@ -641,5 +673,30 @@ mod tests {
 
         assert_eq!(named.label(), "Jimmy Vuidart (jimmy)");
         assert_eq!(user(0, "root").label(), "root");
+    }
+
+    #[test]
+    fn duplicate_cookies_are_rejected_without_disturbing_active_request() {
+        let mut agent = Agent::new();
+        assert_eq!(agent.begin(request("a")), Vec::new());
+        assert_eq!(
+            agent.begin(request("a")),
+            vec![finished("a", Outcome::Rejected)]
+        );
+        assert_eq!(agent.shown_cookie(), Some("a"));
+        assert_eq!(agent.dialog().unwrap().waiting, 0);
+    }
+
+    #[test]
+    fn cancel_all_clears_shown_and_waiting_requests() {
+        let mut agent = Agent::new();
+        agent.begin(request("a"));
+        agent.begin(request("b"));
+        agent.answer();
+        let effects = agent.cancel_all();
+        assert!(effects.contains(&Effect::Stop));
+        assert!(effects.contains(&finished("a", Outcome::Cancelled)));
+        assert!(effects.contains(&finished("b", Outcome::Cancelled)));
+        assert_eq!(agent.dialog(), None);
     }
 }

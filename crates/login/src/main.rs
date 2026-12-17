@@ -12,7 +12,7 @@ mod view;
 use std::path::PathBuf;
 
 use clap::Parser;
-use coquille_ui::style;
+use coquille_ui::{shine, style};
 use iced_layershell::settings::{LayerShellSettings, Settings, StartMode};
 
 use crate::app::{Login, Options};
@@ -61,6 +61,15 @@ fn main() -> iced_layershell::Result {
         mode,
         root: cli.root,
     };
+    let (_, appearance) = app::load_initial_appearance(&options.root);
+    if let Some(appearance) = &appearance {
+        style::set_font(appearance.font());
+    }
+    shine::set_motion(
+        appearance
+            .as_ref()
+            .is_none_or(coquille_config::Settings::animations),
+    );
 
     iced_layershell::daemon(
         move || Login::new(options.clone()),

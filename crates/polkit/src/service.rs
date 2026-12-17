@@ -9,7 +9,7 @@ use iced::Subscription;
 use iced::futures::{SinkExt, Stream};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
 use crate::agent::{self, Agent, Dialog, Effect, Outcome, Request, User};
 use crate::bus::{self, FromBus, Subject};
@@ -83,10 +83,17 @@ fn run(mode: Mode) -> impl Stream<Item = Update> {
             let effects = tokio::select! {
                 Some(message) = from_bus.recv() => match message {
                     FromBus::Begin { request, reply } => {
-                        replies.insert(request.cookie.clone(), reply);
-                        agent.begin(request)
+                        if replies.contains_key(&request.cookie) || agent.has_cookie(&request.cookie) {
+                            warn!("duplicate polkit cookie ignored");
+                            let _ = reply.send(Outcome::Rejected);
+                            Vec::new()
+                        } else {
+                            replies.insert(request.cookie.clone(), reply);
+                            agent.begin(request)
+                        }
                     }
                     FromBus::Cancel(cookie) => agent.cancel(&cookie),
+                    FromBus::AuthorityLost => agent.cancel_all(),
                 },
                 Some((attempt, what)) = said.recv() => match what {
                     Said::Line(line) => agent.helper(attempt, line),
@@ -103,8 +110,15 @@ fn run(mode: Mode) -> impl Stream<Item = Update> {
                     } else {
                         match action {
                             Action::Answer { password, .. } => {
-                                typed = Some(password);
-                                agent.answer()
+                                let allow_empty = shown
+                                    .as_ref()
+                                    .is_some_and(Dialog::allows_empty_answer);
+                                if password.as_str().is_empty() && !allow_empty {
+                                    Vec::new()
+                                } else {
+                                    typed = Some(password);
+                                    agent.answer()
+                                }
                             }
                             Action::Choose { user, .. } => agent.choose(user),
                             Action::Dismiss { .. } => agent.dismiss(),

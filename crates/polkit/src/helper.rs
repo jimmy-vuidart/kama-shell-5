@@ -32,6 +32,14 @@ const SOCKET: &str = "/run/polkit/agent-helper.socket";
 const SETUID: &str = "/usr/lib/polkit-1/polkit-agent-helper-1";
 /// What the trial conversation (`--demo`) takes for the right password.
 pub const DEMO_PASSWORD: &str = "coquille";
+/// Maximum wait when connecting/writing the helper handshake.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Maximum wait for `polkit-agent-helper-1` to answer after the cookie or a password.
+const HELPER_REPLY_TIMEOUT: Duration = Duration::from_secs(30);
+/// Maximum wait while a follow-up PAM prompt waits for the user to type.
+const USER_REPLY_TIMEOUT: Duration = Duration::from_secs(300);
+/// Maximum wait for the setuid helper child to exit after the conversation ends.
+const CHILD_EXIT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// What the user typed: wiped from memory when dropped, never shown in a
 /// log.
@@ -132,6 +140,19 @@ fn reject_line_breaks(value: &str) -> io::Result<()> {
     Ok(())
 }
 
+async fn with_timeout<T>(
+    duration: Duration,
+    label: &str,
+    future: impl std::future::Future<Output = io::Result<T>>,
+) -> io::Result<T> {
+    tokio::time::timeout(duration, future).await.map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!("polkit helper {label} timed out"),
+        )
+    })?
+}
+
 /// A real conversation. `true` once it said `SUCCESS` or `FAILURE`.
 async fn converse(
     user: &str,
@@ -143,13 +164,19 @@ async fn converse(
     reject_line_breaks(user)?;
     reject_line_breaks(cookie)?;
     if Path::new(SOCKET).exists() {
-        let stream = UnixStream::connect(SOCKET).await?;
+        let stream =
+            with_timeout(HANDSHAKE_TIMEOUT, "connect", UnixStream::connect(SOCKET)).await?;
         debug!(
             attempt,
             "talking with the helper of polkit through its socket"
         );
         let (reader, mut writer) = stream.into_split();
-        writer.write_all(format!("{user}\n").as_bytes()).await?;
+        with_timeout(
+            HANDSHAKE_TIMEOUT,
+            "write",
+            writer.write_all(format!("{user}\n").as_bytes()),
+        )
+        .await?;
         talk(cookie, attempt, said, answers, reader, writer).await
     } else {
         let mut child = Command::new(SETUID)
@@ -164,7 +191,13 @@ async fn converse(
             return Err(io::Error::other("the helper has no input or output"));
         };
         let ended = talk(cookie, attempt, said, answers, reader, writer).await;
-        let _ = child.wait().await;
+        if tokio::time::timeout(CHILD_EXIT_TIMEOUT, child.wait())
+            .await
+            .is_err()
+        {
+            let _ = child.start_kill();
+            let _ = child.try_wait();
+        }
         ended
     }
 }
@@ -178,10 +211,28 @@ async fn talk(
     mut writer: impl AsyncWrite + Unpin,
 ) -> io::Result<bool> {
     // The cookie on the input, never as an argument other processes see.
-    writer.write_all(format!("{cookie}\n").as_bytes()).await?;
+    with_timeout(
+        HANDSHAKE_TIMEOUT,
+        "cookie write",
+        writer.write_all(format!("{cookie}\n").as_bytes()),
+    )
+    .await?;
     let mut lines = BufReader::new(reader).lines();
+    let mut waiting_for_helper = true;
     loop {
+        let budget = if waiting_for_helper {
+            HELPER_REPLY_TIMEOUT
+        } else {
+            USER_REPLY_TIMEOUT
+        };
+        let deadline = tokio::time::sleep(budget);
         tokio::select! {
+            () = deadline => {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "polkit helper conversation timed out",
+                ));
+            }
             line = lines.next_line() => {
                 let Some(line) = line? else {
                     return Ok(false);
@@ -191,6 +242,9 @@ async fn talk(
                     continue;
                 };
                 let last = matches!(line, Line::Success | Line::Failure);
+                if matches!(line, Line::Prompt { .. }) {
+                    waiting_for_helper = false;
+                }
                 let _ = said.send((attempt, Said::Line(line)));
                 if last {
                     return Ok(true);
@@ -201,7 +255,8 @@ async fn talk(
                 let mut answer = Zeroizing::new(Vec::with_capacity(password.as_str().len() + 1));
                 answer.extend_from_slice(password.as_str().as_bytes());
                 answer.push(b'\n');
-                writer.write_all(&answer).await?;
+                with_timeout(HANDSHAKE_TIMEOUT, "answer write", writer.write_all(&answer)).await?;
+                waiting_for_helper = true;
             }
         }
     }

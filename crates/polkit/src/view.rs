@@ -19,6 +19,8 @@ const RADIUS: f32 = 18.0;
 pub fn dialog<'a>(prompt: &'a Prompt, dialog: &'a Dialog) -> Element<'a, Message> {
     let palette = prompt.palette();
     let busy = dialog.busy();
+    let can_submit =
+        !busy && (!prompt.password().as_str().is_empty() || dialog.allows_empty_answer());
 
     let badge = container(glyph(Glyph::Lock, 22.0, palette.accent))
         .padding(11)
@@ -37,7 +39,7 @@ pub fn dialog<'a>(prompt: &'a Prompt, dialog: &'a Dialog) -> Element<'a, Message
         .push(header)
         .push(message)
         .push(accounts(dialog, palette, busy))
-        .push(field(prompt.password(), dialog, palette, busy))
+        .push(field(prompt.password(), dialog, palette, busy, can_submit))
         .spacing(16);
     if let Some(note) = &dialog.note {
         let (line, color) = match note {
@@ -46,7 +48,7 @@ pub fn dialog<'a>(prompt: &'a Prompt, dialog: &'a Dialog) -> Element<'a, Message
         };
         body = body.push(text(line).size(13).color(color));
     }
-    body = body.push(answers(palette, busy));
+    body = body.push(answers(palette, busy, can_submit));
     if dialog.waiting > 0 {
         let waiting = match dialog.waiting {
             1 => "Une autre demande attend son tour".to_owned(),
@@ -137,6 +139,7 @@ fn field<'a>(
     dialog: &Dialog,
     palette: Palette,
     busy: bool,
+    can_submit: bool,
 ) -> Element<'a, Message> {
     let (placeholder, echo) = match &dialog.phase {
         Phase::Asking { prompt, echo } => (placeholder(prompt), *echo),
@@ -146,7 +149,7 @@ fn field<'a>(
         .id(FIELD)
         .secure(!echo)
         .on_input_maybe((!busy).then_some(|typed| Message::Typed(Password::new(typed))))
-        .on_submit(Message::Submit)
+        .on_submit_maybe(can_submit.then_some(Message::Submit))
         .size(14)
         .padding(Padding::from([11.0, 14.0]))
         .style(move |_, status| text_input::Style {
@@ -177,7 +180,7 @@ fn placeholder(prompt: &str) -> String {
     }
 }
 
-fn answers<'a>(palette: Palette, busy: bool) -> Element<'a, Message> {
+fn answers<'a>(palette: Palette, busy: bool, can_submit: bool) -> Element<'a, Message> {
     let cancel = button(
         text("Annuler")
             .size(13)
@@ -200,7 +203,7 @@ fn answers<'a>(palette: Palette, busy: bool) -> Element<'a, Message> {
             .color(palette.active_text()),
     )
     .padding(Padding::from([10.0, 16.0]))
-    .on_press_maybe((!busy).then_some(Message::Submit));
+    .on_press_maybe(can_submit.then_some(Message::Submit));
     let confirm = if palette.metal.is_some() {
         confirm.style(style::active_button(palette, 10.0))
     } else {

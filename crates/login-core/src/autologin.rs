@@ -30,11 +30,12 @@ pub fn read(text: &str) -> Option<Autologin> {
 }
 
 /// The session an automatic login starts, among `sessions`: the one whose
-/// command is the one of the file.
+/// command matches the one in the file (also matching the legacy format
+/// written before `--` was inserted after `env` / `/usr/bin/env`).
 pub fn session_of<'a>(autologin: &Autologin, sessions: &'a [Session]) -> Option<&'a Session> {
-    sessions
-        .iter()
-        .find(|session| command(session) == autologin.command)
+    sessions.iter().find(|session| {
+        command(session) == autologin.command || legacy_command(session) == autologin.command
+    })
 }
 
 /// The text of the file with the automatic login set (`Some`) or removed.
@@ -57,10 +58,25 @@ pub fn write(text: &str, autologin: Option<&Autologin>) -> Option<String> {
     Some(document.to_string())
 }
 
-/// The line greetd runs for a session: its variables, then its command,
+/// The line greetd runs for a session: its variables, then `--` and its command,
 /// quoted for the shell.
 pub fn command(session: &Session) -> String {
     let (cmd, env) = session.start();
+    let mut words = Vec::new();
+    if !env.is_empty() {
+        words.push("env".to_owned());
+        words.extend(env.iter().map(|word| quoted(word)));
+        words.push("--".to_owned());
+    }
+    words.extend(cmd.iter().map(|word| quoted(word)));
+    words.join(" ")
+}
+
+fn legacy_command(session: &Session) -> String {
+    let (mut cmd, env) = session.start();
+    if cmd.len() >= 3 && cmd[0] == "startx" && cmd[1] == "/usr/bin/env" && cmd[2] == "--" {
+        cmd.remove(2);
+    }
     let mut words = Vec::new();
     if !env.is_empty() {
         words.push("env".to_owned());
@@ -130,8 +146,16 @@ user = "greeter"
             command(&coquille()),
             "env XDG_SESSION_TYPE=wayland XDG_SESSION_DESKTOP=coquille \
              DESKTOP_SESSION=coquille XDG_CURRENT_DESKTOP=coquille \
-             /home/jimmy/.local/bin/coquille-session"
+             -- /home/jimmy/.local/bin/coquille-session"
         );
+        let legacy = Autologin {
+            user: "jimmy".into(),
+            command: "env XDG_SESSION_TYPE=wayland XDG_SESSION_DESKTOP=coquille \
+                      DESKTOP_SESSION=coquille XDG_CURRENT_DESKTOP=coquille \
+                      /home/jimmy/.local/bin/coquille-session"
+                .into(),
+        };
+        assert_eq!(session_of(&legacy, &[coquille()]), Some(&coquille()));
         assert_eq!(quoted("a b"), "'a b'");
         assert_eq!(quoted("it's"), r"'it'\''s'");
     }
