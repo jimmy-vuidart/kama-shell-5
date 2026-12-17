@@ -4,5 +4,7 @@
 pub mod audio;
 pub mod compositor;
 pub mod glyph;
+#[cfg(feature = "secrets")]
+pub mod secrets;
 pub mod shine;
 pub mod style;

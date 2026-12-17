@@ -618,7 +618,7 @@ fn api_token_control<'a>(
     on_input: impl Fn(String) -> Message + 'a,
     on_submit: Message,
     on_toggle_visible: Message,
-    clear_change: Change,
+    clear_message: Message,
     palette: Palette,
 ) -> Element<'a, Message> {
     let dirty = input.trim() != saved;
@@ -684,7 +684,7 @@ fn api_token_control<'a>(
                 .color(palette.muted),
         )
         .padding(Padding::from([6.0, 10.0]))
-        .on_press(Message::Change(clear_change))
+        .on_press(clear_message)
         .style(style::tinted(palette.card, palette.hover, 6.0));
         control = control.push(clear_btn);
     }
@@ -702,7 +702,7 @@ fn service_token_section<'a>(
     on_input: impl Fn(String) -> Message + 'a,
     on_submit: Message,
     on_toggle_visible: Message,
-    clear_change: Change,
+    clear_message: Message,
     palette: Palette,
 ) -> Element<'a, Message> {
     let control = api_token_control(
@@ -713,7 +713,7 @@ fn service_token_section<'a>(
         on_input,
         on_submit,
         on_toggle_visible,
-        clear_change,
+        clear_message,
         palette,
     );
     section(
@@ -727,17 +727,19 @@ fn service_token_section<'a>(
 }
 
 fn external_services<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
+    use coquille_ui::secrets::Token;
+
     let home_card = service_token_section(
         "Kama-Home",
         "Clé d'accès pour la carte « Vie quotidienne » (Entrée pour valider).",
         "kama_…",
         &app.tasks_token_input,
-        app.file.tasks_token.as_deref().unwrap_or(""),
+        app.tokens.as_deref(Token::Tasks).unwrap_or(""),
         app.tasks_token_visible,
         Message::TasksTokenChanged,
         Message::TasksTokenSubmit,
         Message::TasksTokenToggleVisible,
-        Change::TasksToken(None),
+        Message::ClearToken(Token::Tasks),
         palette,
     );
     let foundry_card = service_token_section(
@@ -745,15 +747,22 @@ fn external_services<'a>(app: &'a App, palette: Palette) -> Element<'a, Message>
         "Clé d'accès pour la carte « Tâches des projets » (Entrée pour valider).",
         "kma_…",
         &app.foundry_token_input,
-        app.file.foundry_token.as_deref().unwrap_or(""),
+        app.tokens.as_deref(Token::Foundry).unwrap_or(""),
         app.foundry_token_visible,
         Message::FoundryTokenChanged,
         Message::FoundryTokenSubmit,
         Message::FoundryTokenToggleVisible,
-        Change::FoundryToken(None),
+        Message::ClearToken(Token::Foundry),
         palette,
     );
-    column![home_card, foundry_card].spacing(18).into()
+    let storage_note = if cfg!(target_os = "linux") {
+        "Les clés API sont enregistrées chiffrées dans le trousseau de la session \
+         (coquille-keyring), et non en clair dans config.toml."
+    } else {
+        "Sous Windows, les clés API sont enregistrées dans config.toml."
+    };
+    let note = text(storage_note).size(12).color(palette.muted);
+    column![home_card, foundry_card, note].spacing(18).into()
 }
 
 fn screens<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {

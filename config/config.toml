@@ -160,8 +160,11 @@ favorites = ["firefox", "discord", "kitty", "code", "obsidian"]
 # apps = ["org.gnome.Ptyxis", "org.gnome.Papers", "org.gnome.TextEditor", "org.gnome.Calculator"]
 
 # Jetons des cartes du lanceur : « Vie quotidienne » (tasks_token) et
-# « Tâches des projets » (foundry_token). La page Services externes de
-# « Paramètres » réécrit ces lignes.
+# « Tâches des projets » (foundry_token).
+# Sous Linux, ces jetons sont enregistrés chiffrés dans `coquille-keyring` via
+# Paramètres → Services externes : toute valeur laissée ici est migrée
+# automatiquement au premier lancement puis retirée de ce fichier.
+# Sous Windows, ils restent lus et écrits ici (section `[spatial]`).
 # [spatial]
 # tasks_token = "kama_..."
 # foundry_token = "kma_..."

@@ -10,7 +10,7 @@ publish.workspace = true
 coquille-config.workspace = true
 coquille-ipc.workspace = true
 coquille-model.workspace = true
-coquille-ui.workspace = true
+coquille-ui = { workspace = true, features = ["secrets"] }
 coquille-login = { path = "../login" }
 clap = { version = "4", features = ["derive"] }
 iced.workspace = true

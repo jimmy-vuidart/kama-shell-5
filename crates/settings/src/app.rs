@@ -9,6 +9,7 @@ use coquille_config::{Change, Settings, apply, assign};
 use coquille_ipc::{Command, Event, Snapshot, ThemeName};
 use coquille_model::OutputRole;
 use coquille_ui::compositor;
+use coquille_ui::secrets::{self, Token, Tokens};
 use coquille_ui::style::{Palette, parse_color};
 use iced::{Element, Subscription, Task};
 use tokio::sync::mpsc::UnboundedSender;
@@ -54,6 +55,14 @@ fn load_audio_sinks() -> Task<Message> {
     )
 }
 
+/// Loads external-service tokens (and migrates legacy Linux entries) off the UI thread.
+fn load_tokens(config: PathBuf, legacy: Tokens) -> Task<Message> {
+    Task::perform(
+        secrets::load_and_migrate(config, legacy),
+        Message::TokensLoaded,
+    )
+}
+
 fn ipc_endpoint() -> Option<PathBuf> {
     #[cfg(windows)]
     {
@@ -73,7 +82,7 @@ pub struct Options {
     pub page: Page,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub enum Message {
     Compositor(compositor::Update),
     Page(Page),
@@ -111,12 +120,42 @@ pub enum Message {
     FoundryTokenChanged(String),
     FoundryTokenSubmit,
     FoundryTokenToggleVisible,
+    /// Clears an external-service token from the platform secret store.
+    ClearToken(Token),
+    /// Tokens read (and migrated if needed) from the platform secret store.
+    TokensLoaded(Tokens),
+    /// Result of saving or clearing one token.
+    TokenSaved(Token, Option<String>, Result<(), String>),
     /// The automatic login of the login screen, on or off.
     Autologin(bool),
     /// The session the automatic login opens.
     AutologinSession(Choice),
     /// The helper is done: the configuration of greetd is read again.
     AutologinSet(Result<(), String>),
+}
+
+impl std::fmt::Debug for Message {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TasksTokenChanged(_) => f.write_str("TasksTokenChanged(\"[redacted]\")"),
+            Self::FoundryTokenChanged(_) => f.write_str("FoundryTokenChanged(\"[redacted]\")"),
+            Self::TokenSaved(token, value, result) => f
+                .debug_tuple("TokenSaved")
+                .field(token)
+                .field(&if value.is_some() {
+                    "Some(\"[redacted]\")"
+                } else {
+                    "None"
+                })
+                .field(result)
+                .finish(),
+            Self::TokensLoaded(tokens) => f.debug_tuple("TokensLoaded").field(tokens).finish(),
+            Self::ClearToken(token) => f.debug_tuple("ClearToken").field(token).finish(),
+            Self::Page(page) => f.debug_tuple("Page").field(page).finish(),
+            Self::Change(change) => f.debug_tuple("Change").field(change).finish(),
+            _ => f.write_str("Message(..)"),
+        }
+    }
 }
 
 pub struct App {
@@ -148,6 +187,10 @@ pub struct App {
     pactl_sinks: model::PactlSinks,
     /// The draft nickname for each audio sink by name.
     pub audio_nick_inputs: HashMap<String, String>,
+    /// Saved API tokens from `coquille-keyring` (Linux) or `config.toml` (Windows).
+    pub tokens: Tokens,
+    /// Whether the first async token load has finished.
+    tokens_loaded: bool,
     /// Draft API token of the « Vie quotidienne » card.
     pub tasks_token_input: String,
     /// Whether the API token field is shown in clear text.
@@ -167,6 +210,16 @@ pub struct App {
 impl App {
     pub fn new(options: Options) -> (Self, Task<Message>) {
         let file = read(&options);
+        let legacy_tokens = Tokens {
+            tasks: file.tasks_token.clone(),
+            foundry: file.foundry_token.clone(),
+        };
+        let initial_tokens = if cfg!(target_os = "linux") {
+            Tokens::default()
+        } else {
+            legacy_tokens.clone()
+        };
+        let config_path = options.config.clone();
         let app = Self {
             page: options.page,
             accent_text: file.accent.clone().unwrap_or_default(),
@@ -176,10 +229,12 @@ impl App {
             audio_sinks: Vec::new(),
             pactl_sinks: model::PactlSinks::default(),
             audio_nick_inputs: HashMap::new(),
-            tasks_token_input: file.tasks_token.clone().unwrap_or_default(),
+            tasks_token_input: initial_tokens.tasks.clone().unwrap_or_default(),
             tasks_token_visible: false,
-            foundry_token_input: file.foundry_token.clone().unwrap_or_default(),
+            foundry_token_input: initial_tokens.foundry.clone().unwrap_or_default(),
             foundry_token_visible: false,
+            tokens: initial_tokens,
+            tokens_loaded: !cfg!(target_os = "linux"),
             login: LoginScreen::load(),
             login_busy: false,
             login_error: None,
@@ -192,7 +247,10 @@ impl App {
             default_apps: DefaultApps::load(),
             options,
         };
-        (app, load_audio_sinks())
+        (
+            app,
+            Task::batch([load_audio_sinks(), load_tokens(config_path, legacy_tokens)]),
+        )
     }
 
     /// The theme in use: the one of the compositor, which the dock can
@@ -232,13 +290,30 @@ impl App {
         }
         // `pactl` is not asked again: only its last answer is matched.
         self.match_audio_sinks(&file);
-        if file.tasks_token != self.file.tasks_token {
-            self.tasks_token_input = file.tasks_token.clone().unwrap_or_default();
-        }
-        if file.foundry_token != self.file.foundry_token {
-            self.foundry_token_input = file.foundry_token.clone().unwrap_or_default();
-        }
         self.file = file;
+    }
+
+    fn save_token(&mut self, token: Token, value: Option<String>) -> Task<Message> {
+        let cleaned = value
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        match token {
+            Token::Tasks => self.tasks_token_visible = false,
+            Token::Foundry => self.foundry_token_visible = false,
+        }
+        info!(
+            service = token.service_name(),
+            set = cleaned.is_some(),
+            "saving external-service token"
+        );
+        let config_path = self.options.config.clone();
+        let saved_copy = cleaned.clone();
+        Task::perform(
+            async move { secrets::set(config_path, token, cleaned).await },
+            move |result| Message::TokenSaved(token, saved_copy, result),
+        )
     }
 
     /// Matches the last answer of `pactl` with `file`, the file as it is
@@ -282,9 +357,13 @@ impl App {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::Compositor(update) => self.compositor(update),
+            Message::Compositor(update) => return self.compositor(update),
             Message::Page(page) => {
                 let reload = page == Page::Audio && self.page != Page::Audio;
+                if self.page == Page::ExternalServices && page != Page::ExternalServices {
+                    self.tasks_token_visible = false;
+                    self.foundry_token_visible = false;
+                }
                 self.page = page;
                 if reload {
                     return load_audio_sinks();
@@ -392,9 +471,8 @@ impl App {
                 self.tasks_token_input = text;
             }
             Message::TasksTokenSubmit => {
-                let trimmed = self.tasks_token_input.trim();
-                let token = (!trimmed.is_empty()).then(|| trimmed.to_owned());
-                self.change(Change::TasksToken(token));
+                let value = self.tasks_token_input.clone();
+                return self.save_token(Token::Tasks, Some(value));
             }
             Message::TasksTokenToggleVisible => {
                 self.tasks_token_visible = !self.tasks_token_visible;
@@ -403,18 +481,57 @@ impl App {
                 self.foundry_token_input = text;
             }
             Message::FoundryTokenSubmit => {
-                let trimmed = self.foundry_token_input.trim();
-                let token = (!trimmed.is_empty()).then(|| trimmed.to_owned());
-                self.change(Change::FoundryToken(token));
+                let value = self.foundry_token_input.clone();
+                return self.save_token(Token::Foundry, Some(value));
             }
             Message::FoundryTokenToggleVisible => {
                 self.foundry_token_visible = !self.foundry_token_visible;
             }
+            Message::ClearToken(token) => {
+                return self.save_token(token, None);
+            }
+            Message::TokensLoaded(tokens) => {
+                let first = !self.tokens_loaded;
+                self.tokens_loaded = true;
+                if first
+                    || (tokens.tasks != self.tokens.tasks
+                        && self.tasks_token_input.trim()
+                            == self.tokens.tasks.as_deref().unwrap_or(""))
+                {
+                    self.tasks_token_input = tokens.tasks.clone().unwrap_or_default();
+                }
+                if first
+                    || (tokens.foundry != self.tokens.foundry
+                        && self.foundry_token_input.trim()
+                            == self.tokens.foundry.as_deref().unwrap_or(""))
+                {
+                    self.foundry_token_input = tokens.foundry.clone().unwrap_or_default();
+                }
+                self.tokens = tokens;
+            }
+            Message::TokenSaved(token, value, result) => match result {
+                Ok(()) => {
+                    self.error = None;
+                    self.tokens.set_slot(token, value.clone());
+                    let text = value.unwrap_or_default();
+                    match token {
+                        Token::Tasks => self.tasks_token_input = text,
+                        Token::Foundry => self.foundry_token_input = text,
+                    }
+                    if let Some(link) = &self.link {
+                        let _ = link.send(Command::ReloadConfig);
+                    }
+                }
+                Err(error) => {
+                    warn!(service = token.service_name(), %error, "cannot save external-service token");
+                    self.error = Some(error);
+                }
+            },
         }
         Task::none()
     }
 
-    fn compositor(&mut self, update: compositor::Update) {
+    fn compositor(&mut self, update: compositor::Update) -> Task<Message> {
         match update {
             compositor::Update::Connected(link) => self.link = Some(link),
             compositor::Update::Disconnected => {
@@ -427,11 +544,19 @@ impl App {
                 self.snapshot = Some(snapshot);
                 self.read_file();
             }
-            compositor::Update::Event(Event::ConfigChanged) => self.read_file(),
+            compositor::Update::Event(Event::ConfigChanged) => {
+                self.read_file();
+                let legacy = Tokens {
+                    tasks: self.file.tasks_token.clone(),
+                    foundry: self.file.foundry_token.clone(),
+                };
+                return load_tokens(self.options.config.clone(), legacy);
+            }
             // For the dock.
             compositor::Update::Event(Event::Brightness { .. } | Event::Media { .. }) => {}
             compositor::Update::Event(Event::ToggleLauncher { .. }) => {}
         }
+        Task::none()
     }
 
     pub fn subscription(&self) -> Subscription<Message> {

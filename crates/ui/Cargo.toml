@@ -6,13 +6,22 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+default = []
+secrets = ["dep:coquille-config", "dep:zeroize", "dep:zbus"]
+
 [dependencies]
+coquille-config = { workspace = true, optional = true }
 coquille-ipc.workspace = true
 coquille-theme.workspace = true
 iced.workspace = true
 serde_json = "1"
 tokio.workspace = true
 tracing.workspace = true
+zeroize = { version = "1", optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "5", default-features = false, features = ["tokio"], optional = true }
 
 [lints]
 workspace = true

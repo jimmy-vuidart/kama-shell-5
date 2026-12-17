@@ -294,6 +294,8 @@ pub enum Message {
     RefreshProjectTasks,
     /// Result of fetching project tickets from Kama-Foundry.
     ProjectTasksLoaded(u64, Result<Vec<ProjectTask>, FoundryError>),
+    /// External-service API tokens loaded from the platform secret store.
+    TokensLoaded(coquille_ui::secrets::Tokens),
     /// Open a Kama-Foundry ticket URL in the default browser.
     OpenProjectTask(String),
     /// Open an external URL in the default browser.
@@ -422,18 +424,28 @@ impl Dock {
         let catalog = Catalog::load();
         let games = steam::load();
         let playtimes = steam::load_playtimes();
-        let config = read_config(&options.config, &catalog, &games);
+        let mut config = read_config(&options.config, &catalog, &games);
+        let real_compositor = options.is_real(Backend::Compositor);
+        let legacy_tokens = coquille_ui::secrets::Tokens {
+            tasks: config.tasks_token.take(),
+            foundry: config.foundry_token.take(),
+        };
+        if !real_compositor {
+            // Mock mode never hits remote endpoints or mutates the user's keyring/config.
+            config.tasks_token = None;
+            config.foundry_token = None;
+        }
         let game_notes = GameNotes::load(&options.state_dir);
         let mut widgets = WidgetsState::mock_default(game_notes);
-        if options.is_real(Backend::Compositor) {
+        if real_compositor {
             widgets.daily_tasks.clear();
-            widgets.daily_tasks_status = if config.tasks_token.is_some() {
+            widgets.daily_tasks_status = if legacy_tokens.tasks.is_some() {
                 DailyTasksStatus::Loading
             } else {
                 DailyTasksStatus::MissingToken
             };
             widgets.project_tasks.clear();
-            widgets.project_tasks_status = if config.foundry_token.is_some() {
+            widgets.project_tasks_status = if legacy_tokens.foundry.is_some() {
                 ProjectTasksStatus::Loading
             } else {
                 ProjectTasksStatus::MissingToken
@@ -540,11 +552,8 @@ impl Dock {
             ticks: 0,
         };
         let mut tasks = vec![dock.load_icons(), dock.show_bars(), dock.sync_homes()];
-        if dock.config.tasks_token.is_some() {
-            tasks.push(dock.fetch_daily_tasks());
-        }
-        if dock.config.foundry_token.is_some() {
-            tasks.push(dock.fetch_project_tasks());
+        if real_compositor {
+            tasks.push(dock.load_tokens(legacy_tokens));
         }
         if dock.options.launcher {
             tasks.push(Task::done(Message::Launcher(None)));
@@ -1244,17 +1253,33 @@ impl Dock {
         }
     }
 
+    fn load_tokens(&self, legacy: coquille_ui::secrets::Tokens) -> Task<Message> {
+        let config_path = self.options.config.clone();
+        Task::perform(
+            coquille_ui::secrets::load_and_migrate(config_path, legacy),
+            Message::TokensLoaded,
+        )
+    }
+
     /// The configuration file changed (the settings screen wrote it): the
     /// bars follow what it now says of each screen.
     fn reload_config(&mut self) -> Task<Message> {
-        let config = read_config(&self.options.config, &self.catalog, &self.games);
+        let mut config = read_config(&self.options.config, &self.catalog, &self.games);
+        let real_compositor = self.options.is_real(Backend::Compositor);
+        let legacy = coquille_ui::secrets::Tokens {
+            tasks: config.tasks_token.take(),
+            foundry: config.foundry_token.take(),
+        };
+        // Keep the tokens already loaded from the keyring until the async
+        // refresh returns so unrelated edits never flicker cards to MissingToken.
+        config.tasks_token = self.config.tasks_token.clone();
+        config.foundry_token = self.config.foundry_token.clone();
+        let token_task = real_compositor.then(|| self.load_tokens(legacy));
         if config == self.config {
-            return Task::none();
+            return token_task.unwrap_or_else(Task::none);
         }
         info!("configuration read again");
         ui::style::set_font(config.font);
-        let token_changed = config.tasks_token != self.config.tasks_token;
-        let foundry_changed = config.foundry_token != self.config.foundry_token;
         self.config = config;
         let mut tasks = vec![self.close_menu()];
         tasks.push(self.drop_stale_bars());
@@ -1262,11 +1287,8 @@ impl Dock {
         self.rebuild_entries();
         tasks.push(self.fit_bars());
         tasks.push(self.sync_toasts());
-        if token_changed {
-            tasks.push(self.reset_daily_tasks_for_config());
-        }
-        if foundry_changed {
-            tasks.push(self.reset_project_tasks_for_config());
+        if let Some(task) = token_task {
+            tasks.push(task);
         }
         Task::batch(tasks)
     }
@@ -1303,6 +1325,9 @@ impl Dock {
     }
 
     fn fetch_daily_tasks(&mut self) -> Task<Message> {
+        if !self.options.is_real(Backend::Compositor) {
+            return Task::none();
+        }
         let Some(token) = self.config.tasks_token.clone() else {
             self.widgets.daily_tasks_status = DailyTasksStatus::MissingToken;
             return Task::none();
@@ -1357,6 +1382,9 @@ impl Dock {
     }
 
     fn fetch_project_tasks(&mut self) -> Task<Message> {
+        if !self.options.is_real(Backend::Compositor) {
+            return Task::none();
+        }
         let Some(token) = self.config.foundry_token.clone() else {
             self.widgets.project_tasks_status = ProjectTasksStatus::MissingToken;
             return Task::none();
@@ -2844,6 +2872,34 @@ impl Dock {
                     }
                 }
                 Task::none()
+            }
+            Message::TokensLoaded(tokens) => {
+                if !self.options.is_real(Backend::Compositor) {
+                    return Task::none();
+                }
+                let tasks_changed = tokens.tasks != self.config.tasks_token;
+                let foundry_changed = tokens.foundry != self.config.foundry_token;
+                self.config.tasks_token = tokens.tasks.clone();
+                self.config.foundry_token = tokens.foundry.clone();
+                let mut tasks = Vec::new();
+                if tasks_changed {
+                    tasks.push(self.reset_daily_tasks_for_config());
+                } else if self.config.tasks_token.is_none()
+                    && matches!(self.widgets.daily_tasks_status, DailyTasksStatus::Loading)
+                {
+                    self.widgets.daily_tasks_status = DailyTasksStatus::MissingToken;
+                }
+                if foundry_changed {
+                    tasks.push(self.reset_project_tasks_for_config());
+                } else if self.config.foundry_token.is_none()
+                    && matches!(
+                        self.widgets.project_tasks_status,
+                        ProjectTasksStatus::Loading
+                    )
+                {
+                    self.widgets.project_tasks_status = ProjectTasksStatus::MissingToken;
+                }
+                Task::batch(tasks)
             }
             Message::OpenProjectTask(url) | Message::OpenExternalUrl(url) => {
                 if let Err(error) = coquille_apps::open_url(&url) {

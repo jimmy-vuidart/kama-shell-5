@@ -22,7 +22,7 @@ pub struct DailyTask {
 /// Loading state of the « Vie quotidienne » tasks card.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DailyTasksStatus {
-    /// No API token configured in `[spatial] tasks_token`.
+    /// No API token configured (keyring on Linux, `[spatial] tasks_token` on Windows).
     MissingToken,
     /// Initial fetch in flight.
     Loading,
@@ -35,7 +35,7 @@ pub enum DailyTasksStatus {
 /// Loading state of the « Tâches des projets » card.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProjectTasksStatus {
-    /// No API key configured in `[spatial] foundry_token`.
+    /// No API key configured (keyring on Linux, `[spatial] foundry_token` on Windows).
     MissingToken,
     /// Initial fetch in flight.
     Loading,

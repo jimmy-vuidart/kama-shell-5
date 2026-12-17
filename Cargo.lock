@@ -1084,12 +1084,15 @@ version = "0.1.0"
 name = "coquille-ui"
 version = "0.1.0"
 dependencies = [
+ "coquille-config",
  "coquille-ipc",
  "coquille-theme",
  "iced",
  "serde_json",
  "tokio",
  "tracing",
+ "zbus",
+ "zeroize",
 ]
 
 [[package]]
