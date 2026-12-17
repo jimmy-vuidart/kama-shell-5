@@ -2,12 +2,13 @@
 //! disk space lookup.
 
 use std::collections::BTreeSet;
+use std::ffi::CString;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::UNIX_EPOCH;
 
 use chrono::{DateTime, Local};
-use tokio::process::Command;
 use tracing::debug;
 
 use crate::model::entry::{FileEntry, MimeDb, classify, display_extension};
@@ -63,7 +64,7 @@ fn read_directory(dir: &Path) -> Result<Vec<FileEntry>, String> {
     for item in reader.flatten() {
         let path = item.path();
         let name = item.file_name().to_string_lossy().into_owned();
-        if let Some(entry) = build_entry(path, name, db, true) {
+        if let Some(entry) = build_entry(path, name, db, false) {
             entries.push(entry);
         }
     }
@@ -258,21 +259,64 @@ pub async fn search_recursive(
     .map_err(|e| format!("Erreur de recherche : {e}"))?
 }
 
-/// Computes free space in bytes for `dir` via `df` (avoids `unsafe` FFI).
-pub async fn free_space(dir: PathBuf) -> Option<u64> {
-    let out = Command::new("df")
-        .args(["-B1", "--output=avail"])
-        .arg(&dir)
-        .output()
-        .await
-        .ok()?;
-    if !out.status.success() {
-        return None;
+/// Maximum number of child directories counted per folder listing so huge
+/// directories (or slow FUSE mounts) never monopolize blocking workers.
+const MAX_COUNTED_DIRS: usize = 200;
+
+/// Deferred bounded child-count lookup for subdirectories listed in a view.
+pub async fn count_children(dirs: Vec<PathBuf>) -> Vec<(PathBuf, usize)> {
+    if dirs.is_empty() {
+        return Vec::new();
     }
-    let text = String::from_utf8_lossy(&out.stdout);
-    let bytes = text.lines().nth(1)?.trim().parse::<u64>().ok()?;
-    debug!(dir = %dir.display(), bytes, "read free space");
-    Some(bytes)
+    tokio::task::spawn_blocking(move || {
+        dirs.into_iter()
+            .take(MAX_COUNTED_DIRS)
+            .filter_map(|dir| {
+                let count = std::fs::read_dir(&dir).ok()?.take(1000).count();
+                Some((dir, count))
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
+}
+
+/// Parent directory holding `recently-used.xbel` (for `inotify` watching).
+pub fn recent_dir() -> Option<PathBuf> {
+    std::env::var_os("XDG_DATA_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home_dir().map(|h| h.join(".local/share")))
+}
+
+/// Computes free space in bytes for `dir` via `libc::statvfs` (no subprocess).
+pub async fn free_space(dir: PathBuf) -> Option<u64> {
+    tokio::task::spawn_blocking(move || {
+        let c_path = CString::new(dir.as_os_str().as_bytes()).ok()?;
+        let mut stat: libc::statvfs = {
+            // SAFETY: `libc::statvfs` is a plain C struct initialized before passing to `statvfs`.
+            #[allow(unsafe_code)]
+            unsafe {
+                std::mem::zeroed()
+            }
+        };
+        // SAFETY: `c_path` is NUL-terminated and `stat` is a valid writable `libc::statvfs`.
+        #[allow(unsafe_code)]
+        let rc = unsafe { libc::statvfs(c_path.as_ptr(), &raw mut stat) };
+        if rc != 0 {
+            return None;
+        }
+        let block = if stat.f_frsize > 0 {
+            stat.f_frsize
+        } else {
+            stat.f_bsize
+        };
+        let bytes = stat.f_bavail.saturating_mul(block);
+        debug!(dir = %dir.display(), bytes, "read free space");
+        Some(bytes)
+    })
+    .await
+    .ok()?
 }
 
 /// Computes total recursive size and file/folder counts for the Properties modal.
@@ -364,4 +408,14 @@ fn format_unix_mode(mode: u32) -> String {
         .map(|(mask, ch)| if (mode & mask) != 0 { *ch } else { '-' })
         .collect();
     format!("{sym} ({:o})", mode & 0o777)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn free_space_reads_root_via_statvfs() {
+        assert!(free_space(PathBuf::from("/")).await.is_some());
+    }
 }

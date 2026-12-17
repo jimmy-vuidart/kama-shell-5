@@ -2,8 +2,9 @@
 //! orchestration for `coquille-files`.
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -33,7 +34,7 @@ use crate::model::places::Volume;
 use crate::model::state::{FilesState, FolderView};
 use crate::model::tab::{Location, TabSet};
 use crate::view;
-use crate::view::{PATH_INPUT, SEARCH_INPUT};
+use crate::view::{CONTENT_SCROLL, PATH_INPUT, SEARCH_INPUT};
 
 /// Launch parameters from CLI.
 #[derive(Debug, Clone)]
@@ -193,6 +194,8 @@ pub enum Message {
 
     // Directory content & search
     DirectoryLoaded(u64, Location, Result<Vec<FileEntry>, String>),
+    ChildCountsLoaded(u64, Vec<(PathBuf, usize)>),
+    ContentScrolled(f32, f32),
     FreeSpaceLoaded(u64, Option<u64>),
     ToggleSearch,
     SearchChanged(String),
@@ -285,7 +288,9 @@ pub struct App {
     pub tabs: TabSet,
     pub entries: Vec<FileEntry>,
     entries_rev: u64,
-    groups_cache: RefCell<Option<(GroupsCacheKey, Vec<FileGroup>)>>,
+    groups_cache: RefCell<Option<(GroupsCacheKey, Arc<Vec<FileGroup>>)>>,
+    pub scroll_y: f32,
+    pub viewport_h: f32,
     pub loading: bool,
     pub load_error: Option<String>,
     pub load_seq: u64,
@@ -396,6 +401,8 @@ impl App {
             entries: Vec::new(),
             entries_rev: 0,
             groups_cache: RefCell::new(None),
+            scroll_y: 0.0,
+            viewport_h: 0.0,
             loading: true,
             load_error: None,
             load_seq: 1,
@@ -500,8 +507,8 @@ impl App {
     }
 
     /// Computes ordered groups ready for List or Grid rendering, reusing the
-    /// cached grouping/sort output while entries and view criteria stay unchanged.
-    pub fn groups(&self) -> Vec<FileGroup> {
+    /// cached grouping/sort output in O(1) (`Arc`) while entries and view criteria stay unchanged.
+    pub fn groups(&self) -> Arc<Vec<FileGroup>> {
         let fv = self.current_folder_view();
         let today = Local::now().date_naive();
         let key = GroupsCacheKey {
@@ -523,19 +530,24 @@ impl App {
         if let Some((cached_key, cached_groups)) = self.groups_cache.borrow().as_ref()
             && *cached_key == key
         {
-            return cached_groups.clone();
+            return Arc::clone(cached_groups);
         }
         let entries = self.visible_entries();
-        let built = build_groups(
+        let built = Arc::new(build_groups(
             &entries,
             fv.group_by,
             fv.sort_by,
             fv.sort_ascending,
             self.prefs.dirs_first,
             today,
-        );
-        *self.groups_cache.borrow_mut() = Some((key, built.clone()));
+        ));
+        *self.groups_cache.borrow_mut() = Some((key, Arc::clone(&built)));
         built
+    }
+
+    fn reset_scroll(&mut self) -> Task<Message> {
+        self.scroll_y = 0.0;
+        operation::snap_to(CONTENT_SCROLL, operation::RelativeOffset::START)
     }
 
     fn save_prefs(&self) {
@@ -838,14 +850,18 @@ impl App {
                 self.recursive_results = None;
                 self.invalidate_navigation_tasks();
                 self.tabs.active_mut().navigate(loc);
-                self.trigger_load()
+                let scroll = self.reset_scroll();
+                let load = self.trigger_load();
+                Task::batch([scroll, load])
             }
             Message::Back => {
                 self.context_menu = None;
                 self.editing_path = false;
                 if self.tabs.active_mut().go_back() {
                     self.invalidate_navigation_tasks();
-                    return self.trigger_load();
+                    let scroll = self.reset_scroll();
+                    let load = self.trigger_load();
+                    return Task::batch([scroll, load]);
                 }
                 Task::none()
             }
@@ -854,7 +870,9 @@ impl App {
                 self.editing_path = false;
                 if self.tabs.active_mut().go_forward() {
                     self.invalidate_navigation_tasks();
-                    return self.trigger_load();
+                    let scroll = self.reset_scroll();
+                    let load = self.trigger_load();
+                    return Task::batch([scroll, load]);
                 }
                 Task::none()
             }
@@ -869,18 +887,24 @@ impl App {
                 self.context_menu = None;
                 self.invalidate_navigation_tasks();
                 self.tabs.open_tab(loc);
-                self.trigger_load()
+                let scroll = self.reset_scroll();
+                let load = self.trigger_load();
+                Task::batch([scroll, load])
             }
             Message::SelectTab(id) => {
                 self.context_menu = None;
                 self.invalidate_navigation_tasks();
                 self.tabs.active_id = id;
-                self.trigger_load()
+                let scroll = self.reset_scroll();
+                let load = self.trigger_load();
+                Task::batch([scroll, load])
             }
             Message::CloseTab(id) => {
                 if self.tabs.close_tab(id) {
                     self.invalidate_navigation_tasks();
-                    return self.trigger_load();
+                    let scroll = self.reset_scroll();
+                    let load = self.trigger_load();
+                    return Task::batch([scroll, load]);
                 }
                 Task::none()
             }
@@ -996,8 +1020,22 @@ impl App {
                     return Task::none();
                 }
                 self.loading = false;
+                let mut count_task = Task::none();
                 match res {
                     Ok(list) => {
+                        if matches!(loc, Location::Directory(_)) {
+                            let dirs: Vec<PathBuf> = list
+                                .iter()
+                                .filter(|e| e.is_dir && e.child_count.is_none())
+                                .map(|e| e.path.clone())
+                                .collect();
+                            if !dirs.is_empty() {
+                                count_task =
+                                    Task::perform(fs::count_children(dirs), move |counts| {
+                                        Message::ChildCountsLoaded(seq, counts)
+                                    });
+                            }
+                        }
                         self.entries = list;
                         self.load_error = None;
                     }
@@ -1007,6 +1045,30 @@ impl App {
                     }
                 }
                 self.bump_entries_rev();
+                count_task
+            }
+            Message::ChildCountsLoaded(seq, counts) => {
+                if seq != self.load_seq || counts.is_empty() {
+                    return Task::none();
+                }
+                let by_path: HashMap<PathBuf, usize> = counts.into_iter().collect();
+                let mut changed = false;
+                for entry in &mut self.entries {
+                    if let Some(&count) = by_path.get(&entry.path)
+                        && entry.child_count != Some(count)
+                    {
+                        entry.child_count = Some(count);
+                        changed = true;
+                    }
+                }
+                if changed {
+                    self.bump_entries_rev();
+                }
+                Task::none()
+            }
+            Message::ContentScrolled(y, height) => {
+                self.scroll_y = y.max(0.0);
+                self.viewport_h = height.max(0.0);
                 Task::none()
             }
             Message::FreeSpaceLoaded(seq, bytes) => {
@@ -1078,7 +1140,7 @@ impl App {
                         ViewMode::Grid => ViewMode::List,
                     };
                 });
-                Task::none()
+                self.reset_scroll()
             }
             Message::ToggleViewMenu => {
                 self.view_menu_open = !self.view_menu_open;
@@ -1094,7 +1156,7 @@ impl App {
                 self.update_current_folder_view(|fv| fv.group_by = group_by);
                 self.tabs.active_mut().collapsed_groups.clear();
                 self.view_menu_open = false;
-                Task::none()
+                self.reset_scroll()
             }
             Message::SetSortBy(sort_by) => {
                 self.update_current_folder_view(|fv| {
@@ -1105,7 +1167,7 @@ impl App {
                         fv.sort_ascending = true;
                     }
                 });
-                Task::none()
+                self.reset_scroll()
             }
             Message::ToggleDirsFirst => {
                 self.prefs.dirs_first = !self.prefs.dirs_first;
@@ -1131,11 +1193,13 @@ impl App {
             }
             Message::SelectGroup(key) => {
                 let groups = self.groups();
-                if let Some(group) = groups.into_iter().find(|g| g.key == key) {
+                if let Some(group) = groups.iter().find(|g| g.key == key) {
                     let count = group.entries.len();
-                    let label = group.label.unwrap_or_default();
-                    let tab = self.tabs.active_mut();
-                    tab.selected = group.entries.into_iter().map(|e| e.path).collect();
+                    let label = group.label.as_deref().unwrap_or_default().to_owned();
+                    let selected: HashSet<PathBuf> =
+                        group.entries.iter().map(|e| e.path.clone()).collect();
+                    drop(groups);
+                    self.tabs.active_mut().selected = selected;
                     self.show_toast(format!(
                         "{count} élément(s) sélectionné(s) dans « {label} »"
                     ));
@@ -1158,9 +1222,9 @@ impl App {
                 } else if self.modifiers.shift() {
                     let ordered: Vec<PathBuf> = self
                         .groups()
-                        .into_iter()
-                        .flat_map(|g| g.entries)
-                        .map(|e| e.path)
+                        .iter()
+                        .flat_map(|g| g.entries.iter())
+                        .map(|e| e.path.clone())
                         .collect();
                     self.tabs.active_mut().select_range(&ordered, &path);
                 } else if !was_multi {
@@ -1833,7 +1897,34 @@ impl App {
             }));
         }
 
-        subs.push(iced::time::every(Duration::from_secs(5)).map(|_| Message::Tick));
+        match &self.tabs.active().location {
+            Location::Directory(dir) => {
+                subs.push(
+                    coquille_ui::watch::subscription(vec![dir.clone()], Duration::from_millis(200))
+                        .map(|()| Message::Tick),
+                );
+            }
+            Location::Trash => {
+                subs.push(
+                    coquille_ui::watch::subscription(
+                        vec![fs::trash_dir().join("files")],
+                        Duration::from_millis(200),
+                    )
+                    .map(|()| Message::Tick),
+                );
+            }
+            Location::Recent => {
+                if let Some(dir) = fs::recent_dir() {
+                    subs.push(
+                        coquille_ui::watch::subscription(vec![dir], Duration::from_millis(500))
+                            .map(|()| Message::Tick),
+                    );
+                }
+            }
+            Location::Starred => {
+                subs.push(iced::time::every(Duration::from_secs(30)).map(|_| Message::Tick));
+            }
+        }
         if self.transfer.is_some() {
             // Redraws the progress bar of the running transfer.
             subs.push(iced::time::every(Duration::from_millis(200)).map(|_| Message::Noop));

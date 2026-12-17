@@ -864,6 +864,7 @@ dependencies = [
  "coquille-ipc",
  "coquille-theme",
  "iced",
+ "libc",
  "serde_json",
  "tokio",
  "tracing",

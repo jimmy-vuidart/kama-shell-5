@@ -2,6 +2,8 @@
 //! headers (shared across List and Grid modes), file rows, responsive grid
 //! tiles, and system theme MIME icons.
 
+use std::ops::Range;
+
 use chrono::Local;
 use coquille_ui::glyph::{Glyph, glyph};
 use coquille_ui::style::{self, Palette};
@@ -16,11 +18,136 @@ use crate::model::entry::{
     FileCategory, FileEntry, SortBy, ViewMode, format_date, format_entry_size, tilde_path,
 };
 use crate::model::grouping::FileGroup;
-use crate::view::{SIDEBAR_WIDTH, pad};
+use crate::view::{CONTENT_SCROLL, SIDEBAR_WIDTH, pad};
 
 const COL_SIZE_W: f32 = 96.0;
 const COL_DATE_W: f32 = 156.0;
 const COL_STAR_W: f32 = 34.0;
+
+const GROUP_HEADER_H: f32 = 30.0;
+const GROUP_HEADER_GAP: f32 = 4.0;
+const GROUP_GAP: f32 = 10.0;
+const LIST_ROW_H: f32 = 38.0;
+const LIST_ROW_GAP: f32 = 2.0;
+const GRID_TILE_H: f32 = 112.0;
+const GRID_ROW_GAP: f32 = 8.0;
+const OVERSCAN_PX: f32 = 400.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RowKind {
+    Header {
+        group: usize,
+    },
+    ListRow {
+        group: usize,
+        entry: usize,
+    },
+    GridRow {
+        group: usize,
+        start: usize,
+        end: usize,
+    },
+}
+
+#[derive(Debug, Clone, Copy)]
+struct SliceLayout {
+    y: f32,
+    height: f32,
+    kind: RowKind,
+}
+
+fn build_layout(
+    groups: &[FileGroup],
+    app: &App,
+    mode: ViewMode,
+    cols: usize,
+) -> (Vec<SliceLayout>, f32) {
+    let mut slices = Vec::new();
+    let mut y = 0.0f32;
+    let collapsed_set = &app.tabs.active().collapsed_groups;
+    for (gi, group) in groups.iter().enumerate() {
+        if gi > 0 {
+            y += GROUP_GAP;
+        }
+        let collapsed = group.label.is_some() && collapsed_set.contains(&group.key);
+        if group.label.is_some() {
+            slices.push(SliceLayout {
+                y,
+                height: GROUP_HEADER_H,
+                kind: RowKind::Header { group: gi },
+            });
+            y += GROUP_HEADER_H;
+            if !collapsed && !group.entries.is_empty() {
+                y += GROUP_HEADER_GAP;
+            }
+        }
+        if collapsed {
+            continue;
+        }
+        match mode {
+            ViewMode::List => {
+                for ei in 0..group.entries.len() {
+                    if ei > 0 {
+                        y += LIST_ROW_GAP;
+                    }
+                    slices.push(SliceLayout {
+                        y,
+                        height: LIST_ROW_H,
+                        kind: RowKind::ListRow {
+                            group: gi,
+                            entry: ei,
+                        },
+                    });
+                    y += LIST_ROW_H;
+                }
+            }
+            ViewMode::Grid => {
+                let mut start = 0;
+                while start < group.entries.len() {
+                    if start > 0 {
+                        y += GRID_ROW_GAP;
+                    }
+                    let end = (start + cols).min(group.entries.len());
+                    slices.push(SliceLayout {
+                        y,
+                        height: GRID_TILE_H,
+                        kind: RowKind::GridRow {
+                            group: gi,
+                            start,
+                            end,
+                        },
+                    });
+                    y += GRID_TILE_H;
+                    start = end;
+                }
+            }
+        }
+    }
+    (slices, y)
+}
+
+/// Returns `(visible_range, top_spacer, bottom_spacer)` preserving exact total height.
+fn visible_window(
+    slices: &[SliceLayout],
+    total_h: f32,
+    scroll_y: f32,
+    viewport_h: f32,
+) -> (Range<usize>, f32, f32) {
+    if slices.is_empty() {
+        return (0..0, 0.0, 0.0);
+    }
+    let min_y = (scroll_y - OVERSCAN_PX).max(0.0);
+    let max_y = scroll_y + viewport_h.max(200.0) + OVERSCAN_PX;
+    let first = slices.partition_point(|s| s.y + s.height < min_y);
+    let last = slices.partition_point(|s| s.y <= max_y).min(slices.len());
+    if first >= last {
+        return (0..0, total_h, 0.0);
+    }
+    let top = slices[first].y;
+    let tail = &slices[last - 1];
+    let bottom = (total_h - (tail.y + tail.height)).max(0.0);
+    (first..last, top, bottom)
+}
 
 pub fn view<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
     let fv = app.current_folder_view();
@@ -44,16 +171,57 @@ pub fn view<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
     } else if groups.iter().all(|g| g.entries.is_empty()) {
         centered_notice(Glyph::Folder, "Aucun élément à afficher", palette)
     } else {
-        let mut stack_groups: Column<'_, Message> = column![].spacing(10);
-        for group in groups {
-            stack_groups = stack_groups.push(group_section(app, group, fv.view, today, palette));
+        let avail_w = (app.window_size.width - SIDEBAR_WIDTH - 48.0).max(260.0);
+        let cols = ((avail_w / 122.0).floor() as usize).clamp(2, 10);
+        let (slices, total_h) = build_layout(&groups, app, fv.view, cols);
+        let viewport_h = if app.viewport_h > 0.0 {
+            app.viewport_h
+        } else {
+            (app.window_size.height - 120.0).max(300.0)
+        };
+        let (range, top_spacer, bottom_spacer) =
+            visible_window(&slices, total_h, app.scroll_y, viewport_h);
+
+        let mut stack_rows: Column<'_, Message> = column![];
+        if top_spacer > 0.0 {
+            stack_rows = stack_rows.push(space().height(top_spacer));
         }
-        let inner = container(stack_groups)
+        let mut cursor_y = top_spacer;
+        for slice in &slices[range] {
+            let gap = (slice.y - cursor_y).max(0.0);
+            if gap > 0.0 {
+                stack_rows = stack_rows.push(space().height(gap));
+            }
+            let el = match slice.kind {
+                RowKind::Header { group } => group_header(app, &groups[group], palette),
+                RowKind::ListRow { group, entry } => {
+                    list_row(app, groups[group].entries[entry].clone(), today, palette)
+                }
+                RowKind::GridRow { group, start, end } => {
+                    let mut r: Row<'_, Message> = row![].spacing(8);
+                    for entry in &groups[group].entries[start..end] {
+                        r = r.push(grid_tile(app, entry.clone(), palette));
+                    }
+                    for _ in (end - start)..cols {
+                        r = r.push(space().width(Length::Fill));
+                    }
+                    r.into()
+                }
+            };
+            stack_rows = stack_rows.push(el);
+            cursor_y = slice.y + slice.height;
+        }
+        if bottom_spacer > 0.0 {
+            stack_rows = stack_rows.push(space().height(bottom_spacer));
+        }
+        let inner = container(stack_rows)
             .width(Length::Fill)
             .padding(pad(8.0, 12.0, 18.0, 12.0));
         scrollable(inner)
+            .id(CONTENT_SCROLL)
             .width(Length::Fill)
             .height(Length::Fill)
+            .on_scroll(|vp| Message::ContentScrolled(vp.absolute_offset().y, vp.bounds().height))
             .into()
     };
 
@@ -118,91 +286,51 @@ fn column_header<'a>(sort_by: SortBy, ascending: bool, palette: Palette) -> Elem
         .into()
 }
 
-fn group_section<'a>(
-    app: &'a App,
-    group: FileGroup,
-    mode: ViewMode,
-    today: chrono::NaiveDate,
-    palette: Palette,
-) -> Element<'a, Message> {
-    let collapsed =
-        group.label.is_some() && app.tabs.active().collapsed_groups.contains(&group.key);
-    let mut section: Column<'_, Message> = column![].spacing(4);
+fn group_header<'a>(app: &'a App, group: &FileGroup, palette: Palette) -> Element<'a, Message> {
+    let label = group.label.as_deref().unwrap_or_default().to_owned();
+    let collapsed = app.tabs.active().collapsed_groups.contains(&group.key);
+    let chevron = if collapsed {
+        Glyph::ChevronRight
+    } else {
+        Glyph::ChevronDown
+    };
+    let count = group.entries.len();
+    let count_btn = button(
+        text(count.to_string())
+            .size(11)
+            .font(style::semibold())
+            .color(palette.muted),
+    )
+    .padding(Padding::from([1.0, 7.0]))
+    .on_press(Message::SelectGroup(group.key.clone()))
+    .style(style::tinted(
+        palette.hover,
+        style::alpha(palette.accent, 0.22),
+        99.0,
+    ));
 
-    if let Some(label) = group.label {
-        let chevron = if collapsed {
-            Glyph::ChevronRight
-        } else {
-            Glyph::ChevronDown
-        };
-        let count = group.entries.len();
-        let count_btn = button(
-            text(count.to_string())
-                .size(11)
-                .font(style::semibold())
-                .color(palette.muted),
-        )
-        .padding(Padding::from([1.0, 7.0]))
-        .on_press(Message::SelectGroup(group.key.clone()))
-        .style(style::tinted(
-            palette.hover,
-            style::alpha(palette.accent, 0.22),
-            99.0,
-        ));
+    let rule = container(space().width(Length::Fill).height(1))
+        .style(move |_| style::fill(palette.separator, 0.0));
 
-        let rule = container(space().width(Length::Fill).height(1))
-            .style(move |_| style::fill(palette.separator, 0.0));
+    let header_line = row![
+        glyph(chevron, 13.0, palette.muted),
+        text(label)
+            .size(12.5)
+            .font(style::bold())
+            .color(palette.text),
+        count_btn,
+        rule,
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
 
-        let header_line = row![
-            glyph(chevron, 13.0, palette.muted),
-            text(label)
-                .size(12.5)
-                .font(style::bold())
-                .color(palette.text),
-            count_btn,
-            rule,
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center);
-
-        let toggle = button(header_line)
-            .width(Length::Fill)
-            .padding(Padding::from([5.0, 8.0]))
-            .on_press(Message::ToggleGroupCollapse(group.key))
-            .style(style::flat(palette.hover, 8.0));
-
-        section = section.push(toggle);
-    }
-
-    if !collapsed {
-        match mode {
-            ViewMode::List => {
-                let mut rows: Column<'_, Message> = column![].spacing(2);
-                for entry in group.entries {
-                    rows = rows.push(list_row(app, entry, today, palette));
-                }
-                section = section.push(rows);
-            }
-            ViewMode::Grid => {
-                let avail_w = (app.window_size.width - SIDEBAR_WIDTH - 48.0).max(260.0);
-                let cols = ((avail_w / 122.0).floor() as usize).clamp(2, 10);
-                let mut grid: Column<'_, Message> = column![].spacing(8);
-                for chunk in group.entries.chunks(cols) {
-                    let mut r: Row<'_, Message> = row![].spacing(8);
-                    for entry in chunk {
-                        r = r.push(grid_tile(app, entry.clone(), palette));
-                    }
-                    for _ in chunk.len()..cols {
-                        r = r.push(space().width(Length::Fill));
-                    }
-                    grid = grid.push(r);
-                }
-                section = section.push(grid);
-            }
-        }
-    }
-
-    section.into()
+    button(header_line)
+        .width(Length::Fill)
+        .height(GROUP_HEADER_H)
+        .padding(Padding::from([5.0, 8.0]))
+        .on_press(Message::ToggleGroupCollapse(group.key.clone()))
+        .style(style::flat(palette.hover, 8.0))
+        .into()
 }
 
 /// Alpha of an entry waiting to be moved by a paste (Ctrl+X).
@@ -313,6 +441,8 @@ fn list_row<'a>(
 
     let row_box = container(content)
         .width(Length::Fill)
+        .height(LIST_ROW_H)
+        .align_y(Alignment::Center)
         .padding(Padding::from([5.0, 8.0]))
         .style(move |_| style::outlined(bg, border, 8.0));
 
@@ -380,6 +510,8 @@ fn grid_tile<'a>(app: &'a App, entry: FileEntry, palette: Palette) -> Element<'a
 
     let tile = container(inner)
         .width(Length::Fill)
+        .height(GRID_TILE_H)
+        .clip(true)
         .padding(Padding::from([10.0, 6.0]))
         .align_x(Alignment::Center)
         .style(move |_| style::outlined(bg, border, 10.0));
@@ -451,4 +583,30 @@ fn file_icon<'a>(
         color
     };
     glyph(g, size * 0.82, color)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn visible_window_bounds_large_lists_and_keeps_total_height() {
+        let mut slices = Vec::new();
+        let mut y = 0.0;
+        for i in 0..10_000 {
+            slices.push(SliceLayout {
+                y,
+                height: LIST_ROW_H,
+                kind: RowKind::ListRow { group: 0, entry: i },
+            });
+            y += LIST_ROW_H + LIST_ROW_GAP;
+        }
+        let total = y - LIST_ROW_GAP;
+        let (range, top, bottom) = visible_window(&slices, total, 200_000.0, 600.0);
+        assert!(range.len() < 45, "got {} rows", range.len());
+        let first = &slices[range.start];
+        let last = &slices[range.end - 1];
+        let rendered_span = (last.y + last.height) - first.y;
+        assert!((top + rendered_span + bottom - total).abs() < 1e-2);
+    }
 }

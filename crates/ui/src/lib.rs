@@ -8,3 +8,5 @@ pub mod glyph;
 pub mod secrets;
 pub mod shine;
 pub mod style;
+#[cfg(target_os = "linux")]
+pub mod watch;

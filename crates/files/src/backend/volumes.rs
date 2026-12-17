@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use tokio::process::Command;
+use tokio::sync::Mutex;
 use tracing::debug;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
@@ -124,15 +125,29 @@ fn load_fstab_sync() -> (Vec<Volume>, HashSet<PathBuf>) {
 
 type ManagedObjects = HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>>;
 
+static SYSTEM_BUS: Mutex<Option<zbus::Connection>> = Mutex::const_new(None);
+
+async fn system_bus() -> zbus::Result<zbus::Connection> {
+    let mut slot = SYSTEM_BUS.lock().await;
+    if let Some(conn) = slot.as_ref() {
+        return Ok(conn.clone());
+    }
+    let conn = zbus::Connection::system().await?;
+    *slot = Some(conn.clone());
+    Ok(conn)
+}
+
+async fn reset_system_bus() {
+    *SYSTEM_BUS.lock().await = None;
+}
+
 /// Queries `org.freedesktop.UDisks2` for user-relevant block filesystems
 /// (USB sticks, external drives, unmounted Windows/NTFS/ext4 partitions).
 async fn query_udisks_volumes(
     existing_fstab: &[Volume],
     _mounted: &HashSet<PathBuf>,
 ) -> Result<Vec<Volume>, String> {
-    let conn = zbus::Connection::system()
-        .await
-        .map_err(|e| e.to_string())?;
+    let conn = system_bus().await.map_err(|e| e.to_string())?;
     let proxy = zbus::Proxy::new(
         &conn,
         "org.freedesktop.UDisks2",
@@ -142,10 +157,13 @@ async fn query_udisks_volumes(
     .await
     .map_err(|e| e.to_string())?;
 
-    let objects: ManagedObjects = proxy
-        .call("GetManagedObjects", &())
-        .await
-        .map_err(|e| e.to_string())?;
+    let objects: ManagedObjects = match proxy.call("GetManagedObjects", &()).await {
+        Ok(objects) => objects,
+        Err(err) => {
+            reset_system_bus().await;
+            return Err(err.to_string());
+        }
+    };
 
     let existing_targets: HashSet<PathBuf> = existing_fstab
         .iter()
@@ -267,7 +285,7 @@ pub async fn mount_volume(volume: Volume) -> Result<PathBuf, String> {
     let obj = volume
         .udisks_object
         .ok_or_else(|| "Volume non montable.".to_owned())?;
-    let conn = zbus::Connection::system()
+    let conn = system_bus()
         .await
         .map_err(|e| format!("Bus système inaccessible : {e}"))?;
     let proxy = zbus::Proxy::new(
@@ -311,7 +329,7 @@ pub async fn unmount_volume(volume: Volume) -> Result<(), String> {
     let obj = volume
         .udisks_object
         .ok_or_else(|| "Volume non démontable.".to_owned())?;
-    let conn = zbus::Connection::system()
+    let conn = system_bus()
         .await
         .map_err(|e| format!("Bus système inaccessible : {e}"))?;
     let proxy = zbus::Proxy::new(
