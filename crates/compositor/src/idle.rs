@@ -352,7 +352,9 @@ impl State {
         self.idle.prune_dead();
         let inhibited = self.compute_idle_inhibited();
         let was_inhibited = self.idle.tracker.is_inhibited();
-        self.idle_notifier_state.set_is_inhibited(inhibited);
+        self.protocols
+            .idle_notifier_state
+            .set_is_inhibited(inhibited);
 
         let now = Instant::now();
         let action = self.idle.tracker.set_inhibited(inhibited, now);
@@ -422,7 +424,9 @@ impl State {
     pub fn wake_idle(&mut self) {
         let now = Instant::now();
         let action = self.idle.tracker.force_wake(now);
-        self.idle_notifier_state.notify_activity(&self.seat);
+        self.protocols
+            .idle_notifier_state
+            .notify_activity(&self.seat);
         self.apply_idle_action(action);
         self.sync_idle_timer(now);
     }
@@ -431,7 +435,9 @@ impl State {
         let now = Instant::now();
         let outcome = self.idle.tracker.on_activity(kind, now);
         if outcome.notify_clients {
-            self.idle_notifier_state.notify_activity(&self.seat);
+            self.protocols
+                .idle_notifier_state
+                .notify_activity(&self.seat);
         }
         self.apply_idle_action(outcome.action);
         self.sync_idle_timer(now);

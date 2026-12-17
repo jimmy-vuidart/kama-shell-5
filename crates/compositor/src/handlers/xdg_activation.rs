@@ -18,14 +18,15 @@ const FRESH: Duration = Duration::from_secs(10);
 
 impl XdgActivationHandler for State {
     fn activation_state(&mut self) -> &mut XdgActivationState {
-        &mut self.xdg_activation_state
+        &mut self.protocols.xdg_activation_state
     }
 
     fn token_created(&mut self, _token: XdgActivationToken, _data: XdgActivationTokenData) -> bool {
         if self.greeter {
             return false;
         }
-        self.xdg_activation_state
+        self.protocols
+            .xdg_activation_state
             .retain_tokens(|_, data| data.timestamp.elapsed() <= FRESH);
         true
     }
@@ -39,7 +40,7 @@ impl XdgActivationHandler for State {
         surface: WlSurface,
     ) {
         // A token is used once.
-        self.xdg_activation_state.remove_token(&token);
+        self.protocols.xdg_activation_state.remove_token(&token);
         if self.greeter || self.is_locked() {
             debug!("activation asked while session is locked or in greeter: ignored");
             return;

@@ -133,7 +133,7 @@ impl State {
             return;
         }
         let surface = panel.wl_surface().clone();
-        let Some(motion) = self.panel_motions.remove(&surface) else {
+        let Some(motion) = self.caches.panel_motions.remove(&surface) else {
             return;
         };
         let (Some(screen), Some(info)) = (self.output(output), self.shell.screen(output)) else {
@@ -170,7 +170,7 @@ impl State {
         if let (Some(tween), false) = (tween, motion.snapshot.is_empty()) {
             let slide = arrival.offset(place).map(|(dx, dy)| (dx / 2.0, dy / 2.0));
             let exit = Exit { tween, slide };
-            self.panel_ghosts.push(PanelGhost::new(
+            self.caches.panel_ghosts.push(PanelGhost::new(
                 panel.layer(),
                 place,
                 motion.snapshot,
@@ -222,10 +222,18 @@ impl State {
             self.queue_redraw_in(crate::shell::around(frame));
         }
         let mut busy = false;
-        self.panel_ghosts.retain(|ghost| !ghost.exit.done(now));
-        self.panel_motions.retain(|surface, _| surface.alive());
-        busy |= !self.panel_ghosts.is_empty();
-        busy |= self.panel_motions.values().any(|motion| motion.busy(now));
+        self.caches
+            .panel_ghosts
+            .retain(|ghost| !ghost.exit.done(now));
+        self.caches
+            .panel_motions
+            .retain(|surface, _| surface.alive());
+        busy |= !self.caches.panel_ghosts.is_empty();
+        busy |= self
+            .caches
+            .panel_motions
+            .values()
+            .any(|motion| motion.busy(now));
         busy |= self.overlay_since.is_some_and(|since| {
             self.pace
                 .tween(since, durations::FADE, Curve::Linear)

@@ -281,7 +281,7 @@ impl SessionLock {
 
 impl SessionLockHandler for State {
     fn lock_state(&mut self) -> &mut SessionLockManagerState {
-        &mut self.session_lock_state
+        &mut self.protocols.session_lock_state
     }
 
     fn lock(&mut self, confirmation: SessionLocker) {
@@ -457,8 +457,8 @@ impl State {
         self.panel_focus = None;
         self.pointer_freed = None;
         self.swallowed_press = false;
-        self.mod_tap = ModTap::default();
-        self.layout_chord = Default::default();
+        self.keys.mod_tap = ModTap::default();
+        self.keys.layout_chord = Default::default();
 
         let serial = SERIAL_COUNTER.next_serial();
         if let Some(pointer) = self.seat.get_pointer() {

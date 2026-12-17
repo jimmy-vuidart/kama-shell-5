@@ -544,8 +544,8 @@ impl State {
         let serial = SERIAL_COUNTER.next_serial();
         let mut for_clients = true;
         let mut ended_screen_drag = false;
-        self.mod_tap.disturb();
-        self.layout_chord.disturb();
+        self.keys.mod_tap.disturb();
+        self.keys.layout_chord.disturb();
         if state == ButtonState::Pressed {
             // A click gives the pointer back to the game it was freed from.
             self.pointer_freed = None;

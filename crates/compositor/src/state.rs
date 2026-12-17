@@ -106,13 +106,9 @@ pub struct ScreenOutput {
     pub output: Output,
 }
 
-pub struct State {
-    pub start_time: Instant,
-    pub display_handle: DisplayHandle,
-    pub loop_signal: LoopSignal,
-    pub loop_handle: LoopHandle<'static, State>,
-    pub socket_name: OsString,
-
+/// The state of the Wayland protocols the compositor serves: what Smithay
+/// handlers ask for, and the globals kept alive for as long as they exist.
+pub struct Protocols {
     pub compositor_state: CompositorState,
     pub xdg_shell_state: XdgShellState,
     pub layer_shell_state: WlrLayerShellState,
@@ -122,21 +118,10 @@ pub struct State {
     pub wlr_data_control_state: WlrDataControlState,
     pub ext_data_control_state: ExtDataControlState,
     pub dmabuf_state: DmabufState,
-    pub popups: PopupManager,
     pub xwayland_shell_state: XWaylandShellState,
     pub xdg_activation_state: XdgActivationState,
     pub idle_notifier_state: IdleNotifierState<State>,
     pub session_lock_state: SessionLockManagerState,
-    /// Active session lock state (`ext-session-lock-v1`).
-    pub lock: SessionLock,
-    /// The X11 window manager, once XWayland runs. Never taken out again:
-    /// X11 events rely on it.
-    pub xwm: Option<X11Wm>,
-    /// The number of the X server, for the `DISPLAY` of the programs started
-    /// from here.
-    pub xdisplay: Option<u32>,
-    /// The scale X11 applications draw at, chosen when XWayland starts.
-    pub x11_scale: Scale,
     // Kept alive for as long as their globals must exist.
     _dmabuf_global: DmabufGlobal,
     _output_manager_state: OutputManagerState,
@@ -147,6 +132,58 @@ pub struct State {
     _viewporter_state: ViewporterState,
     _fractional_scale_state: FractionalScaleManagerState,
     _idle_inhibit_state: IdleInhibitManagerState,
+}
+
+/// What the drawing of the shell chrome keeps from one frame to the next:
+/// glass, shadows and shapes per view, and the motion of the panels.
+pub struct RenderCaches {
+    pub panel_glass: crate::render::scene::PanelGlass,
+    pub bar_glass: crate::render::per_view::PerView<GlassCache>,
+    pub drop_glass: HashMap<coquille_model::Rect, GlassCache>,
+    pub bar_shadow: crate::render::per_view::PerView<crate::render::ShadowCache>,
+    /// The highlight of the chosen tile of the window switcher.
+    pub switcher_shapes: [crate::render::per_view::PerView<crate::render::scene::ShapeCache>; 2],
+    pub overlay_shapes: crate::render::scene::OverlayShapes,
+    /// How the panels of the shell come in, and those gone fading out.
+    pub panel_motions: crate::render::scene::PanelMotions,
+    pub panel_ghosts: Vec<crate::render::scene::PanelGhost>,
+}
+
+/// The keyboard as the compositor itself reads it: shortcuts swallowed or
+/// repeated, the tap of the shell modifier, the layout chord.
+pub struct Keys {
+    /// Keys whose press triggered a shortcut: their release is swallowed too.
+    pub suppressed_keys: Vec<u32>,
+    /// A held key whose shortcut repeats (volume, brightness): its code and
+    /// the timer that repeats it. Clients repeat keys themselves; shortcuts
+    /// the compositor keeps need their own repeat.
+    pub key_repeat: Option<(u32, RegistrationToken)>,
+    /// Tells the shell modifier tapped alone from its use in a shortcut.
+    pub mod_tap: ModTap,
+    /// Alt + Shift, held then let go: QWERTY on or off.
+    pub layout_chord: crate::keyboard_layout::LayoutChord,
+}
+
+pub struct State {
+    pub start_time: Instant,
+    pub display_handle: DisplayHandle,
+    pub loop_signal: LoopSignal,
+    pub loop_handle: LoopHandle<'static, State>,
+    pub socket_name: OsString,
+
+    pub protocols: Protocols,
+
+    pub popups: PopupManager,
+    /// Active session lock state (`ext-session-lock-v1`).
+    pub lock: SessionLock,
+    /// The X11 window manager, once XWayland runs. Never taken out again:
+    /// X11 events rely on it.
+    pub xwm: Option<X11Wm>,
+    /// The number of the X server, for the `DISPLAY` of the programs started
+    /// from here.
+    pub xdisplay: Option<u32>,
+    /// The scale X11 applications draw at, chosen when XWayland starts.
+    pub x11_scale: Scale,
 
     pub idle: IdleController,
     pub seat: Seat<State>,
@@ -154,17 +191,8 @@ pub struct State {
     pub cursor_images: CursorImages,
     /// Visual indicator following the pointer during an inter-app drag-and-drop.
     pub dnd_visual: Option<crate::dnd::DragVisual>,
-    /// Keys whose press triggered a shortcut: their release is swallowed too.
-    pub suppressed_keys: Vec<u32>,
-    /// A held key whose shortcut repeats (volume, brightness): its code and
-    /// the timer that repeats it. Clients repeat keys themselves; shortcuts
-    /// the compositor keeps need their own repeat.
-    pub key_repeat: Option<(u32, RegistrationToken)>,
+    pub keys: Keys,
     pub mod_key: ModKey,
-    /// Tells the shell modifier tapped alone from its use in a shortcut.
-    pub mod_tap: ModTap,
-    /// Alt + Shift, held then let go: QWERTY on or off.
-    pub layout_chord: crate::keyboard_layout::LayoutChord,
     /// The window the user freed the pointer from with a tap of the shell
     /// modifier: it may not hold the pointer again before the next click.
     pub pointer_freed: Option<WindowId>,
@@ -237,24 +265,15 @@ pub struct State {
     /// Sizes asked of clients while the pointer drags, sent once a frame.
     pub configures: crate::shell::ConfigurePacing,
     pub glass: GlassConfig,
-    pub panel_glass: crate::render::scene::PanelGlass,
+    pub caches: RenderCaches,
     /// The liquid glass the panels of the shell asked for, by namespace and
     /// screen.
     pub liquid: HashMap<(String, OutputRole), Vec<coquille_ipc::GlassShape>>,
-    pub bar_glass: crate::render::per_view::PerView<GlassCache>,
-    pub drop_glass: HashMap<coquille_model::Rect, GlassCache>,
-    pub bar_shadow: crate::render::per_view::PerView<crate::render::ShadowCache>,
-    /// The highlight of the chosen tile of the window switcher.
-    pub switcher_shapes: [crate::render::per_view::PerView<crate::render::scene::ShapeCache>; 2],
-    pub overlay_shapes: crate::render::scene::OverlayShapes,
     /// Whether animations run, and how fast.
     pub pace: Pace,
-    /// How the panels of the shell come in, and those gone fading out.
-    pub panel_motions: crate::render::scene::PanelMotions,
     /// The startup splash, while it lasts (`splash.rs`).
     pub splash: Option<crate::splash::Splash>,
     pub splash_art: Option<crate::render::splash::SplashArt>,
-    pub panel_ghosts: Vec<crate::render::scene::PanelGhost>,
     /// The drop zones have been shown since then: they fade in.
     pub overlay_since: Option<Instant>,
     pub wallpaper_config: WallpaperConfig,
@@ -362,43 +381,47 @@ impl State {
             loop_signal,
             loop_handle,
             socket_name,
-            compositor_state,
-            xdg_shell_state,
-            layer_shell_state,
-            shm_state,
-            seat_state,
-            data_device_state,
-            wlr_data_control_state,
-            ext_data_control_state,
-            dmabuf_state,
+            protocols: Protocols {
+                compositor_state,
+                xdg_shell_state,
+                layer_shell_state,
+                shm_state,
+                seat_state,
+                data_device_state,
+                wlr_data_control_state,
+                ext_data_control_state,
+                dmabuf_state,
+                xwayland_shell_state,
+                xdg_activation_state,
+                idle_notifier_state,
+                session_lock_state,
+                _dmabuf_global: dmabuf_global,
+                _output_manager_state: output_manager_state,
+                _decoration_state: decoration_state,
+                _cursor_shape_state: cursor_shape_state,
+                _pointer_constraints_state: pointer_constraints_state,
+                _relative_pointer_state: relative_pointer_state,
+                _viewporter_state: viewporter_state,
+                _fractional_scale_state: fractional_scale_state,
+                _idle_inhibit_state: idle_inhibit_state,
+            },
             popups: PopupManager::default(),
-            xwayland_shell_state,
-            xdg_activation_state,
-            idle_notifier_state,
-            session_lock_state,
             lock: SessionLock::default(),
             xwm: None,
             xdisplay: None,
             x11_scale: Scale::ONE,
-            _dmabuf_global: dmabuf_global,
-            _output_manager_state: output_manager_state,
-            _decoration_state: decoration_state,
-            _cursor_shape_state: cursor_shape_state,
-            _pointer_constraints_state: pointer_constraints_state,
-            _relative_pointer_state: relative_pointer_state,
-            _viewporter_state: viewporter_state,
-            _fractional_scale_state: fractional_scale_state,
-            _idle_inhibit_state: idle_inhibit_state,
             idle: IdleController::new(options.idle),
             seat,
             cursor_status: CursorImageStatus::default_named(),
             cursor_images: CursorImages::load(),
             dnd_visual: None,
-            suppressed_keys: Vec::new(),
-            key_repeat: None,
+            keys: Keys {
+                suppressed_keys: Vec::new(),
+                key_repeat: None,
+                mod_tap: ModTap::default(),
+                layout_chord: Default::default(),
+            },
             mod_key: options.mod_key,
-            mod_tap: ModTap::default(),
-            layout_chord: Default::default(),
             pointer_freed: None,
             constraint_refusal: None,
             last_absolute: None,
@@ -440,18 +463,20 @@ impl State {
             redraw: crate::redraw::Pending::everything(),
             configures: crate::shell::ConfigurePacing::default(),
             glass: options.glass,
-            panel_glass: HashMap::new(),
+            caches: RenderCaches {
+                panel_glass: HashMap::new(),
+                bar_glass: Default::default(),
+                drop_glass: HashMap::new(),
+                bar_shadow: Default::default(),
+                switcher_shapes: Default::default(),
+                overlay_shapes: HashMap::new(),
+                panel_motions: HashMap::new(),
+                panel_ghosts: Vec::new(),
+            },
             liquid: HashMap::new(),
-            bar_glass: Default::default(),
-            drop_glass: HashMap::new(),
-            bar_shadow: Default::default(),
-            switcher_shapes: Default::default(),
-            overlay_shapes: HashMap::new(),
             pace: options.pace,
-            panel_motions: HashMap::new(),
             splash: None,
             splash_art: None,
-            panel_ghosts: Vec::new(),
             overlay_since: None,
             wallpaper_config: options.wallpaper,
             wallpaper_manager: WallpaperManager::new(),

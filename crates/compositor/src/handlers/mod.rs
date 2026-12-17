@@ -53,7 +53,7 @@ impl SeatHandler for State {
     type TouchFocus = WlSurface;
 
     fn seat_state(&mut self) -> &mut SeatState<State> {
-        &mut self.seat_state
+        &mut self.protocols.seat_state
     }
 
     fn cursor_image(&mut self, _seat: &Seat<Self>, image: CursorImageStatus) {
@@ -159,19 +159,19 @@ impl SelectionHandler for State {
 
 impl DataDeviceHandler for State {
     fn data_device_state(&mut self) -> &mut DataDeviceState {
-        &mut self.data_device_state
+        &mut self.protocols.data_device_state
     }
 }
 
 impl WlrDataControlHandler for State {
     fn data_control_state(&mut self) -> &mut WlrDataControlState {
-        &mut self.wlr_data_control_state
+        &mut self.protocols.wlr_data_control_state
     }
 }
 
 impl ExtDataControlHandler for State {
     fn data_control_state(&mut self) -> &mut ExtDataControlState {
-        &mut self.ext_data_control_state
+        &mut self.protocols.ext_data_control_state
     }
 }
 
@@ -234,7 +234,7 @@ impl OutputHandler for State {}
 
 impl IdleNotifierHandler for State {
     fn idle_notifier_state(&mut self) -> &mut IdleNotifierState<Self> {
-        &mut self.idle_notifier_state
+        &mut self.protocols.idle_notifier_state
     }
 }
 
@@ -250,7 +250,7 @@ impl IdleInhibitHandler for State {
 
 impl DmabufHandler for State {
     fn dmabuf_state(&mut self) -> &mut DmabufState {
-        &mut self.dmabuf_state
+        &mut self.protocols.dmabuf_state
     }
 
     fn dmabuf_imported(

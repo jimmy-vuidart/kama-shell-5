@@ -606,7 +606,7 @@ impl State {
             None => theme,
         };
         if self.theme.metal.is_none() {
-            for motion in self.panel_motions.values_mut() {
+            for motion in self.caches.panel_motions.values_mut() {
                 motion.clear_lights();
             }
         }

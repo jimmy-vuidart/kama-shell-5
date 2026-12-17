@@ -13,7 +13,7 @@ use crate::state::State;
 /// Panels of the shell: the side bars and the launchers of the dock.
 impl WlrLayerShellHandler for State {
     fn shell_state(&mut self) -> &mut WlrLayerShellState {
-        &mut self.layer_shell_state
+        &mut self.protocols.layer_shell_state
     }
 
     /// A panel goes on the screen its client names, else on the one the

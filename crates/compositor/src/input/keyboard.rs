@@ -40,9 +40,9 @@ impl State {
                 }
                 if state.is_locked() {
                     if key_state == KeyState::Released {
-                        let before = state.suppressed_keys.len();
-                        state.suppressed_keys.retain(|key| *key != keycode);
-                        return if state.suppressed_keys.len() != before {
+                        let before = state.keys.suppressed_keys.len();
+                        state.keys.suppressed_keys.retain(|key| *key != keycode);
+                        return if state.keys.suppressed_keys.len() != before {
                             FilterResult::Intercept(None)
                         } else {
                             FilterResult::Forward
@@ -58,7 +58,7 @@ impl State {
                     };
                     return match action_for_locked(press) {
                         Some(action) => {
-                            state.suppressed_keys.push(keycode);
+                            state.keys.suppressed_keys.push(keycode);
                             FilterResult::Intercept(Some(action))
                         }
                         None => FilterResult::Forward,
@@ -75,7 +75,7 @@ impl State {
                         syms: &handle.raw_syms(),
                         modified: handle.modified_sym(),
                     };
-                    state.suppressed_keys.push(keycode);
+                    state.keys.suppressed_keys.push(keycode);
                     return FilterResult::Intercept(match action_for(press) {
                         Some(action @ (Action::SwitchVt(_) | Action::Quit)) => Some(action),
                         _ => None,
@@ -95,7 +95,7 @@ impl State {
                 let is_mod = mod_key.is_key(&handle.raw_syms());
                 let chord_key = chord_key(&handle.raw_syms());
                 if key_state == KeyState::Released {
-                    chord = state.layout_chord.key_released(chord_key);
+                    chord = state.keys.layout_chord.key_released(chord_key);
                     released = Some(keycode);
                     // Alt let go ends the switch; the client saw Alt go
                     // down, it sees it go up.
@@ -104,28 +104,30 @@ impl State {
                     {
                         switch = Some(SwitcherKey::Finish);
                     }
-                    tapped = state.mod_tap.key_released(is_mod);
+                    tapped = state.keys.mod_tap.key_released(is_mod);
                     // The client never saw the press: hide the release too.
-                    let before = state.suppressed_keys.len();
-                    state.suppressed_keys.retain(|key| *key != keycode);
-                    return if state.suppressed_keys.len() != before {
+                    let before = state.keys.suppressed_keys.len();
+                    state.keys.suppressed_keys.retain(|key| *key != keycode);
+                    return if state.keys.suppressed_keys.len() != before {
                         FilterResult::Intercept(None)
                     } else {
                         FilterResult::Forward
                     };
                 }
                 state
+                    .keys
                     .mod_tap
                     .key_pressed(is_mod, mod_key.is_alone(modifiers));
                 state
+                    .keys
                     .layout_chord
                     .key_pressed(chord_key, modifiers.ctrl || modifiers.logo);
                 if state.gesture.is_some() {
                     // Held to show the drop zones in the middle of a drag,
                     // the modifier is not a tap.
-                    state.mod_tap.disturb();
+                    state.keys.mod_tap.disturb();
                     if handle.raw_syms().contains(&Keysym::Escape) && state.can_cancel_gesture() {
-                        state.suppressed_keys.push(keycode);
+                        state.keys.suppressed_keys.push(keycode);
                         cancelled = true;
                         return FilterResult::Intercept(None);
                     }
@@ -146,7 +148,7 @@ impl State {
                     };
                     let passes = has(Keysym::Tab) || syms.iter().all(|sym| sym.is_modifier_key());
                     if switch.is_some() || !passes {
-                        state.suppressed_keys.push(keycode);
+                        state.keys.suppressed_keys.push(keycode);
                         return FilterResult::Intercept(None);
                     }
                 }
@@ -160,14 +162,14 @@ impl State {
                 };
                 match action_for(press) {
                     Some(action) => {
-                        state.suppressed_keys.push(keycode);
+                        state.keys.suppressed_keys.push(keycode);
                         FilterResult::Intercept(Some(action))
                     }
                     None => FilterResult::Forward,
                 }
             },
         );
-        if released.is_some_and(|code| self.key_repeat.is_some_and(|(held, _)| held == code)) {
+        if released.is_some_and(|code| self.keys.key_repeat.is_some_and(|(held, _)| held == code)) {
             self.stop_key_repeat();
         }
         if let Some(Some(action)) = action {
@@ -210,13 +212,13 @@ impl State {
                     TimeoutAction::ToDuration(PACE)
                 });
         match token {
-            Ok(token) => self.key_repeat = Some((keycode, token)),
+            Ok(token) => self.keys.key_repeat = Some((keycode, token)),
             Err(error) => warn!(?error, "no repeat for a held key"),
         }
     }
 
     pub fn stop_key_repeat(&mut self) {
-        if let Some((_, token)) = self.key_repeat.take() {
+        if let Some((_, token)) = self.keys.key_repeat.take() {
             self.loop_handle.remove(token);
         }
     }

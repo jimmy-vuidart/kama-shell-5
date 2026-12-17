@@ -345,7 +345,7 @@ impl State {
 
 impl XWaylandShellHandler for State {
     fn xwayland_shell_state(&mut self) -> &mut XWaylandShellState {
-        &mut self.xwayland_shell_state
+        &mut self.protocols.xwayland_shell_state
     }
 
     /// The X11 window got its surface: it can be drawn, focused and pointed

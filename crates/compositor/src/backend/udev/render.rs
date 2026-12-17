@@ -40,7 +40,8 @@ impl State {
             return empty(true, self.lock_surfaces_to_render());
         }
         self.flush_configures();
-        self.panel_glass
+        self.caches
+            .panel_glass
             .retain(|(surface, _), _| surface.is_alive());
         let any_unanchored = self
             .outputs
@@ -215,22 +216,22 @@ impl State {
                     scale,
                     overlay: &scene.overlay,
                     panel: scene.switcher.as_ref(),
-                    panel_shapes: &mut self.switcher_shapes,
+                    panel_shapes: &mut self.caches.switcher_shapes,
                     panels: &scene.panels,
                     cursor,
                     dnd_icon,
                     wallpapers: &scene.wallpapers,
                     freeze: &scene.freeze,
                     glass: &self.glass,
-                    panel_glass: &mut self.panel_glass,
-                    bar_glass: &mut self.bar_glass,
-                    drop_glass: &mut self.drop_glass,
-                    bar_shadow: &mut self.bar_shadow,
-                    overlay_shapes: &mut self.overlay_shapes,
+                    panel_glass: &mut self.caches.panel_glass,
+                    bar_glass: &mut self.caches.bar_glass,
+                    drop_glass: &mut self.caches.drop_glass,
+                    bar_shadow: &mut self.caches.bar_shadow,
+                    overlay_shapes: &mut self.caches.overlay_shapes,
                     overlay_alpha: scene.overlay_alpha,
                     panel_motion: PanelAnimation {
-                        motions: &mut self.panel_motions,
-                        ghosts: &mut self.panel_ghosts,
+                        motions: &mut self.caches.panel_motions,
+                        ghosts: &mut self.caches.panel_ghosts,
                         pace: self.pace,
                         pointer: scene.pointer,
                         now: scene.now,
