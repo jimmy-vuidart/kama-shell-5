@@ -1,21 +1,27 @@
-//! The switches and the brightness of the control center, through the tools
-//! of each service: `nmcli` (NetworkManager), `bluetoothctl` (BlueZ),
-//! `ddcutil` (the screens, over DDC/CI) or, on a laptop, its backlight
-//! (`backlight.rs`). A tool that is missing leaves its control greyed, and
-//! nothing else changes. On Windows, the subscriptions delegate to
+//! The switches and the brightness of the control center: on Linux,
+//! NetworkManager and BlueZ are watched over the shared system D-Bus (`zbus`,
+//! zero periodic polling or CLI subprocesses), while brightness uses the
+//! laptop backlight (`backlight.rs`, via logind `SetBrightness`) or `ddcutil`
+//! over DDC/CI on a desktop. On Windows, the subscriptions delegate to
 //! `services_win` (WinRT `NetworkInformation` & `Radio`).
 
 #![cfg_attr(windows, allow(dead_code, unused_imports))]
 
+#[cfg(target_os = "linux")]
+use std::collections::HashMap;
 use std::process::Stdio;
 use std::time::Duration;
 
 use iced::Subscription;
 use iced::futures::channel::mpsc::Sender;
+#[cfg(target_os = "linux")]
+use iced::futures::{FutureExt, StreamExt};
 use iced::futures::{SinkExt, Stream};
 use tokio::process::Command;
 use tokio::sync::mpsc::unbounded_channel;
 use tracing::{debug, warn};
+#[cfg(target_os = "linux")]
+use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 use super::backlight::{self, Backlight};
 use super::{Backend, Request, Switch, Update};
@@ -38,6 +44,7 @@ async fn run(program: &str, arguments: &[&str]) -> Option<String> {
 /// The network, from `nmcli networking` and
 /// `nmcli -t -f TYPE,STATE,CONNECTION device`: on or off, and what it is
 /// connected through.
+#[cfg(test)]
 pub fn parse_network(networking: &str, devices: &str) -> Switch {
     let on = networking.trim() == "enabled";
     let connected = devices.lines().filter_map(|line| {
@@ -69,6 +76,7 @@ pub fn parse_network(networking: &str, devices: &str) -> Switch {
 
 /// Bluetooth, from `bluetoothctl show` and `bluetoothctl devices
 /// Connected`: on or off, and the device connected.
+#[cfg(test)]
 pub fn parse_bluetooth(controller: &str, devices: &str) -> Switch {
     let on = controller.lines().any(|line| line.trim() == "Powered: yes");
     // `Device AA:BB:CC:DD:EE:FF Name of the device`.
@@ -120,23 +128,315 @@ pub fn parse_displays(answer: &str) -> Vec<u32> {
     numbers.collect()
 }
 
-async fn network() -> Switch {
-    let networking = run("nmcli", &["networking"]).await;
-    let devices = run("nmcli", &["-t", "-f", "TYPE,STATE,CONNECTION", "device"]).await;
-    match (networking, devices) {
-        (Some(networking), Some(devices)) => parse_network(&networking, &devices),
-        _ => Switch::default(),
+#[cfg(target_os = "linux")]
+const NM_BUS: &str = "org.freedesktop.NetworkManager";
+#[cfg(target_os = "linux")]
+const NM_PATH: &str = "/org/freedesktop/NetworkManager";
+#[cfg(target_os = "linux")]
+const NM_ACTIVE_STATE_ACTIVATED: u32 = 2;
+#[cfg(target_os = "linux")]
+const BLUEZ_BUS: &str = "org.bluez";
+#[cfg(target_os = "linux")]
+const DBUS_DEBOUNCE: Duration = Duration::from_millis(150);
+#[cfg(target_os = "linux")]
+const DBUS_RETRY: Duration = Duration::from_secs(3);
+
+#[cfg(target_os = "linux")]
+fn network_switch(on: bool, active: &[(String, String)]) -> Switch {
+    let mut detail = None;
+    for (kind, name) in active {
+        match kind.as_str() {
+            "802-3-ethernet" => {
+                detail = Some("Ethernet".to_owned());
+                break;
+            }
+            "802-11-wireless" if detail.is_none() => detail = Some(name.clone()),
+            _ => {}
+        }
+    }
+    let fallback = if on { "Déconnecté" } else { "Désactivé" };
+    let detail = detail.filter(|_| on);
+    Switch {
+        on,
+        linked: detail.is_some(),
+        detail: detail.unwrap_or_else(|| fallback.to_owned()),
+        available: true,
     }
 }
 
-async fn bluetooth() -> Switch {
-    let Some(controller) = run("bluetoothctl", &["show"]).await else {
+#[cfg(target_os = "linux")]
+fn bluetooth_switch(available: bool, on: bool, connected_names: &[String]) -> Switch {
+    if !available {
+        return Switch::default();
+    }
+    let detail = match (on, connected_names) {
+        (false, _) => "Désactivé".to_owned(),
+        (true, []) => "Activé".to_owned(),
+        (true, [name]) => name.clone(),
+        (true, names) => format!("{} appareils", names.len()),
+    };
+    Switch {
+        on,
+        linked: on && !connected_names.is_empty(),
+        detail,
+        available: true,
+    }
+}
+
+#[cfg(target_os = "linux")]
+async fn read_network(conn: &zbus::Connection) -> Switch {
+    let Ok(proxy) = zbus::Proxy::new(conn, NM_BUS, NM_PATH, NM_BUS).await else {
         return Switch::default();
     };
-    let devices = run("bluetoothctl", &["devices", "Connected"])
+    let Ok(on) = proxy.get_property::<bool>("NetworkingEnabled").await else {
+        return Switch::default();
+    };
+    let Ok(paths) = proxy
+        .get_property::<Vec<OwnedObjectPath>>("ActiveConnections")
         .await
-        .unwrap_or_default();
-    parse_bluetooth(&controller, &devices)
+    else {
+        return network_switch(on, &[]);
+    };
+    let mut active = Vec::new();
+    for path in paths {
+        let Ok(ac) = zbus::Proxy::new(
+            conn,
+            NM_BUS,
+            path.as_str(),
+            "org.freedesktop.NetworkManager.Connection.Active",
+        )
+        .await
+        else {
+            continue;
+        };
+        let state = ac.get_property::<u32>("State").await.unwrap_or(0);
+        if state != NM_ACTIVE_STATE_ACTIVATED {
+            continue;
+        }
+        let kind = ac.get_property::<String>("Type").await.unwrap_or_default();
+        let id = ac.get_property::<String>("Id").await.unwrap_or_default();
+        active.push((kind, id));
+    }
+    network_switch(on, &active)
+}
+
+#[cfg(target_os = "linux")]
+async fn set_network(conn: &zbus::Connection, on: bool) {
+    let res = conn
+        .call_method(Some(NM_BUS), NM_PATH, Some(NM_BUS), "Enable", &(on,))
+        .await;
+    if let Err(error) = res {
+        warn!(%error, "NetworkManager refused to switch the network");
+    }
+}
+
+#[cfg(target_os = "linux")]
+type ManagedObjects = HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>>;
+
+#[cfg(target_os = "linux")]
+async fn read_bluetooth(conn: &zbus::Connection) -> Switch {
+    let Ok(reply) = conn
+        .call_method(
+            Some(BLUEZ_BUS),
+            "/",
+            Some("org.freedesktop.DBus.ObjectManager"),
+            "GetManagedObjects",
+            &(),
+        )
+        .await
+    else {
+        return Switch::default();
+    };
+    let Ok(objects) = reply.body().deserialize::<ManagedObjects>() else {
+        return Switch::default();
+    };
+    let mut available = false;
+    let mut on = false;
+    let mut connected = Vec::new();
+    for ifaces in objects.values() {
+        if let Some(adapter) = ifaces.get("org.bluez.Adapter1") {
+            available = true;
+            if adapter
+                .get("Powered")
+                .and_then(|v| bool::try_from(v.clone()).ok())
+                .unwrap_or(false)
+            {
+                on = true;
+            }
+        }
+        if let Some(device) = ifaces.get("org.bluez.Device1")
+            && device
+                .get("Connected")
+                .and_then(|v| bool::try_from(v.clone()).ok())
+                .unwrap_or(false)
+        {
+            let name = device
+                .get("Alias")
+                .or_else(|| device.get("Name"))
+                .and_then(|v| String::try_from(v.clone()).ok())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "Appareil".to_owned());
+            connected.push(name);
+        }
+    }
+    connected.sort();
+    bluetooth_switch(available, on, &connected)
+}
+
+#[cfg(target_os = "linux")]
+async fn set_bluetooth(conn: &zbus::Connection, on: bool) {
+    let Ok(reply) = conn
+        .call_method(
+            Some(BLUEZ_BUS),
+            "/",
+            Some("org.freedesktop.DBus.ObjectManager"),
+            "GetManagedObjects",
+            &(),
+        )
+        .await
+    else {
+        warn!("BlueZ unreachable while switching Bluetooth");
+        return;
+    };
+    let Ok(objects) = reply.body().deserialize::<ManagedObjects>() else {
+        return;
+    };
+    let mut found = false;
+    for (path, ifaces) in objects {
+        if !ifaces.contains_key("org.bluez.Adapter1") {
+            continue;
+        }
+        found = true;
+        let res = conn
+            .call_method(
+                Some(BLUEZ_BUS),
+                path.as_str(),
+                Some("org.freedesktop.DBus.Properties"),
+                "Set",
+                &("org.bluez.Adapter1", "Powered", Value::Bool(on)),
+            )
+            .await;
+        if let Err(error) = res {
+            warn!(%error, "BlueZ refused to switch Bluetooth");
+        }
+    }
+    if !found {
+        warn!("no Bluetooth adapter found");
+    }
+}
+
+#[cfg(target_os = "linux")]
+async fn watch_sender(
+    conn: &zbus::Connection,
+    sender: &'static str,
+) -> zbus::Result<zbus::MessageStream> {
+    let rule = zbus::MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .sender(sender)?
+        .build();
+    zbus::MessageStream::for_match_rule(rule, conn, Some(64)).await
+}
+
+#[cfg(target_os = "linux")]
+async fn drain_signal_burst<S, T>(stream: &mut S)
+where
+    S: Stream<Item = T> + Unpin,
+{
+    tokio::time::sleep(DBUS_DEBOUNCE).await;
+    while stream
+        .next()
+        .now_or_never()
+        .is_some_and(|item| item.is_some())
+    {}
+}
+
+#[cfg(target_os = "linux")]
+fn dbus_switch_service<R, RFut, S, SFut, M>(
+    backend: Backend,
+    bus_name: &'static str,
+    read_fn: R,
+    set_fn: S,
+    wrap: M,
+) -> impl Stream<Item = Update>
+where
+    R: Fn(zbus::Connection) -> RFut + Send + 'static,
+    RFut: std::future::Future<Output = Switch> + Send,
+    S: Fn(zbus::Connection, bool) -> SFut + Send + 'static,
+    SFut: std::future::Future<Output = ()> + Send,
+    M: Fn(Switch) -> Update + Send + 'static,
+{
+    iced::stream::channel(8, async move |mut output: Sender<Update>| {
+        let (requests, mut asked) = unbounded_channel::<Request>();
+        let _ = output.send(Update::Link(backend, requests)).await;
+        let mut known = None;
+        loop {
+            let Ok(conn) = super::system_bus().await else {
+                let fallback = Switch::default();
+                if known.as_ref() != Some(&fallback) {
+                    known = Some(fallback.clone());
+                    let _ = output.send(wrap(fallback)).await;
+                }
+                tokio::select! {
+                    req = asked.recv() => if req.is_none() { return; },
+                    () = tokio::time::sleep(DBUS_RETRY) => {}
+                }
+                continue;
+            };
+            let Ok(mut signals) = watch_sender(&conn, bus_name).await else {
+                super::reset_system_bus().await;
+                tokio::time::sleep(DBUS_RETRY).await;
+                continue;
+            };
+            let Ok(dbus) = zbus::fdo::DBusProxy::new(&conn).await else {
+                super::reset_system_bus().await;
+                tokio::time::sleep(DBUS_RETRY).await;
+                continue;
+            };
+            let Ok(mut owners) = dbus
+                .receive_name_owner_changed_with_args(&[(0, bus_name)])
+                .await
+            else {
+                super::reset_system_bus().await;
+                tokio::time::sleep(DBUS_RETRY).await;
+                continue;
+            };
+            loop {
+                let now = read_fn(conn.clone()).await;
+                if known.as_ref() != Some(&now) {
+                    known = Some(now.clone());
+                    if output.send(wrap(now)).await.is_err() {
+                        return;
+                    }
+                }
+                tokio::select! {
+                    request = asked.recv() => match (backend, request) {
+                        (Backend::Network, Some(Request::Network(on)))
+                        | (Backend::Bluetooth, Some(Request::Bluetooth(on))) => {
+                            set_fn(conn.clone(), on).await;
+                            drain_signal_burst(&mut signals).await;
+                        }
+                        (_, Some(_)) => {}
+                        (_, None) => return,
+                    },
+                    sig = signals.next() => {
+                        if sig.is_none() {
+                            super::reset_system_bus().await;
+                            break;
+                        }
+                        drain_signal_burst(&mut signals).await;
+                    }
+                    owner = owners.next() => {
+                        if owner.is_none() {
+                            super::reset_system_bus().await;
+                            break;
+                        }
+                        drain_signal_burst(&mut owners).await;
+                    }
+                }
+            }
+            tokio::time::sleep(DBUS_RETRY).await;
+        }
+    })
 }
 
 #[cfg(windows)]
@@ -144,39 +444,16 @@ pub fn network_subscription() -> Subscription<Update> {
     super::services_win::network_subscription()
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 pub fn network_subscription() -> Subscription<Update> {
-    Subscription::run(network_service)
-}
-
-fn network_service() -> impl Stream<Item = Update> {
-    iced::stream::channel(8, async move |mut output: Sender<Update>| {
-        let (requests, mut asked) = unbounded_channel::<Request>();
-        let _ = output.send(Update::Link(Backend::Network, requests)).await;
-        let mut known = None;
-        loop {
-            let now = network().await;
-            if known.as_ref() != Some(&now) {
-                known = Some(now.clone());
-                let _ = output.send(Update::Network(now)).await;
-            }
-            // Asked to switch, or time to look again.
-            let wait = tokio::time::sleep(Duration::from_secs(5));
-            tokio::select! {
-                request = asked.recv() => match request {
-                    Some(Request::Network(on)) => {
-                        let state = if on { "on" } else { "off" };
-                        if run("nmcli", &["networking", state]).await.is_none() {
-                            warn!("NetworkManager refused to switch the network");
-                        }
-                        tokio::time::sleep(Duration::from_millis(600)).await;
-                    }
-                    Some(_) => {}
-                    None => return,
-                },
-                () = wait => {}
-            }
-        }
+    Subscription::run(|| {
+        dbus_switch_service(
+            Backend::Network,
+            NM_BUS,
+            |conn| async move { read_network(&conn).await },
+            |conn, on| async move { set_network(&conn, on).await },
+            Update::Network,
+        )
     })
 }
 
@@ -185,40 +462,16 @@ pub fn bluetooth_subscription() -> Subscription<Update> {
     super::services_win::bluetooth_subscription()
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 pub fn bluetooth_subscription() -> Subscription<Update> {
-    Subscription::run(bluetooth_service)
-}
-
-fn bluetooth_service() -> impl Stream<Item = Update> {
-    iced::stream::channel(8, async move |mut output: Sender<Update>| {
-        let (requests, mut asked) = unbounded_channel::<Request>();
-        let _ = output
-            .send(Update::Link(Backend::Bluetooth, requests))
-            .await;
-        let mut known = None;
-        loop {
-            let now = bluetooth().await;
-            if known.as_ref() != Some(&now) {
-                known = Some(now.clone());
-                let _ = output.send(Update::Bluetooth(now)).await;
-            }
-            let wait = tokio::time::sleep(Duration::from_secs(5));
-            tokio::select! {
-                request = asked.recv() => match request {
-                    Some(Request::Bluetooth(on)) => {
-                        let state = if on { "on" } else { "off" };
-                        if run("bluetoothctl", &["power", state]).await.is_none() {
-                            warn!("BlueZ refused to switch Bluetooth");
-                        }
-                        tokio::time::sleep(Duration::from_millis(600)).await;
-                    }
-                    Some(_) => {}
-                    None => return,
-                },
-                () = wait => {}
-            }
-        }
+    Subscription::run(|| {
+        dbus_switch_service(
+            Backend::Bluetooth,
+            BLUEZ_BUS,
+            |conn| async move { read_bluetooth(&conn).await },
+            |conn, on| async move { set_bluetooth(&conn, on).await },
+            Update::Bluetooth,
+        )
     })
 }
 
@@ -437,5 +690,29 @@ mod tests {
 
         assert_eq!(parse_displays(answer), [1, 2]);
         assert!(parse_displays("").is_empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn dbus_switch_helpers_match_priority_rules() {
+        let wifi = vec![("802-11-wireless".to_owned(), "Freebox".to_owned())];
+        assert_eq!(network_switch(true, &wifi).detail, "Freebox");
+        let both = vec![
+            ("802-11-wireless".to_owned(), "Freebox".to_owned()),
+            ("802-3-ethernet".to_owned(), "eth0".to_owned()),
+        ];
+        assert_eq!(network_switch(true, &both).detail, "Ethernet");
+        assert_eq!(network_switch(false, &both).detail, "Désactivé");
+
+        assert!(!bluetooth_switch(false, false, &[]).available);
+        assert_eq!(bluetooth_switch(true, true, &[]).detail, "Activé");
+        assert_eq!(
+            bluetooth_switch(true, true, &["Casque".to_owned()]).detail,
+            "Casque"
+        );
+        assert_eq!(
+            bluetooth_switch(true, true, &["A".to_owned(), "B".to_owned()]).detail,
+            "2 appareils"
+        );
     }
 }

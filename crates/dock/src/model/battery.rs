@@ -44,6 +44,7 @@ pub fn pick(devices: &str) -> Option<&str> {
 }
 
 /// The battery in the answer of `upower -i <device>`, read with `LC_ALL=C`.
+#[cfg(test)]
 pub fn parse(answer: &str) -> Option<Battery> {
     let field = |name: &str| {
         answer.lines().find_map(|line| {
@@ -79,6 +80,7 @@ pub fn parse(answer: &str) -> Option<Battery> {
 }
 
 /// `3.2 hours`, `45.0 minutes`, `1.1 days`.
+#[cfg(test)]
 fn duration(text: &str) -> Option<Duration> {
     let mut words = text.split_whitespace();
     let amount: f64 = words.next()?.replace(',', ".").parse().ok()?;

@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
+#[cfg(not(target_os = "linux"))]
 use tokio::process::Command;
 use tracing::warn;
 
@@ -82,7 +83,33 @@ impl Backlight {
         level(current, self.max)
     }
 
-    /// Sets the brightness, from 0 to 1, through logind.
+    /// Sets the brightness, from 0 to 1, through logind over D-Bus (no `busctl` subprocess).
+    #[cfg(target_os = "linux")]
+    pub async fn set(&self, wanted: f32) {
+        let raw = value(wanted, self.max);
+        let conn = match super::system_bus().await {
+            Ok(conn) => conn,
+            Err(error) => {
+                warn!(%error, "cannot reach the system bus: the brightness stays as it is");
+                return;
+            }
+        };
+        let res = conn
+            .call_method(
+                Some("org.freedesktop.login1"),
+                "/org/freedesktop/login1/session/auto",
+                Some("org.freedesktop.login1.Session"),
+                "SetBrightness",
+                &("backlight", self.name.as_str(), raw),
+            )
+            .await;
+        if let Err(error) = res {
+            warn!(%error, device = self.name, "logind refused the brightness");
+        }
+    }
+
+    /// Sets the brightness, from 0 to 1, through logind (`busctl` fallback outside Linux).
+    #[cfg(not(target_os = "linux"))]
     pub async fn set(&self, wanted: f32) {
         let value = value(wanted, self.max).to_string();
         let status = Command::new("busctl")

@@ -27,6 +27,27 @@ pub mod xembed;
 
 use tokio::sync::mpsc::UnboundedSender;
 
+#[cfg(target_os = "linux")]
+static SYSTEM_BUS: tokio::sync::Mutex<Option<zbus::Connection>> =
+    tokio::sync::Mutex::const_new(None);
+
+/// Shared D-Bus system bus connection reused by NetworkManager, BlueZ, UPower and logind.
+#[cfg(target_os = "linux")]
+pub(super) async fn system_bus() -> zbus::Result<zbus::Connection> {
+    let mut slot = SYSTEM_BUS.lock().await;
+    if let Some(conn) = slot.as_ref() {
+        return Ok(conn.clone());
+    }
+    let conn = zbus::Connection::system().await?;
+    *slot = Some(conn.clone());
+    Ok(conn)
+}
+
+#[cfg(target_os = "linux")]
+pub(super) async fn reset_system_bus() {
+    *SYSTEM_BUS.lock().await = None;
+}
+
 use crate::model::mixer::Stream;
 use crate::model::notify::Notice;
 use crate::model::tray::TrayItem;

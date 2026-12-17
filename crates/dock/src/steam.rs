@@ -190,6 +190,18 @@ pub fn load() -> Vec<Game> {
     sorted(games)
 }
 
+/// `steamapps` directories across all known Steam libraries (for `inotify`).
+#[cfg(target_os = "linux")]
+pub fn watch_directories() -> Vec<PathBuf> {
+    let Some(root) = steam_root() else {
+        return Vec::new();
+    };
+    libraries(&root)
+        .into_iter()
+        .map(|library| library.join("steamapps"))
+        .collect()
+}
+
 /// Which titles are installed, summed up: it changes when one is installed
 /// or removed, not while Steam rewrites their manifests (it does during a
 /// download).
