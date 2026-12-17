@@ -26,7 +26,8 @@ Relu et réconcilié contre le code lors de l'audit technique complet ([`../audi
 | `#21` | partiel | `ureq::Agent` partagé en `LazyLock` pour `tasks` et `foundry` (`c13f192`). Les recalculs dans `view()` et le polling hors visibilité/en jeu restent ouverts. |
 | `#22` | **réglé** | `settings` ne relit `config.toml` sur `Event::State` que si thème ou accent changent, garde les sinks `pactl` pré-parsés et charge `DefaultApps::load()` en `spawn_blocking` (`a866422`). |
 | `#26` | partiel | `focused()` hoisté et `Shell::sync` indexé OK ; `Desk::arrangement()` reste super-linéaire et `State::manage()` l'appelle toujours 2–3×. |
-| `#28` | partiel | `xdg_activation` appelle désormais `retain_tokens()` (`c13f192`) et `Glyph::handle()` est mis en cache dans un `OnceLock` (`a866422`). Restent : zombies (ticket 10), `actions.len()`/`Icon::Pixels` 512×512, `fit_bars()`. |
+| `#27` | partiel | `dock/backend/tray.rs` réutilise la connexion `zbus` pour `context_menu` (`7958b5e`). Restent `volumes.json`, X11 primary roundtrip, `CursorImages`, VDF et `read_dir` tray. |
+| `#28` | partiel | `xdg_activation` appelle `retain_tokens()` (`c13f192`), `Glyph::handle()` est caché dans un `OnceLock` (`a866422`), et `Icon::Pixels` est redimensionné à 64×64 avec `actions`/`Icon::Named`/`File` bornés (`7958b5e`). Restent : zombies (ticket 10) et `fit_bars()`. |
 | `#31` | partiel | Correction : `Painter::fitted` **est** borné à 512 entrées ; seuls `SwashCache` et `IconCache` restent sans borne. |
 | `#32` | **réglé** | `default-features = false` sur `iced_layershell` dans `dock`, `login` et `polkit` (`a866422`) supprime effectivement `mundy`, `async-io` et le blocage 200 ms au démarrage (et `coquille-login-core` les retire aussi de `settings`). `polkit` continue de lire `theme`/`accent` sur `Event::State` (coût négligeable). |
 | `#34` | partiel | `LineBuffer::push` passe en traitement sans `drain` répété avec `shrink_to(8192)` (`c13f192`). |

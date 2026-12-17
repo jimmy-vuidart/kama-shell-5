@@ -19,6 +19,7 @@ jamais réutilisés : le suivant est le 40.
 | N° | Ticket | Nature |
 |---|---|---|
 | 01 | [Une image vide bloque l'écran pendant une période](01-cadence-image-vide.md) | performance |
+| 07 | [Le mixeur meurt si PipeWire redémarre](07-mixeur-reconnexion.md) *(à vérifier en imbriqué/session)* | robustesse |
 | 11 | [Les voyants du clavier ne s'allument pas](11-voyants-clavier.md) | bug |
 | 12 | [Aucun périphérique d'entrée n'est réglé](12-reglages-libinput.md) | évolution |
 | 34 | [Agent polkit : à essayer depuis l'écran de connexion](34-agent-polkit.md) | vérification |
@@ -47,7 +48,6 @@ quotidien (bilan du 26 octobre 2026 ; 03, 22, 23 et 35 sont faits le
 |---|---|---|---|
 | 05 | [`apply_arrangement` retouche toutes les fenêtres](05-apply-arrangement.md) | dette, performance | imbriqué |
 | 06 | [Plusieurs tests de survol par événement souris](06-tests-de-survol.md) | performance | imbriqué |
-| 07 | [Le mixeur meurt si PipeWire redémarre](07-mixeur-reconnexion.md) | robustesse | imbriqué |
 | 10 | [Les programmes lancés par le compositeur restent en zombies](10-processus-zombies.md) | fuite | imbriqué |
 
 ## Priorité faible
@@ -75,8 +75,8 @@ quotidien (bilan du 26 octobre 2026 ; 03, 22, 23 et 35 sont faits le
 
 ## Ordre conseillé
 
-1. **Vérifications matériel** des tickets déjà faits (**01, 03, 11, 12, 22, 23, 34, 35, 39**) et essai sur le portable (**30**).
+1. **Vérifications matériel/session** des tickets déjà faits (**01, 03, 07, 11, 12, 22, 23, 34, 35, 39**) et essai sur le portable (**30**).
 2. **04** et **33** (partage d'écran, étape 5 de la phase 5) : les deux plus gros manques de la session quotidienne, avec **02** (fenêtres cachées).
-3. **07** et **10** : courts, sans dépendance.
-4. **05**, **06** et **20** : propreté et testabilité du compositeur (voir aussi `docs/audit-technique.md`, lots 2 à 4).
+3. **10** : court, sans dépendance.
+4. **05**, **06** et **20** : propreté et testabilité du compositeur (voir aussi `audit-technique.md`, lots 3 et 4).
 5. Le reste selon l'envie ; **26 à 29** attendent une décision de Jimmy (touche, geste, indices).

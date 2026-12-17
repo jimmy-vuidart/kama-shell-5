@@ -1,10 +1,10 @@
 # 07 — Le mixeur meurt si PipeWire redémarre
 
 - **Priorité :** moyenne
-- **Nature :** robustesse
+- **Nature :** robustesse (corrigé, à vérifier)
 - **Zone :** `crates/dock/src/backend/audio.rs`
 - **Se vérifie :** en imbriqué
-- **Certitude :** lu dans le code
+- **Certitude :** implémenté (`7958b5e`), en attente d'un essai de redémarrage PipeWire
 
 ## Constat
 
@@ -28,6 +28,10 @@ doit survivre à la reconnexion, sinon le dock garde un émetteur mort.
 
 L'absence de `pactl` (`audio.rs:209`) reste un abandon définitif : l'outil
 n'apparaîtra pas en cours de session.
+
+## État
+
+Implémenté dans `7958b5e` (`crates/dock/src/backend/audio.rs`) : boucle `'connect` autour de `pactl subscribe` conservant le canal `requests`, attente 1 s tout en continuant de traiter les commandes, récolte des `parec` arrêtés, abandon définitif uniquement sur `ErrorKind::NotFound`, et journalisation unique de la coupure puis de la reprise. Reste à valider avec un vrai redémarrage PipeWire.
 
 ## Terminé quand
 
