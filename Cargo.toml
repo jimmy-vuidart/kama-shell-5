@@ -61,6 +61,9 @@ unsafe_code = "deny"
 [profile.release]
 # Line numbers in the backtrace of a real-world crash...
 debug = "line-tables-only"
+# Cross-crate inlining and dead-code elimination (~-7% raw size, ~20s incremental
+# link on coquille-dock); `strip` stays unset so `line-tables-only` stays usable.
+lto = "thin"
 
 # ...but only for this workspace: for every dependency they would triple the
 # size of the binary.

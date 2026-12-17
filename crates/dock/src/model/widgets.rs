@@ -142,6 +142,14 @@ pub struct GameNotes {
 }
 
 impl GameNotes {
+    /// Fills in persisted notes that have not already been edited locally
+    /// (used when `game_notes.json` finishes loading after startup).
+    pub fn merge_missing(&mut self, saved: Self) {
+        for (key, note) in saved.notes {
+            self.notes.entry(key).or_insert(note);
+        }
+    }
+
     pub fn load(state_dir: &Path) -> Self {
         let path = state_dir.join("game_notes.json");
         let Ok(content) = std::fs::read_to_string(path) else {

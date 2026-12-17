@@ -187,6 +187,18 @@ pub enum Toggle {
     NightLight,
 }
 
+/// Catalog, Steam library, playtimes, and persisted dock state read off the UI
+/// thread during startup so bars and `coquille-home` open without waiting on disk.
+#[derive(Debug, Clone)]
+pub struct StartupData {
+    installed: u64,
+    catalog: Catalog,
+    games: Vec<Game>,
+    playtimes: HashMap<u64, u32>,
+    game_notes: GameNotes,
+    volumes: Volumes,
+}
+
 #[cfg_attr(target_os = "linux", to_layer_message(multi))]
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -195,6 +207,7 @@ pub enum Message {
     Compositor(compositor::Update),
     Backend(backend::Update),
     IconsLoaded(Icons),
+    StartupLoaded(Box<StartupData>),
     /// The applications and the games read again, and the summary of what
     /// was installed they were read for.
     Installed(u64, Catalog, Vec<Game>),
@@ -363,6 +376,10 @@ pub struct Dock {
     started_games_cache: RefCell<Option<(i64, Rc<Vec<StartedGame>>)>>,
     /// What was installed when `catalog` and `games` were read, summed up.
     installed: u64,
+    /// Whether the initial asynchronous [`StartupData`] load has completed.
+    startup_loaded: bool,
+    /// Fingerprint emitted by the watcher before [`Self::startup_loaded`].
+    pending_installed: Option<u64>,
     pub icons: Icons,
     /// What the icons last asked for were chosen from.
     icon_style: IconStyle,
@@ -434,11 +451,12 @@ pub struct Dock {
 
 impl Dock {
     pub fn new(options: Options) -> (Self, Task<Message>) {
-        // Taken first: what is installed meanwhile is read again later.
-        let installed = backend::installed::fingerprint();
-        let catalog = Catalog::load();
-        let games = steam::load();
-        let playtimes = steam::load_playtimes();
+        // Start with an empty catalog/library so layer surfaces open right away;
+        // `.desktop` entries, Steam manifests, `localconfig.vdf`, notes, and
+        // saved volumes are loaded asynchronously in `load_startup`.
+        let catalog = Catalog::default();
+        let games = Vec::new();
+        let playtimes = HashMap::new();
         let mut config = read_config(&options.config, &catalog, &games);
         let real_compositor = options.is_real(Backend::Compositor);
         let legacy_tokens = coquille_ui::secrets::Tokens {
@@ -450,8 +468,7 @@ impl Dock {
             config.tasks_token = None;
             config.foundry_token = None;
         }
-        let game_notes = GameNotes::load(&options.state_dir);
-        let mut widgets = WidgetsState::mock_default(game_notes);
+        let mut widgets = WidgetsState::mock_default(GameNotes::default());
         if real_compositor {
             widgets.daily_tasks.clear();
             widgets.daily_tasks_status = if legacy_tokens.tasks.is_some() {
@@ -466,9 +483,9 @@ impl Dock {
                 ProjectTasksStatus::MissingToken
             };
         }
-        let apps = launcher_apps(&catalog);
-        let apps_folded = launcher::fold_apps(&apps);
-        let games_by_id = index_games(&games);
+        let apps = Vec::new();
+        let apps_folded = Vec::new();
+        let games_by_id = HashMap::new();
         let theme = config.theme.unwrap_or_default();
         let icon_style = icons::style(theme, config.accent.as_deref().unwrap_or_default());
         let simulated = |backend| !options.is_real(backend);
@@ -479,7 +496,8 @@ impl Dock {
         } else {
             Snapshot::default()
         };
-        let volumes = Volumes::load(&options.state_dir.join("volumes.json"));
+        let volumes = Volumes::default();
+        let state_dir = options.state_dir.clone();
 
         let mut dock = Self {
             audio: if simulated(Backend::Audio) {
@@ -535,7 +553,9 @@ impl Dock {
             games_by_id,
             identities: RefCell::new(HashMap::new()),
             started_games_cache: RefCell::new(None),
-            installed,
+            installed: 0,
+            startup_loaded: false,
+            pending_installed: None,
             icons: Icons::default(),
             icon_style,
             snapshot,
@@ -572,7 +592,22 @@ impl Dock {
             last_foundry_fetch: None,
             ticks: 0,
         };
-        let mut tasks = vec![dock.load_icons(), dock.show_bars(), dock.sync_homes()];
+        let startup = Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || load_startup(state_dir))
+                    .await
+                    .unwrap_or_else(|_| StartupData {
+                        installed: 0,
+                        catalog: Catalog::default(),
+                        games: Vec::new(),
+                        playtimes: HashMap::new(),
+                        game_notes: GameNotes::default(),
+                        volumes: Volumes::default(),
+                    })
+            },
+            |data| Message::StartupLoaded(Box::new(data)),
+        );
+        let mut tasks = vec![dock.show_bars(), dock.sync_homes(), startup];
         if real_compositor {
             tasks.push(dock.load_tokens(legacy_tokens));
         }
@@ -1339,6 +1374,10 @@ impl Dock {
     /// The configuration file changed (the settings screen wrote it): the
     /// bars follow what it now says of each screen.
     fn reload_config(&mut self) -> Task<Message> {
+        self.apply_config(true)
+    }
+
+    fn apply_config(&mut self, refresh_tokens: bool) -> Task<Message> {
         let mut config = read_config(&self.options.config, &self.catalog, &self.games);
         let real_compositor = self.options.is_real(Backend::Compositor);
         let legacy = coquille_ui::secrets::Tokens {
@@ -1349,7 +1388,7 @@ impl Dock {
         // refresh returns so unrelated edits never flicker cards to MissingToken.
         config.tasks_token = self.config.tasks_token.clone();
         config.foundry_token = self.config.foundry_token.clone();
-        let token_task = real_compositor.then(|| self.load_tokens(legacy));
+        let token_task = (refresh_tokens && real_compositor).then(|| self.load_tokens(legacy));
         if config == self.config {
             return token_task.unwrap_or_else(Task::none);
         }
@@ -1510,6 +1549,10 @@ impl Dock {
     /// Something was installed or removed: the applications and the games
     /// are read again, off the interface.
     fn read_installed(&mut self, installed: u64) -> Task<Message> {
+        if !self.startup_loaded {
+            self.pending_installed = Some(installed);
+            return Task::none();
+        }
         if installed == self.installed {
             return Task::none();
         }
@@ -1525,6 +1568,63 @@ impl Dock {
                 Err(_) => Message::Installed(installed, Catalog::default(), Vec::new()),
             },
         )
+    }
+
+    /// Applies the initial asynchronous load of desktop entries, Steam library,
+    /// playtimes, notes, and saved volumes.
+    fn apply_startup(&mut self, data: StartupData) -> Task<Message> {
+        self.startup_loaded = true;
+        self.installed = data.installed;
+        self.playtimes = data.playtimes;
+        self.widgets.game_notes.merge_missing(data.game_notes);
+        self.set_installed(data.catalog, data.games);
+        let restored: Vec<_> = self
+            .audio
+            .streams
+            .iter()
+            .filter_map(|stream| {
+                let key = self.identify(&stream.app).key;
+                (!self.volumes.contains(&key))
+                    .then(|| data.volumes.restore(&key, stream))
+                    .flatten()
+                    .map(|saved| (stream.id, saved))
+            })
+            .collect();
+        self.volumes.merge_missing(data.volumes);
+        for (id, saved) in restored {
+            self.request(Request::StreamVolume(vec![id], saved.volume));
+            self.request(Request::StreamMute(vec![id], saved.muted));
+        }
+        info!(
+            applications = self.catalog.apps().len(),
+            games = self.games.len(),
+            "startup catalog and Steam library loaded"
+        );
+        self.clamp_launcher_pages();
+        // Re-deduplicate favorites against the full catalog/Steam library without
+        // hitting the keyring a second time.
+        let mut tasks = vec![self.apply_config(false)];
+        self.rebuild_entries();
+        tasks.push(self.fit_bars());
+        tasks.push(self.load_icons());
+        if let Some(pending) = self.pending_installed.take() {
+            tasks.push(self.read_installed(pending));
+        }
+        Task::batch(tasks)
+    }
+
+    fn clamp_launcher_pages(&mut self) {
+        if let Some(open) = &self.launcher {
+            let page = self.clamped_page(open.screen, &open.query, open.page, open.surface);
+            if let Some(open) = &mut self.launcher {
+                open.page = page;
+            }
+        }
+        for index in 0..self.homes.len() {
+            let home = &self.homes[index];
+            let page = self.clamped_page(home.screen, &home.query, home.page, home.surface);
+            self.homes[index].page = page;
+        }
     }
 
     /// The applications and the games, as they are now: the launchers list
@@ -1549,19 +1649,9 @@ impl Dock {
             "installed applications read again"
         );
         // The grids lost or gained pages: none shows past its last one.
-        if let Some(open) = &self.launcher {
-            let page = self.clamped_page(open.screen, &open.query, open.page, open.surface);
-            if let Some(open) = &mut self.launcher {
-                open.page = page;
-            }
-        }
-        for index in 0..self.homes.len() {
-            let home = &self.homes[index];
-            let page = self.clamped_page(home.screen, &home.query, home.page, home.surface);
-            self.homes[index].page = page;
-        }
+        self.clamp_launcher_pages();
         // The favorites are told apart by application: read them again.
-        let mut tasks = vec![self.reload_config()];
+        let mut tasks = vec![self.apply_config(false)];
         self.rebuild_entries();
         tasks.push(self.load_icons());
         Task::batch(tasks)
@@ -2161,6 +2251,7 @@ impl Dock {
             }
             Message::Compositor(update) => self.compositor(update),
             Message::Backend(update) => self.backend(update),
+            Message::StartupLoaded(data) => self.apply_startup(*data),
             Message::Installed(installed, catalog, games) => {
                 self.installed_read(installed, catalog, games)
             }
@@ -3521,6 +3612,24 @@ fn user_name() -> String {
             (name == login && !full.is_empty()).then(|| full.to_owned())
         });
         full.unwrap_or(login)
+    }
+}
+
+fn load_startup(state_dir: PathBuf) -> StartupData {
+    // Taken first: what is installed meanwhile is read again later.
+    let installed = backend::installed::fingerprint();
+    let catalog = Catalog::load();
+    let games = steam::load();
+    let playtimes = steam::load_playtimes();
+    let game_notes = GameNotes::load(&state_dir);
+    let volumes = Volumes::load(&state_dir.join("volumes.json"));
+    StartupData {
+        installed,
+        catalog,
+        games,
+        playtimes,
+        game_notes,
+        volumes,
     }
 }
 

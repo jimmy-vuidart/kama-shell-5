@@ -110,6 +110,18 @@ pub struct Volumes {
 }
 
 impl Volumes {
+    pub fn contains(&self, key: &str) -> bool {
+        self.apps.contains_key(key)
+    }
+
+    /// Fills in saved volumes that have not already been modified locally
+    /// (used when the persisted file finishes loading after startup).
+    pub fn merge_missing(&mut self, saved: Self) {
+        for (key, entry) in saved.apps {
+            self.apps.entry(key).or_insert(entry);
+        }
+    }
+
     /// Notes the volume the user gave an application. Returns whether that
     /// is news, to save only then.
     pub fn remember(&mut self, key: &str, volume: f32, muted: bool) -> bool {
