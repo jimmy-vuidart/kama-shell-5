@@ -1,5 +1,17 @@
 //! Painting title bars and the window switcher to pixels, with tiny-skia
-//! for shapes and cosmic-text for text.
+//! for shapes and cosmic-text for text. The switcher, the drag badge, the
+//! splash letters and the drawing primitives have their own modules.
+
+mod badge;
+mod letters;
+mod shapes;
+mod switcher_tiles;
+
+pub use letters::Letter;
+use shapes::{
+    blend, button_icon, canvas, fill, metal_edge, outline, rounded_rect, stroke, titlebar_rim,
+};
+pub use switcher_tiles::{SWITCHER_TILE_RADIUS, SwitcherSpec, SwitcherTile, switcher_selection};
 
 use coquille_model::{Rect, Scale, Size};
 use coquille_theme::UiFont;
@@ -18,13 +30,19 @@ use super::switcher::{self, SwitcherLayout};
 use crate::theme::{Rgba, Theme, ThemeKind};
 
 const FONT_SIZE: f32 = 13.0;
+
 const LINE_HEIGHT: f32 = 18.0;
+
 /// Space between the title and the subtitle.
 const SUBTITLE_GAP: f32 = 10.0;
+
 /// A subtitle squeezed below this width is not worth showing.
 const SUBTITLE_MIN_WIDTH: f32 = 24.0;
+
 const BADGE_RADIUS: f32 = 5.0;
+
 const ICON_STROKE: f32 = 1.4;
+
 /// Width of the accent ring around the chosen tile of the switcher.
 const RING_WIDTH: f32 = 2.0;
 
@@ -46,57 +64,6 @@ pub struct TitlebarSpec {
     pub corner_radius: i32,
     /// The scale of its screen: painted that many times larger.
     pub scale: Scale,
-}
-
-/// Everything the look of the window switcher depends on: repaint only when
-/// it changes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SwitcherSpec {
-    /// The windows, in the order they were used, the latest first. The one
-    /// chosen is not painted: its highlight is drawn by the GPU over the
-    /// background ([`switcher_selection`]), so that Tab repaints nothing.
-    pub tiles: Vec<SwitcherTile>,
-    /// How wide the screen it shows on is: its rows are no wider.
-    pub screen_width: i32,
-    pub theme: ThemeKind,
-    pub accent: Rgba,
-    pub font: UiFont,
-    /// The scale of its screen: painted that many times larger.
-    pub scale: Scale,
-}
-
-/// One window of the switcher.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SwitcherTile {
-    /// The name of its application.
-    pub label: String,
-    /// The title of the window.
-    pub title: String,
-    pub icon: Option<String>,
-    pub badge: [u8; 3],
-    /// Hidden by the user: shown dimmed, the switch brings it back.
-    pub minimized: bool,
-}
-
-/// The switcher painted to pixels, with its logical size: its background,
-/// and what goes over the highlight of the chosen window (icons, names).
-pub struct PaintedSwitcher {
-    pub background: Pixmap,
-    pub foreground: Pixmap,
-    pub size: Size,
-}
-
-/// The corners of a tile of the switcher.
-pub const SWITCHER_TILE_RADIUS: i32 = 10;
-
-/// The highlight of the chosen tile `cell` (switcher coordinates): a tint of
-/// the accent and a ring of it, drawn between the background and the
-/// foreground, as they were painted before.
-pub fn switcher_selection(cell: Rect, accent: Rgba) -> [(Rect, Rgba, i32); 2] {
-    [
-        (cell, accent.with_alpha(40), 0),
-        (cell, accent, RING_WIDTH as i32),
-    ]
 }
 
 pub struct Painter {
@@ -272,158 +239,6 @@ impl Painter {
         }
     }
 
-    /// Paints the window switcher: a panel of glass with one tile per
-    /// window, the chosen one ringed with the accent. `None` without window.
-    pub fn switcher(&mut self, spec: &SwitcherSpec) -> Option<PaintedSwitcher> {
-        const RADIUS: f32 = 14.0;
-        if spec.tiles.is_empty() {
-            return None;
-        }
-        let theme = Theme::new(spec.theme).with_accent(spec.accent);
-        self.icons.follow(spec.theme, spec.accent);
-        let layout = SwitcherLayout::new(spec.tiles.len(), spec.screen_width);
-        let s = spec.scale.get() as f32;
-        let mut background = canvas(layout.size, spec.scale)?;
-        let mut pixmap = canvas(layout.size, spec.scale)?;
-
-        let (w, h) = (layout.size.w as f32, layout.size.h as f32);
-        if let Some(bg) = rounded_rect(0.0, 0.0, w, h, [RADIUS; 4]) {
-            fill(&mut background, &bg, theme.glass_strong, s);
-        }
-        if let Some(rim) = rounded_rect(0.5, 0.5, w - 1.0, h - 1.0, [RADIUS - 0.5; 4]) {
-            outline(&mut background, &rim, theme.rim, 1.0, s);
-        }
-        if let Some(metal) = &theme.metal {
-            metal_edge(
-                &mut background,
-                metal,
-                RADIUS,
-                0.0,
-                w - 2.0 * RADIUS,
-                2.0,
-                1.0,
-                s,
-            );
-        }
-        for (tile, cell) in spec.tiles.iter().zip(&layout.tiles) {
-            let icon = Rect::new(
-                cell.x + (cell.w - switcher::ICON_SIZE) / 2,
-                cell.y + switcher::ICON_TOP,
-                switcher::ICON_SIZE,
-                switcher::ICON_SIZE,
-            );
-            let opacity = if tile.minimized { 0.45 } else { 1.0 };
-            let (icon_name, badge) = (tile.icon.as_deref(), tile.badge);
-            self.app_mark(&mut pixmap, icon_name, badge, icon, 12.0, opacity, s);
-
-            let (name_color, title_color) = if tile.minimized {
-                (theme.disabled, theme.disabled)
-            } else {
-                (theme.text, theme.text_muted)
-            };
-            let lines = [
-                (
-                    &tile.label,
-                    switcher::NAME_TOP,
-                    Weight::SEMIBOLD,
-                    name_color,
-                ),
-                (
-                    &tile.title,
-                    switcher::TITLE_TOP,
-                    Weight::NORMAL,
-                    title_color,
-                ),
-            ];
-            for (line, top, weight, color) in lines {
-                let room = (cell.w - 2 * switcher::TEXT_INSET) as f32;
-                let (line, width) = self.fitted(line, weight, room);
-                let width = width.min(room);
-                let left = cell.x as f32 + (cell.w as f32 - width) / 2.0;
-                let area = Rect::new(cell.x, cell.y + top, cell.w, LINE_HEIGHT as i32);
-                self.text(&mut pixmap, &line, left, room, area, weight, color, s);
-            }
-        }
-        Some(PaintedSwitcher {
-            background,
-            foreground: pixmap,
-            size: layout.size,
-        })
-    }
-
-    /// Paints a floating drag-and-drop badge shown next to the pointer while
-    /// dragging files across applications.
-    pub fn drag_badge(
-        &mut self,
-        title: &str,
-        subtitle: &str,
-        is_dir: bool,
-        theme: &Theme,
-        scale: Scale,
-    ) -> Option<(Pixmap, Size)> {
-        const MIN_W: f32 = 156.0;
-        const MAX_W: f32 = 280.0;
-        const HEIGHT: f32 = 44.0;
-        const PAD_X: f32 = 12.0;
-        const ICON_SIZE: f32 = 16.0;
-        const ICON_GAP: f32 = 10.0;
-        const RADIUS: f32 = 10.0;
-
-        let max_text_room = MAX_W - PAD_X * 2.0 - ICON_SIZE - ICON_GAP;
-        let (title_text, title_w) = self.fitted(title, Weight::SEMIBOLD, max_text_room);
-        let (sub_text, sub_w) = self.fitted(subtitle, Weight::NORMAL, max_text_room);
-        let content_w = title_w.max(sub_w);
-        let logical_w = (PAD_X * 2.0 + ICON_SIZE + ICON_GAP + content_w)
-            .clamp(MIN_W, MAX_W)
-            .ceil() as i32;
-        let size = Size::new(logical_w, HEIGHT as i32);
-        let s = scale.get() as f32;
-        let mut pixmap = canvas(size, scale)?;
-
-        // Solid-leaning glass fill so the badge remains crisp over bright or dark apps.
-        let bg = Rgba {
-            a: theme.glass_strong.a.max(238),
-            ..theme.glass_strong
-        };
-        let rect = rounded_rect(0.75, 0.75, size.w as f32 - 1.5, HEIGHT - 1.5, [RADIUS; 4])?;
-        fill(&mut pixmap, &rect, bg, s);
-        outline(&mut pixmap, &rect, theme.accent, 1.5, s);
-
-        // Simple crisp folder or document icon painted in the accent color.
-        let ix = PAD_X;
-        let iy = (HEIGHT - ICON_SIZE) / 2.0;
-        if let Some(icon_path) = drag_item_icon(ix, iy, ICON_SIZE, is_dir) {
-            fill(&mut pixmap, &icon_path, theme.accent, s);
-        }
-
-        let text_x = PAD_X + ICON_SIZE + ICON_GAP;
-        let text_room = (size.w as f32 - text_x - PAD_X).max(16.0);
-        let title_area = Rect::new(text_x as i32, 5, text_room as i32, 18);
-        self.text(
-            &mut pixmap,
-            &title_text,
-            text_x,
-            text_room,
-            title_area,
-            Weight::SEMIBOLD,
-            theme.text,
-            s,
-        );
-        let sub_area = Rect::new(text_x as i32, 22, text_room as i32, 17);
-        self.text(
-            &mut pixmap,
-            &sub_text,
-            text_x,
-            text_room,
-            sub_area,
-            Weight::NORMAL,
-            theme.accent,
-            s,
-        );
-
-        Some((pixmap, size))
-    }
-
     /// `text`, cut with an ellipsis so that it holds in `room` pixels, and
     /// its width. The cut is found by halves (a few shapings, not one per
     /// character), and remembered.
@@ -530,44 +345,6 @@ impl Painter {
         (buffer, width)
     }
 
-    /// Each letter of `text`, `size` logical pixels high, as coverage `s`
-    /// times larger than logical, to be laid out freely (the word of the
-    /// startup splash, whose letters close up).
-    pub fn letters(&mut self, text: &str, size: f32, s: f32) -> Vec<Letter> {
-        let family = self.family.map_or(Family::SansSerif, Family::Name);
-        let attrs = Attrs::new().family(family).weight(Weight::NORMAL);
-        let metrics = TextMetrics::new(size * s, size * 1.3 * s);
-        text.chars()
-            .map(|letter| {
-                let mut buffer = Buffer::new(&mut self.fonts, metrics);
-                buffer.set_wrap(Wrap::None);
-                buffer.set_text(&letter.to_string(), &attrs, Shaping::Advanced, None);
-                buffer.shape_until_scroll(&mut self.fonts, false);
-                let (advance, line_y) = buffer
-                    .layout_runs()
-                    .next()
-                    .map_or((0.0, 0.0), |run| (run.line_w, run.line_y));
-                let mut ink = Vec::new();
-                buffer.draw(
-                    &mut self.fonts,
-                    &mut self.glyphs,
-                    TextColor::rgba(255, 255, 255, 255),
-                    |x, y, w, h, color| {
-                        if color.a() == 0 {
-                            return;
-                        }
-                        for dy in 0..h as i32 {
-                            for dx in 0..w as i32 {
-                                ink.push((x + dx, y + dy, color.a()));
-                            }
-                        }
-                    },
-                );
-                Letter::from_ink(&ink, advance, line_y.round() as i32)
-            })
-            .collect()
-    }
-
     /// Draws one line of text, cut at `room` pixels (logical, like every
     /// place given), on a pixmap `s` times larger. Returns the width used.
     #[allow(clippy::too_many_arguments)]
@@ -618,310 +395,6 @@ impl Painter {
         );
         width.min(room)
     }
-}
-
-/// Source-over of a straight color onto a premultiplied pixel.
-/// One letter as coverage, laid out from its pen position on the
-/// baseline: its bitmap starts at `(left, top)` from there, in pixels.
-#[derive(Debug, Clone, Default)]
-pub struct Letter {
-    pub left: i32,
-    pub top: i32,
-    pub width: i32,
-    pub height: i32,
-    pub coverage: Vec<u8>,
-    /// How far the pen moves after it.
-    pub advance: f32,
-}
-
-impl Letter {
-    /// Gathers the pixels a buffer drew (relative to its top-left corner,
-    /// the baseline `baseline` lower).
-    fn from_ink(ink: &[(i32, i32, u8)], advance: f32, baseline: i32) -> Self {
-        let Some(left) = ink.iter().map(|(x, ..)| *x).min() else {
-            return Self {
-                advance,
-                ..Self::default()
-            };
-        };
-        let top = ink.iter().map(|(_, y, _)| *y).min().unwrap_or(0);
-        let right = ink.iter().map(|(x, ..)| *x).max().unwrap_or(left);
-        let bottom = ink.iter().map(|(_, y, _)| *y).max().unwrap_or(top);
-        let (width, height) = (right - left + 1, bottom - top + 1);
-        let mut coverage = vec![0; (width * height) as usize];
-        for (x, y, alpha) in ink {
-            let index = ((y - top) * width + (x - left)) as usize;
-            coverage[index] = coverage[index].max(*alpha);
-        }
-        Self {
-            left,
-            top: top - baseline,
-            width,
-            height,
-            coverage,
-            advance,
-        }
-    }
-}
-
-fn blend(pixel: &mut PremultipliedColorU8, [r, g, b, a]: [u8; 4]) {
-    let alpha = u32::from(a);
-    let over = |source: u8, under: u8| {
-        ((u32::from(source) * alpha + u32::from(under) * (255 - alpha) + 127) / 255) as u8
-    };
-    let blended = PremultipliedColorU8::from_rgba(
-        over(r, pixel.red()),
-        over(g, pixel.green()),
-        over(b, pixel.blue()),
-        over(255, pixel.alpha()),
-    );
-    // Each channel is at most the new alpha, so the color is always valid.
-    if let Some(blended) = blended {
-        *pixel = blended;
-    }
-}
-
-/// Where the light of a metallic theme rests along an edge (`coquille_ui`
-/// moves it under the pointer; painted pixmaps keep it there).
-const SHINE_REST: f32 = 0.24;
-/// How far the bright part of an edge spreads on each side of the light.
-const SHINE_SPREAD: f32 = 0.22;
-
-/// The lit edge of a metallic theme, `height` high, along `x..x + width`
-/// at `y`: dim at both ends, bright around the light, its peak at rest.
-#[allow(clippy::too_many_arguments)]
-fn metal_edge(
-    pixmap: &mut Pixmap,
-    metal: &coquille_theme::Metal,
-    x: f32,
-    y: f32,
-    width: f32,
-    height: f32,
-    opacity: f32,
-    s: f32,
-) {
-    use tiny_skia::{GradientStop, LinearGradient, Point, Rect as SkiaRect, SpreadMode};
-
-    if width <= 0.0 {
-        return;
-    }
-    let color = |color: Rgba| {
-        let alpha = (f32::from(color.a) * opacity).round() as u8;
-        Color::from_rgba8(color.r, color.g, color.b, alpha)
-    };
-    let stops = vec![
-        GradientStop::new(0.0, color(metal.border_dim)),
-        GradientStop::new(SHINE_REST - SHINE_SPREAD, color(metal.border_mid)),
-        GradientStop::new(SHINE_REST, color(metal.shine_peak)),
-        GradientStop::new(SHINE_REST + SHINE_SPREAD, color(metal.border_mid)),
-        GradientStop::new(1.0, color(metal.border_dim)),
-    ];
-    let Some(shader) = LinearGradient::new(
-        Point::from_xy(x, y),
-        Point::from_xy(x + width, y),
-        stops,
-        SpreadMode::Pad,
-        Transform::identity(),
-    ) else {
-        return;
-    };
-    let Some(rect) = SkiaRect::from_xywh(x, y, width, height) else {
-        return;
-    };
-    let mut paint = Paint {
-        shader,
-        ..Paint::default()
-    };
-    paint.anti_alias = true;
-    pixmap.fill_rect(rect, &paint, Transform::from_scale(s, s), None);
-}
-
-fn paint(color: Rgba) -> Paint<'static> {
-    let mut paint = Paint::default();
-    paint.set_color(Color::from_rgba8(color.r, color.g, color.b, color.a));
-    paint.anti_alias = true;
-    paint
-}
-
-/// A transparent pixmap for something of logical `size`: as many pixels as
-/// its screen shows it with. Everything is then drawn in logical units,
-/// `s` times larger (`fill`, `stroke`, `outline`, `text`).
-fn canvas(size: Size, scale: Scale) -> Option<Pixmap> {
-    let pixels = scale.physical(size);
-    Pixmap::new(pixels.w.try_into().ok()?, pixels.h.try_into().ok()?)
-}
-
-fn fill(pixmap: &mut Pixmap, path: &Path, color: Rgba, s: f32) {
-    pixmap.fill_path(
-        path,
-        &paint(color),
-        FillRule::Winding,
-        Transform::from_scale(s, s),
-        None,
-    );
-}
-
-fn stroke(pixmap: &mut Pixmap, path: &Path, color: Rgba, s: f32) {
-    outline(pixmap, path, color, ICON_STROKE, s);
-}
-
-fn outline(pixmap: &mut Pixmap, path: &Path, color: Rgba, width: f32, s: f32) {
-    let stroke = Stroke {
-        width,
-        line_cap: LineCap::Round,
-        line_join: LineJoin::Round,
-        ..Stroke::default()
-    };
-    pixmap.stroke_path(
-        path,
-        &paint(color),
-        &stroke,
-        Transform::from_scale(s, s),
-        None,
-    );
-}
-
-/// Small folder or document glyph inside the floating drag-and-drop badge.
-fn drag_item_icon(x: f32, y: f32, size: f32, is_dir: bool) -> Option<Path> {
-    let mut pb = PathBuilder::new();
-    if is_dir {
-        let top = y + size * 0.14;
-        let tab_r = x + size * 0.44;
-        let step_y = y + size * 0.30;
-        let right = x + size;
-        let bottom = y + size * 0.88;
-        pb.move_to(x + 1.5, top);
-        pb.line_to(tab_r, top);
-        pb.line_to(tab_r + 2.0, step_y);
-        pb.line_to(right - 1.5, step_y);
-        pb.line_to(right, step_y + 1.5);
-        pb.line_to(right, bottom - 1.5);
-        pb.line_to(right - 1.5, bottom);
-        pb.line_to(x + 1.5, bottom);
-        pb.line_to(x, bottom - 1.5);
-        pb.line_to(x, top + 1.5);
-        pb.close();
-    } else {
-        let left = x + size * 0.14;
-        let right = x + size * 0.86;
-        let top = y + size * 0.06;
-        let bottom = y + size * 0.94;
-        let fold = size * 0.28;
-        pb.move_to(left, top);
-        pb.line_to(right - fold, top);
-        pb.line_to(right, top + fold);
-        pb.line_to(right, bottom);
-        pb.line_to(left, bottom);
-        pb.close();
-    }
-    pb.finish()
-}
-
-/// A rectangle with one radius per corner: top-left, top-right, bottom-right,
-/// bottom-left.
-fn rounded_rect(x: f32, y: f32, w: f32, h: f32, radii: [f32; 4]) -> Option<Path> {
-    // Control-point distance that makes a cubic Bézier look like a quarter circle.
-    const KAPPA: f32 = 0.552_284_8;
-    let limit = (w.min(h) / 2.0).max(0.0);
-    let [tl, tr, br, bl] = radii.map(|radius| radius.clamp(0.0, limit));
-    let (right, bottom) = (x + w, y + h);
-
-    let mut path = PathBuilder::new();
-    path.move_to(x + tl, y);
-    path.line_to(right - tr, y);
-    path.cubic_to(
-        right - tr + tr * KAPPA,
-        y,
-        right,
-        y + tr - tr * KAPPA,
-        right,
-        y + tr,
-    );
-    path.line_to(right, bottom - br);
-    path.cubic_to(
-        right,
-        bottom - br + br * KAPPA,
-        right - br + br * KAPPA,
-        bottom,
-        right - br,
-        bottom,
-    );
-    path.line_to(x + bl, bottom);
-    path.cubic_to(
-        x + bl - bl * KAPPA,
-        bottom,
-        x,
-        bottom - bl + bl * KAPPA,
-        x,
-        bottom - bl,
-    );
-    path.line_to(x, y + tl);
-    path.cubic_to(x, y + tl - tl * KAPPA, x + tl - tl * KAPPA, y, x + tl, y);
-    path.close();
-    path.finish()
-}
-
-/// An open path tracing the top edge of a titlebar and its rounded corners.
-fn titlebar_rim(w: f32, _h: f32, radius: f32) -> Option<Path> {
-    const KAPPA: f32 = 0.552_284_8;
-    let r = radius.clamp(0.0, w / 2.0);
-    let mut builder = PathBuilder::new();
-    let y = 0.5;
-    builder.move_to(0.5, r);
-    builder.cubic_to(0.5, r - r * KAPPA, r - r * KAPPA, y, r, y);
-    builder.line_to(w - 0.5 - r, y);
-    builder.cubic_to(
-        w - 0.5 - r + r * KAPPA,
-        y,
-        w - 0.5,
-        r - r * KAPPA,
-        w - 0.5,
-        r,
-    );
-    builder.finish()
-}
-
-/// The line icon of a title bar button, centered in its cell.
-fn button_icon(button: TitlebarButton, cell: Rect) -> Option<Path> {
-    let glyph = match button {
-        TitlebarButton::Minimize => Glyph::Dash,
-        TitlebarButton::Close => Glyph::Cross,
-    };
-    line_icon(glyph, cell, 5.0)
-}
-
-/// What a button shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Glyph {
-    /// Minimize.
-    Dash,
-    /// Close.
-    Cross,
-}
-
-/// The line drawing of `glyph`, `reach` pixels around the center of `cell`.
-fn line_icon(glyph: Glyph, cell: Rect, reach: f32) -> Option<Path> {
-    let cx = cell.x as f32 + cell.w as f32 / 2.0;
-    let cy = cell.y as f32 + cell.h as f32 / 2.0;
-    let mut path = PathBuilder::new();
-    let mut lines = |points: &[(f32, f32)]| {
-        for (index, (x, y)) in points.iter().enumerate() {
-            if index == 0 {
-                path.move_to(cx + x, cy + y);
-            } else {
-                path.line_to(cx + x, cy + y);
-            }
-        }
-    };
-    let r = reach;
-    match glyph {
-        Glyph::Dash => lines(&[(-r - 0.5, 0.0), (r + 0.5, 0.0)]),
-        Glyph::Cross => {
-            lines(&[(-r, -r), (r, r)]);
-            lines(&[(r, -r), (-r, r)]);
-        }
-    }
-    path.finish()
 }
 
 #[cfg(test)]
