@@ -10,7 +10,7 @@
 //! Everything is placed from `gl_FragCoord`, through the renderer's own
 //! projection: no guess about which way up the render target is.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::{
@@ -237,15 +237,44 @@ pub fn window_rect(
         .then(|| Rectangle::new((left, bottom).into(), (right - left, top - bottom).into()))
 }
 
+/// Half of `size`, rounded up and never below 1×1.
+pub fn half_size(size: Size<i32, BufferCoord>) -> Size<i32, BufferCoord> {
+    (((size.w + 1) / 2).max(1), ((size.h + 1) / 2).max(1)).into()
+}
+
 /// The sizes of the downsampled levels of a blur, each half the one before.
 pub fn level_sizes(size: Size<i32, BufferCoord>, passes: usize) -> Vec<Size<i32, BufferCoord>> {
     let mut sizes = Vec::with_capacity(passes);
     let mut current = size;
     for _ in 0..passes {
-        current = (((current.w + 1) / 2).max(1), ((current.h + 1) / 2).max(1)).into();
+        current = half_size(current);
         sizes.push(current);
     }
     sizes
+}
+
+/// Inverse of the 2×2 linear part of `(row_x, row_y)`, packed row-major as
+/// `[inv00, inv01, inv10, inv11]` so the shader multiplies by two dot products.
+fn invert_linear(row_x: [f32; 3], row_y: [f32; 3]) -> [f32; 4] {
+    let (a, c, b, d) = (row_x[0], row_x[1], row_y[0], row_y[1]);
+    let det = a * d - b * c;
+    let denom = if det.abs() > 1e-6 { det } else { 1.0 };
+    [d / denom, -c / denom, -b / denom, a / denom]
+}
+
+/// Shrinks `damage` (relative to `dst`) to the visible part inside `draw_dst`
+/// (returning rects relative to `draw_dst`).
+fn clip_damage(
+    dst: Rectangle<i32, Physical>,
+    draw_dst: Rectangle<i32, Physical>,
+    damage: &[Rectangle<i32, Physical>],
+) -> Vec<Rectangle<i32, Physical>> {
+    let shift = dst.loc - draw_dst.loc;
+    let bounds = Rectangle::from_size(draw_dst.size);
+    damage
+        .iter()
+        .filter_map(|rect| Rectangle::new(rect.loc + shift, rect.size).intersection(bounds))
+        .collect()
 }
 
 /// Textures are allocated by steps of this many pixels, so that an element
@@ -464,14 +493,85 @@ type MaskDrawn = (
     Rectangle<i32, Physical>,
 );
 
+/// Shared scratch pyramid reused across every `GlassElement` of a GL context
+/// during `capture()`, avoiding per-element intermediate textures.
+#[derive(Debug, Default)]
+struct ScratchPool {
+    levels: Vec<Option<Level>>,
+    high_water: Vec<Size<i32, BufferCoord>>,
+    captures: u32,
+}
+
+const SCRATCH_SHRINK_WINDOW: u32 = 256;
+
+impl ScratchPool {
+    fn ensure_levels(
+        &mut self,
+        frame: &mut GlesFrame<'_, '_>,
+        sizes: &[Size<i32, BufferCoord>],
+    ) -> Result<Vec<PassTexture>, GlesError> {
+        self.captures = self.captures.wrapping_add(1);
+        let shrink = self.captures.is_multiple_of(SCRATCH_SHRINK_WINDOW);
+        if self.levels.len() < sizes.len() {
+            self.levels.resize_with(sizes.len(), || None);
+            self.high_water.resize(sizes.len(), Size::default());
+        }
+        let mut out = Vec::with_capacity(sizes.len());
+        for (i, &need) in sizes.iter().enumerate() {
+            let peak = &mut self.high_water[i];
+            peak.w = peak.w.max(need.w);
+            peak.h = peak.h.max(need.h);
+            let target_need = if shrink {
+                let target = *peak;
+                *peak = Size::default();
+                target
+            } else {
+                need
+            };
+            let reusable = |allocated: Size<i32, BufferCoord>, req: Size<i32, BufferCoord>| {
+                if shrink {
+                    allocated.w >= req.w && allocated.h >= req.h && fits(allocated, target_need)
+                } else {
+                    allocated.w >= req.w && allocated.h >= req.h
+                }
+            };
+            let alloc_for = if shrink { target_need } else { need };
+            ensure_with(
+                frame,
+                &mut self.levels[i],
+                need,
+                alloc_for,
+                ffi::LINEAR,
+                reusable,
+            )?;
+            if let Some(level) = &self.levels[i] {
+                out.push(level.pass());
+            }
+        }
+        if shrink && self.levels.len() > sizes.len() {
+            for i in (sizes.len()..self.levels.len()).rev() {
+                if self.high_water[i].w == 0 && self.high_water[i].h == 0 {
+                    self.levels.pop();
+                    self.high_water.pop();
+                } else {
+                    self.high_water[i] = Size::default();
+                    break;
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
 /// What an element keeps between frames, per render target.
 #[derive(Debug, Default)]
 struct BlurCache {
-    /// The captured background, then, after the passes, the blurred one.
+    /// Half-resolution blurred background kept ready to draw.
     source: Option<Level>,
-    down: Vec<Option<Level>>,
     /// Where `source` was taken from, in GL window coordinates.
     origin: (i32, i32),
+    /// Full-resolution size of the captured render-target region (for UV mapping).
+    region_size: (i32, i32),
     /// Whether `source` holds a blurred background ready to be drawn.
     ready: bool,
     /// The alpha of the client surface, for `Mask::Alpha`.
@@ -483,27 +583,61 @@ struct BlurCache {
     reported: bool,
 }
 
-/// Uses `slot` for `need` pixels, allocating a texture when it cannot hold
-/// them.
+/// Uses `slot` for `need` pixels, allocating and configuring sampling
+/// parameters once when the existing texture cannot be reused.
 fn ensure(
     frame: &mut GlesFrame<'_, '_>,
     slot: &mut Option<Level>,
     need: Size<i32, BufferCoord>,
+    filter: u32,
 ) -> Result<(), GlesError> {
-    if let Some(level) = slot.as_mut().filter(|level| fits(level.allocated(), need)) {
-        level.used = need;
+    ensure_with(frame, slot, need, need, filter, fits)
+}
+
+#[allow(unsafe_code)]
+fn ensure_with(
+    frame: &mut GlesFrame<'_, '_>,
+    slot: &mut Option<Level>,
+    used: Size<i32, BufferCoord>,
+    alloc_need: Size<i32, BufferCoord>,
+    filter: u32,
+    can_reuse: impl FnOnce(Size<i32, BufferCoord>, Size<i32, BufferCoord>) -> bool,
+) -> Result<(), GlesError> {
+    if let Some(level) = slot
+        .as_mut()
+        .filter(|level| can_reuse(level.allocated(), used))
+    {
+        level.used = used;
         return Ok(());
     }
     // The guard gives the renderer back to the frame when dropped, binding
     // its render target again.
     let texture = {
         let mut guard = FrameContext::renderer(frame);
-        Offscreen::<GlesTexture>::create_buffer(guard.as_mut(), Fourcc::Abgr8888, allocation(need))?
+        Offscreen::<GlesTexture>::create_buffer(
+            guard.as_mut(),
+            Fourcc::Abgr8888,
+            allocation(alloc_need),
+        )?
     };
-    *slot = Some(Level {
-        texture,
-        used: need,
-    });
+    let tex_id = texture.tex_id();
+    // SAFETY: Configure texture sampling parameters once on creation; restores
+    // the previous 2D texture binding on the currently active texture unit.
+    frame.with_context(|gl| unsafe {
+        let mut prev = 0;
+        gl.GetIntegerv(ffi::TEXTURE_BINDING_2D, &mut prev);
+        gl.BindTexture(ffi::TEXTURE_2D, tex_id);
+        for (name, value) in [
+            (ffi::TEXTURE_MIN_FILTER, filter),
+            (ffi::TEXTURE_MAG_FILTER, filter),
+            (ffi::TEXTURE_WRAP_S, ffi::CLAMP_TO_EDGE),
+            (ffi::TEXTURE_WRAP_T, ffi::CLAMP_TO_EDGE),
+        ] {
+            gl.TexParameteri(ffi::TEXTURE_2D, name, value as i32);
+        }
+        gl.BindTexture(ffi::TEXTURE_2D, prev as u32);
+    })?;
+    *slot = Some(Level { texture, used });
     Ok(())
 }
 
@@ -559,27 +693,42 @@ unsafe fn drain_gl_errors(gl: &ffi::Gles2) {
     }
 }
 
-/// The framebuffer the frame draws into, and its size, as the GL context
-/// has them now. Pending GL errors are cleared, so that the ones checked
-/// afterwards are ours.
+fn scratch_pool(frame: &GlesFrame<'_, '_>) -> Arc<Mutex<ScratchPool>> {
+    Arc::clone(
+        frame
+            .egl_context()
+            .user_data()
+            .get_or_insert_threadsafe(|| Arc::new(Mutex::new(ScratchPool::default()))),
+    )
+}
+
+/// The framebuffer the frame draws into, and its viewport, as the GL context
+/// has them now. In debug builds pending GL errors are cleared so that the
+/// ones checked afterwards are ours; release builds avoid synchronous
+/// `glGetError` stalls (which break `mesa_glthread`).
 // Unsafe: read-only GL queries.
 #[allow(unsafe_code)]
-fn current_target(frame: &mut GlesFrame<'_, '_>) -> Result<(u32, Size<i32, Physical>), GlesError> {
+fn current_target(frame: &mut GlesFrame<'_, '_>) -> Result<(u32, [i32; 4]), GlesError> {
     frame.with_context(|gl| unsafe {
-        drain_gl_errors(gl);
+        if cfg!(debug_assertions) {
+            drain_gl_errors(gl);
+        }
         let mut fbo = 0;
         gl.GetIntegerv(ffi::DRAW_FRAMEBUFFER_BINDING, &mut fbo);
         let mut viewport = [0; 4];
         gl.GetIntegerv(ffi::VIEWPORT, viewport.as_mut_ptr());
-        (fbo as u32, Size::from((viewport[2], viewport[3])))
+        (fbo as u32, viewport)
     })
 }
 
-/// Reports the first GL error of an element; the following ones would only
-/// repeat it.
+/// Reports the first GL error of an element in debug builds; release builds
+/// skip the synchronous `glGetError` round-trip.
 // Unsafe: read-only GL query.
 #[allow(unsafe_code)]
 fn check_errors(frame: &mut GlesFrame<'_, '_>, cache: &mut BlurCache, what: &str) -> bool {
+    if !cfg!(debug_assertions) {
+        return true;
+    }
     let error = frame
         .with_context(|gl| unsafe {
             let first = gl.GetError();
@@ -619,39 +768,38 @@ impl GlassElement {
             }
             return Ok(());
         }
-        let (target_fbo, target) = current_target(frame)?;
+        let (target_fbo, saved_viewport) = current_target(frame)?;
+        let target: Size<i32, Physical> = (saved_viewport[2], saved_viewport[3]).into();
         let Some(region) = window_rect(frame.projection(), target, dst) else {
             return Ok(());
         };
-        let size: Size<i32, BufferCoord> = (region.size.w, region.size.h).into();
+        let full: Size<i32, BufferCoord> = (region.size.w, region.size.h).into();
+        let half = half_size(full);
         let passes = self.blur.passes();
+        let (down_count, offset_base, offset_scale) = if passes >= 2 {
+            (passes - 1, 1usize, 1.0f32)
+        } else {
+            (1, 0, 0.5)
+        };
+        let sizes = level_sizes(half, down_count);
 
-        ensure(frame, &mut cache.source, size)?;
-        cache.down.resize_with(passes, || None);
-        for (slot, need) in cache.down.iter_mut().zip(level_sizes(size, passes)) {
-            ensure(frame, slot, need)?;
-        }
-        let source = cache.source.as_ref().map(Level::pass);
-        let down: Option<Vec<PassTexture>> = cache
-            .down
-            .iter()
-            .map(|slot| slot.as_ref().map(Level::pass))
-            .collect();
-        let (Some(source), Some(down)) = (source, down) else {
+        ensure(frame, &mut cache.source, half, ffi::LINEAR)?;
+        let pool = scratch_pool(frame);
+        let down = pool.lock().unwrap().ensure_levels(frame, &sizes)?;
+        let Some(source) = cache.source.as_ref().map(Level::pass) else {
             return Ok(());
         };
+        if down.len() != sizes.len() {
+            return Ok(());
+        }
 
         let down_program = self.shaders.blur_down;
         let up_program = self.shaders.blur_up;
         let strength = self.blur.strength;
 
         frame.with_context(|gl| unsafe {
-            let mut draw_fbo = 0;
-            gl.GetIntegerv(ffi::DRAW_FRAMEBUFFER_BINDING, &mut draw_fbo);
             let mut read_fbo = 0;
             gl.GetIntegerv(ffi::READ_FRAMEBUFFER_BINDING, &mut read_fbo);
-            let mut viewport = [0; 4];
-            gl.GetIntegerv(ffi::VIEWPORT, viewport.as_mut_ptr());
             let mut program = 0;
             gl.GetIntegerv(ffi::CURRENT_PROGRAM, &mut program);
             let mut array_buffer = 0;
@@ -667,7 +815,8 @@ impl GlassElement {
             gl.Disable(ffi::SCISSOR_TEST);
             gl.Disable(ffi::BLEND);
 
-            // 1. What is behind, as it is in the render target now.
+            // 1. Copy and downsample what is behind straight to half resolution
+            // with bilinear filtering, skipping the full-res blur_down/up passes.
             gl.BindFramebuffer(ffi::READ_FRAMEBUFFER, target_fbo);
             gl.BindFramebuffer(ffi::DRAW_FRAMEBUFFER, shared.fbo);
             gl.FramebufferTexture2D(
@@ -684,13 +833,13 @@ impl GlassElement {
                 region.loc.y + region.size.h,
                 0,
                 0,
-                region.size.w,
-                region.size.h,
+                half.w,
+                half.h,
                 ffi::COLOR_BUFFER_BIT,
-                ffi::NEAREST,
+                ffi::LINEAR,
             );
 
-            // 2. Down to the smallest level, then back up into `source`.
+            // 2. Down through the shared scratch pyramid, then back up into `source`.
             // Smithay leaves `VertexAttribDivisor(_, 1)` set for instanced draws
             // on VAO 0; reset it for our fullscreen quad and restore afterwards.
             let mut down_divisor = 0;
@@ -722,14 +871,6 @@ impl GlassElement {
                     );
                     gl.Viewport(0, 0, output.used.0, output.used.1);
                     gl.BindTexture(ffi::TEXTURE_2D, input.id);
-                    for (name, value) in [
-                        (ffi::TEXTURE_MIN_FILTER, ffi::LINEAR),
-                        (ffi::TEXTURE_MAG_FILTER, ffi::LINEAR),
-                        (ffi::TEXTURE_WRAP_S, ffi::CLAMP_TO_EDGE),
-                        (ffi::TEXTURE_WRAP_T, ffi::CLAMP_TO_EDGE),
-                    ] {
-                        gl.TexParameteri(ffi::TEXTURE_2D, name, value as i32);
-                    }
                     let (aw, ah) = (input.allocated.0 as f32, input.allocated.1 as f32);
                     let (uw, uh) = (input.used.0 as f32, input.used.1 as f32);
                     gl.UseProgram(program.program);
@@ -752,17 +893,14 @@ impl GlassElement {
                 };
             let mut input = source;
             for (index, level) in down.iter().enumerate() {
-                run(down_program, input, *level, pass_offset(strength, index));
+                let offset = pass_offset(strength, index + offset_base) * offset_scale;
+                run(down_program, input, *level, offset);
                 input = *level;
             }
             for index in (0..down.len()).rev() {
                 let output = if index == 0 { source } else { down[index - 1] };
-                run(
-                    up_program,
-                    down[index],
-                    output,
-                    pass_offset(strength, index),
-                );
+                let offset = pass_offset(strength, index + offset_base) * offset_scale;
+                run(up_program, down[index], output, offset);
             }
 
             // Leave nothing attached: the textures may be freed at any time.
@@ -781,9 +919,14 @@ impl GlassElement {
             gl.ActiveTexture(active_texture as u32);
             gl.BindBuffer(ffi::ARRAY_BUFFER, array_buffer as u32);
             gl.UseProgram(program as u32);
-            gl.BindFramebuffer(ffi::DRAW_FRAMEBUFFER, draw_fbo as u32);
+            gl.BindFramebuffer(ffi::DRAW_FRAMEBUFFER, target_fbo);
             gl.BindFramebuffer(ffi::READ_FRAMEBUFFER, read_fbo as u32);
-            gl.Viewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+            gl.Viewport(
+                saved_viewport[0],
+                saved_viewport[1],
+                saved_viewport[2],
+                saved_viewport[3],
+            );
             if scissor {
                 gl.Enable(ffi::SCISSOR_TEST);
             }
@@ -793,6 +936,7 @@ impl GlassElement {
         })?;
 
         cache.origin = (region.loc.x, region.loc.y);
+        cache.region_size = (region.size.w, region.size.h);
         cache.ready = check_errors(frame, cache, "capture");
         Ok(())
     }
@@ -825,7 +969,8 @@ impl GlassElement {
         }
         cache.mask_drawn = None;
         let shared = shared_gl(frame)?;
-        let (target_fbo, target) = current_target(frame)?;
+        let (target_fbo, saved_viewport) = current_target(frame)?;
+        let target: Size<i32, Physical> = (saved_viewport[2], saved_viewport[3]).into();
         let Some(region) = window_rect(frame.projection(), target, self.shape) else {
             return Ok(false);
         };
@@ -833,6 +978,7 @@ impl GlassElement {
             frame,
             &mut cache.mask,
             (region.size.w, region.size.h).into(),
+            ffi::NEAREST,
         )?;
         let Some(mask) = cache.mask.as_ref().map(Level::pass) else {
             return Ok(false);
@@ -841,8 +987,6 @@ impl GlassElement {
         let saved = frame.with_context(|gl| unsafe {
             let mut read_fbo = 0;
             gl.GetIntegerv(ffi::READ_FRAMEBUFFER_BINDING, &mut read_fbo);
-            let mut viewport = [0; 4];
-            gl.GetIntegerv(ffi::VIEWPORT, viewport.as_mut_ptr());
             let scissor = gl.IsEnabled(ffi::SCISSOR_TEST) == ffi::TRUE;
 
             gl.BindFramebuffer(ffi::FRAMEBUFFER, shared.fbo);
@@ -859,7 +1003,7 @@ impl GlassElement {
             // The whole target, moved so that the shape's corner is at the
             // texture's corner: the surface lands where it is on screen.
             gl.Viewport(-region.loc.x, -region.loc.y, target.w, target.h);
-            (read_fbo as u32, viewport, scissor)
+            (read_fbo as u32, scissor)
         })?;
 
         let drawn_ok = frame.render_texture_from_to(
@@ -875,7 +1019,7 @@ impl GlassElement {
         );
 
         frame.with_context(|gl| unsafe {
-            let (read_fbo, viewport, scissor) = saved;
+            let (read_fbo, scissor) = saved;
             gl.FramebufferTexture2D(
                 ffi::FRAMEBUFFER,
                 ffi::COLOR_ATTACHMENT0,
@@ -885,7 +1029,12 @@ impl GlassElement {
             );
             gl.BindFramebuffer(ffi::DRAW_FRAMEBUFFER, target_fbo);
             gl.BindFramebuffer(ffi::READ_FRAMEBUFFER, read_fbo);
-            gl.Viewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+            gl.Viewport(
+                saved_viewport[0],
+                saved_viewport[1],
+                saved_viewport[2],
+                saved_viewport[3],
+            );
             if scissor {
                 gl.Enable(ffi::SCISSOR_TEST);
             }
@@ -919,12 +1068,27 @@ impl GlassElement {
             return Ok(());
         }
 
+        // Only rasterize the visible glass shape (plus 1 px for anti-aliasing),
+        // skipping the surrounding `blur_margin` captured solely for the filter.
+        let padded_shape = Rectangle::new(
+            (self.shape.loc.x - 1, self.shape.loc.y - 1).into(),
+            (self.shape.size.w + 2, self.shape.size.h + 2).into(),
+        );
+        let Some(draw_dst) = padded_shape.intersection(dst) else {
+            return Ok(());
+        };
+        let clipped_damage = clip_damage(dst, draw_dst, damage);
+        if clipped_damage.is_empty() {
+            return Ok(());
+        }
+
         let viewport = frame.output_size();
         let (row_x, row_y) = frag_to_local(
             frame.projection(),
             [viewport.w as f32, viewport.h as f32],
             [self.shape.loc.x as f32, self.shape.loc.y as f32],
         );
+        let to_frag = invert_linear(row_x, row_y);
         let radii = match &self.mask {
             Mask::Rounded { radii } | Mask::Alpha { radii, .. } | Mask::Liquid { radii, .. } => {
                 *radii
@@ -944,7 +1108,14 @@ impl GlassElement {
                 *light,
             ),
         };
-        let texel = |level: &Level| {
+        let blur_texel = {
+            let allocated = source.allocated();
+            [
+                source.used.w as f32 / (cache.region_size.0.max(1) as f32 * allocated.w as f32),
+                source.used.h as f32 / (cache.region_size.1.max(1) as f32 * allocated.h as f32),
+            ]
+        };
+        let mask_texel = |level: &Level| {
             let allocated = level.allocated();
             [1.0 / allocated.w as f32, 1.0 / allocated.h as f32]
         };
@@ -956,9 +1127,10 @@ impl GlassElement {
             ]
         };
         let origin = |(x, y): (i32, i32)| [x as f32, y as f32];
-        let uniforms = vec![
+        let uniforms = [
             Uniform::new("clip_row_x", row_x),
             Uniform::new("clip_row_y", row_y),
+            Uniform::new("to_frag", to_frag),
             Uniform::new(
                 "shape_size",
                 [self.shape.size.w as f32, self.shape.size.h as f32],
@@ -971,10 +1143,10 @@ impl GlassElement {
             Uniform::new("liquid_tint", light.tint),
             Uniform::new("liquid_peak", light.peak),
             Uniform::new("blur_origin", origin(cache.origin)),
-            Uniform::new("blur_texel", texel(source)),
+            Uniform::new("blur_texel", blur_texel),
             Uniform::new("blur_max", limit(source)),
             Uniform::new("mask_origin", origin(cache.mask_origin)),
-            Uniform::new("mask_texel", mask.map_or([0.0; 2], texel)),
+            Uniform::new("mask_texel", mask.map_or([0.0; 2], mask_texel)),
             Uniform::new("mask_max", mask.map_or([0.0; 2], limit)),
         ];
 
@@ -983,25 +1155,14 @@ impl GlassElement {
             frame.with_context(|gl| unsafe {
                 gl.ActiveTexture(ffi::TEXTURE1);
                 gl.BindTexture(ffi::TEXTURE_2D, id);
-                // A texture the renderer never sampled keeps GL's default
-                // filter, which wants mipmaps: without them it reads as
-                // opaque everywhere.
-                for (name, value) in [
-                    (ffi::TEXTURE_MIN_FILTER, ffi::NEAREST),
-                    (ffi::TEXTURE_MAG_FILTER, ffi::NEAREST),
-                    (ffi::TEXTURE_WRAP_S, ffi::CLAMP_TO_EDGE),
-                    (ffi::TEXTURE_WRAP_T, ffi::CLAMP_TO_EDGE),
-                ] {
-                    gl.TexParameteri(ffi::TEXTURE_2D, name, value as i32);
-                }
                 gl.ActiveTexture(ffi::TEXTURE0);
             })?;
         }
         let result = frame.render_texture_from_to(
             &source.texture,
             Rectangle::from_size((source.used.w as f64, source.used.h as f64).into()),
-            dst,
-            damage,
+            draw_dst,
+            &clipped_damage,
             &[],
             Transform::Normal,
             self.alpha,
@@ -1198,5 +1359,37 @@ mod tests {
         );
         assert!(!fits(allocated, (330, 472).into()), "too small");
         assert!(!fits(allocated, (40, 40).into()), "too wasteful");
+    }
+
+    #[test]
+    fn invert_linear_undoes_projection_rows() {
+        for (rx, ry) in [
+            ([1.0, 0.0, 5.0], [0.0, -1.0, 100.0]),
+            ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+            ([0.0, 2.0, 3.0], [-0.5, 0.0, 7.0]),
+        ] {
+            let inv = invert_linear(rx, ry);
+            let (ox, oy) = (4.0, -6.0);
+            let fx = inv[0] * ox + inv[1] * oy;
+            let fy = inv[2] * ox + inv[3] * oy;
+            assert!((rx[0] * fx + rx[1] * fy - ox).abs() < 1e-5);
+            assert!((ry[0] * fx + ry[1] * fy - oy).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn clip_damage_shifts_and_drops_margin_only_rects() {
+        let dst = rect(68, 68, 264, 164); // shape (100,100,200,100) + 32 px margin
+        let draw_dst = rect(99, 99, 202, 102);
+        let clipped = clip_damage(
+            dst,
+            draw_dst,
+            &[
+                rect(0, 0, 20, 20),    // purely inside blur margin -> dropped
+                rect(25, 25, 50, 50),  // crosses top-left of draw_dst
+                rect(100, 50, 40, 20), // fully inside draw_dst
+            ],
+        );
+        assert_eq!(clipped, vec![rect(0, 0, 44, 44), rect(69, 19, 40, 20)]);
     }
 }

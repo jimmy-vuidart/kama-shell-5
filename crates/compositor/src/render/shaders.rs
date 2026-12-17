@@ -173,6 +173,7 @@ impl Shaders {
             &[
                 UniformName::new("clip_row_x", UniformType::_3f),
                 UniformName::new("clip_row_y", UniformType::_3f),
+                UniformName::new("to_frag", UniformType::_4f),
                 UniformName::new("shape_size", UniformType::_2f),
                 UniformName::new("radii", UniformType::_4f),
                 UniformName::new("mask_mode", UniformType::_1i),

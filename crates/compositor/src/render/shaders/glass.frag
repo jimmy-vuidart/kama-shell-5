@@ -23,6 +23,9 @@ uniform float tint;
 // Affine map from gl_FragCoord to pixels of the glass rectangle.
 uniform vec3 clip_row_x;
 uniform vec3 clip_row_y;
+// Inverse of the 2x2 linear part of (clip_row_x, clip_row_y), precomputed on CPU:
+// row 0 = to_frag.xy, row 1 = to_frag.zw.
+uniform vec4 to_frag;
 uniform vec2 shape_size;
 // Top-left, top-right, bottom-right, bottom-left.
 uniform vec4 radii;
@@ -47,12 +50,16 @@ uniform vec4 liquid_peak;
 
 // Both textures were taken from the render target: their texel (0, 0) is the
 // fragment at `*_origin`, and they hold more than they use, up to `*_max`.
+// `blur_texel` converts target fragments into normalized UVs of the (possibly
+// half-resolution) blurred texture.
 uniform vec2 blur_origin;
 uniform vec2 blur_texel;
 uniform vec2 blur_max;
 uniform vec2 mask_origin;
 uniform vec2 mask_texel;
 uniform vec2 mask_max;
+
+const vec2 LIGHT_DIR = vec2(-0.5432145, -0.839594);
 
 float corner_radius(vec2 p) {
     if (p.x < 0.0) {
@@ -68,14 +75,6 @@ float rand(vec2 co) {
 vec3 adjust_saturation(vec3 rgb, float sat) {
     float luma = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
     return mix(vec3(luma), rgb, sat);
-}
-
-// Coverage of the rounded rectangle at `p`, relative to its center.
-float rounded(vec2 p, vec2 half_size) {
-    float r = corner_radius(p);
-    vec2 q = abs(p) - half_size + r;
-    float dist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
-    return 1.0 - smoothstep(-0.5, 0.5, dist);
 }
 
 vec4 blurred(vec2 frag) {
@@ -99,20 +98,29 @@ float rounded_distance(vec2 p, vec2 half_size) {
 // the pane, so what is seen through it bends without a crease.
 float rim_height(float x) {
     float u = 1.0 - x;
-    return pow(max(1.0 - u * u * u * u, 0.0), 0.25);
+    float u2 = u * u;
+    return pow(max(1.0 - u2 * u2, 0.0), 0.25);
 }
 
 float rim_slope(float x) {
     float u = 1.0 - x;
-    float rest = max(1.0 - u * u * u * u, 1e-3);
-    return min(u * u * u * pow(rest, -0.75), 12.0);
+    float u2 = u * u;
+    float rest = max(1.0 - u2 * u2, 1e-3);
+    return min(u2 * u * pow(rest, -0.75), 12.0);
 }
 
 // Liquid glass: what is behind is seen through a pane whose rim curves down
 // to its edge, refracted as by glass of index 1.5, lit from the top left.
-vec4 liquid_glass(vec2 p, vec2 half_size) {
+vec4 liquid_glass(vec2 p, vec2 half_size, float d) {
     float bezel = max(liquid.x, 1.0);
-    float d = rounded_distance(p, half_size);
+    // Flat interior: zero refraction, zero specular line/glow -> single fetch.
+    if (-d >= max(bezel, 1.5)) {
+        vec4 color = blurred(gl_FragCoord.xy);
+        color.rgb = adjust_saturation(color.rgb, saturation);
+        color.rgb = mix(color.rgb, vec3(1.0), liquid.w);
+        return color;
+    }
+
     float x = clamp(-d / bezel, 0.0, 1.0);
 
     // The outward normal of the edge, from the gradient of the distance.
@@ -130,14 +138,7 @@ vec4 liquid_glass(vec2 p, vec2 half_size) {
     float shift = tan(tilt - refracted) * rim_height(x);
     // In the frame of the pane, towards its middle: the rim magnifies.
     vec2 offset_local = -normal * shift * liquid.y;
-
-    // Back to pixels of the target: the inverse of the linear part of the
-    // map from target pixels to the pane.
-    mat2 to_local = mat2(clip_row_x.x, clip_row_y.x, clip_row_x.y, clip_row_y.y);
-    float det = to_local[0][0] * to_local[1][1] - to_local[1][0] * to_local[0][1];
-    mat2 to_frag = mat2(to_local[1][1], -to_local[0][1], -to_local[1][0], to_local[0][0])
-        / (abs(det) > 1e-6 ? det : 1.0);
-    vec2 offset = to_frag * offset_local;
+    vec2 offset = vec2(dot(to_frag.xy, offset_local), dot(to_frag.zw, offset_local));
 
     // A slight dispersion: red bends less than blue.
     vec4 color = blurred(gl_FragCoord.xy + offset);
@@ -150,11 +151,11 @@ vec4 liquid_glass(vec2 p, vec2 half_size) {
     // The specular edge: a line of light along the very edge, and a softer
     // glow down the rim, both strongest where the edge faces the light (top
     // left) or its reflection (bottom right).
-    vec2 light = normalize(vec2(-0.55, -0.85));
-    float facing = abs(dot(normal, light));
+    float facing = abs(dot(normal, LIGHT_DIR));
     float width = max(1.5, bezel * 0.07);
     float line = 1.0 - smoothstep(width * 0.5, width, -d);
-    float glow = pow(1.0 - x, 3.0);
+    float u = 1.0 - x;
+    float glow = u * u * u;
     float specular = liquid.z * (line * (0.5 + 0.5 * facing) + glow * 0.5 * facing * facing);
     vec3 tint = liquid_tint.rgb;
     if (liquid_tint.a >= 0.0) {
@@ -175,29 +176,44 @@ void main() {
     vec2 half_size = shape_size * 0.5;
     vec2 p = local - half_size;
 
+    float coverage;
     vec4 color;
-    if (mask_mode == 2) {
-        color = liquid_glass(p, half_size);
+    if (mask_mode == 0 || mask_mode == 2) {
+        float d = rounded_distance(p, half_size);
+        if (d > 0.5) {
+            discard;
+        }
+        coverage = 1.0 - smoothstep(-0.5, 0.5, d);
+        if (mask_mode == 2) {
+            color = liquid_glass(p, half_size, d);
+        } else {
+            color = blurred(gl_FragCoord.xy);
+            color.rgb = adjust_saturation(color.rgb, saturation);
+        }
     } else {
+        vec2 mask_uv = (gl_FragCoord.xy - mask_origin) * mask_texel;
+        if (any(lessThan(mask_uv, vec2(0.0))) || any(greaterThan(mask_uv, mask_max))) {
+            discard;
+        }
+        float round_cov = 1.0;
+        if (radii != vec4(0.0)) {
+            float d = rounded_distance(p, half_size);
+            if (d > 0.5) {
+                discard;
+            }
+            round_cov = 1.0 - smoothstep(-0.5, 0.5, d);
+        }
+        coverage = smoothstep(0.2, 0.4, texture2D(mask_tex, mask_uv).a) * round_cov;
+        if (coverage <= 0.0) {
+            discard;
+        }
         color = blurred(gl_FragCoord.xy);
         color.rgb = adjust_saturation(color.rgb, saturation);
     }
+
     // A subtle grain against banding.
     float noise = (rand(gl_FragCoord.xy) - 0.5) * (1.5 / 255.0);
     color.rgb = clamp(color.rgb + noise, 0.0, 1.0);
-
-    float coverage = 0.0;
-    if (mask_mode == 0 || mask_mode == 2) {
-        coverage = rounded(p, half_size);
-    } else {
-        vec2 mask_uv = (gl_FragCoord.xy - mask_origin) * mask_texel;
-        if (all(greaterThanEqual(mask_uv, vec2(0.0))) && all(lessThanEqual(mask_uv, mask_max))) {
-            coverage = smoothstep(0.2, 0.4, texture2D(mask_tex, mask_uv).a);
-            if (radii != vec4(0.0)) {
-                coverage *= rounded(p, half_size);
-            }
-        }
-    }
 
     color = color * coverage * alpha;
 
