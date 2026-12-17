@@ -2,7 +2,7 @@
 
 - **Priorité :** faible
 - **Nature :** évolution
-- **Zone :** `crates/compositor/src/input.rs`, `game.rs` (décision pure), `render/`
+- **Zone :** `crates/compositor/src/input/`, `game.rs` (décision pure), `render/`
 - **Se vérifie :** par tests et en imbriqué
 - **Certitude :** absence lue dans le code
 

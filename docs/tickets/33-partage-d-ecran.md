@@ -2,7 +2,7 @@
 
 - **Priorité :** haute
 - **Nature :** fonction manquante
-- **Zone :** `crates/compositor` (protocoles, `render/`, `backend/udev.rs`), `config/coquille-portals.conf`, `crates/dock` (sélecteur, voyant)
+- **Zone :** `crates/compositor` (protocoles, `render/`, `backend/udev/`), `config/coquille-portals.conf`, `crates/dock` (sélecteur, voyant)
 - **Se vérifie :** protocole et portail en imbriqué, écrans ancrés sur le matériel
 - **Certitude :** absence lue dans le code ; la prise en charge d'`ext-image-copy-capture` par `xdg-desktop-portal-wlr` est à vérifier sur la version installée
 

@@ -2,7 +2,7 @@
 
 - **Priorité :** faible
 - **Nature :** évolution
-- **Zone :** `crates/compositor/src/input.rs`, `backend/udev.rs`
+- **Zone :** `crates/compositor/src/input/`, `backend/udev/`
 - **Se vérifie :** sur le portable
 - **Certitude :** absence lue dans le code
 

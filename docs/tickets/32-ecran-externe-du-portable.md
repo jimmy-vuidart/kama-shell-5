@@ -2,7 +2,7 @@
 
 - **Priorité :** faible
 - **Nature :** évolution
-- **Zone :** `backend/udev.rs`, `outputs.rs`, `input.rs` (capot)
+- **Zone :** `backend/udev/`, `outputs.rs`, `input/` (capot)
 - **Se vérifie :** sur le portable
 - **Certitude :** absence lue dans le code
 

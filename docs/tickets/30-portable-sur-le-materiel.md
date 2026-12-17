@@ -2,7 +2,7 @@
 
 - **Priorité :** haute
 - **Nature :** vérification
-- **Zone :** `backend/udev.rs`, `scale.rs`, `xwayland.rs`, dock (`backend/backlight.rs`, `backend/battery.rs`)
+- **Zone :** `backend/udev/`, `scale.rs`, `xwayland.rs`, dock (`backend/backlight.rs`, `backend/battery.rs`)
 - **Se vérifie :** sur le portable, avec Jimmy
 - **Certitude :** écrit et vérifié en imbriqué, jamais exécuté sur le portable
 

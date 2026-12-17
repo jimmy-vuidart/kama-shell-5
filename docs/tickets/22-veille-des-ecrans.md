@@ -2,7 +2,7 @@
 
 - **Priorité :** haute
 - **Nature :** vérification
-- **Zone :** `crates/compositor/src/idle.rs`, `backend/udev.rs`, `crates/config`, `crates/settings`
+- **Zone :** `crates/compositor/src/idle.rs`, `backend/udev/`, `crates/config`, `crates/settings`
 - **Se vérifie :** protocoles en imbriqué, extinction sur le matériel
 
 ## Fait

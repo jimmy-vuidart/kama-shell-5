@@ -2,7 +2,7 @@
 
 - **Priorité :** évolution
 - **Nature :** fonction manquante
-- **Zone :** `crates/compositor/src/state.rs`, `backend/udev.rs`, `backend/winit.rs`
+- **Zone :** `crates/compositor/src/state.rs`, `backend/udev/`, `backend/winit.rs`
 - **Se vérifie :** protocole en imbriqué, horodatages sur le matériel
 - **Certitude :** absence lue dans le code
 

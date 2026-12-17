@@ -2,7 +2,7 @@
 
 - **Priorité :** moyenne
 - **Nature :** performance
-- **Zone :** `crates/compositor/src/input.rs`, `panels.rs`
+- **Zone :** `crates/compositor/src/input/`, `panels.rs`
 - **Se vérifie :** en imbriqué
 - **Certitude :** lu dans le code ; coût non mesuré
 

@@ -2,7 +2,7 @@
 
 - **Priorité :** faible
 - **Nature :** robustesse, performance
-- **Zone :** `crates/compositor/src/decoration/icons.rs`, `decoration/paint.rs`, `crates/apps/src/icons.rs`
+- **Zone :** `crates/compositor/src/decoration/icons.rs`, `decoration/paint/`, `crates/apps/src/icons.rs`
 - **Se vérifie :** en imbriqué
 - **Certitude :** lu dans le code ; à-coups non mesurés
 
@@ -32,7 +32,7 @@ image retarde le dessin et les entrées. Deux choses s'y font encore.
    `gsettings`. C'est fait à la première image décorée et à chaque changement
    de thème ou d'accent.
 
-Déjà réglé : `043a0b8` a sorti l'appel `gsettings` du chemin de rendu (lu une seule fois au démarrage puis hors des fils d'interface), et avec Reversal installé (vérifié par `scripts/install.sh`), `gsettings` n'est plus appelé. De plus, `a866422` a retiré `.with_cache()` dans `apps/src/icons.rs`. Le dock charge ses icônes dans `spawn_blocking` (`dock/src/app.rs`). Reste principalement la rastérisation asynchrone des icônes côté compositeur.
+Déjà réglé : `043a0b8` a sorti l'appel `gsettings` du chemin de rendu (lu une seule fois au démarrage puis hors des fils d'interface), et avec Reversal installé (vérifié par `scripts/install.sh`), `gsettings` n'est plus appelé. De plus, `a866422` a retiré `.with_cache()` dans `apps/src/icons.rs`. Le dock charge ses icônes dans `spawn_blocking` (`dock/src/app/lifecycle.rs`). Reste principalement la rastérisation asynchrone des icônes côté compositeur.
 
 ## Conséquence
 

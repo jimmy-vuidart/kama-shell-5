@@ -2,7 +2,7 @@
 
 - **Priorité :** haute
 - **Nature :** vérification
-- **Zone :** `crates/compositor/src/backend/udev.rs`, `backend/hotplug.rs`
+- **Zone :** `crates/compositor/src/backend/udev/`, `backend/hotplug.rs`
 - **Se vérifie :** sur le matériel seulement
 
 ## Fait

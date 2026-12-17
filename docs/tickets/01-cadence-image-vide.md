@@ -3,7 +3,7 @@
 - **Statut :** fait pour l'essentiel (`7ef9e11`), à vérifier sur le matériel
 - **Priorité :** haute
 - **Nature :** performance (saccades en jeu)
-- **Zone :** `crates/compositor/src/backend/udev.rs`, `state.rs`, `handlers/compositor.rs`
+- **Zone :** `crates/compositor/src/backend/udev/`, `state.rs`, `handlers/compositor.rs`
 - **Se vérifie :** sur le matériel seulement
 - **Certitude :** mécanisme lu dans le code ; effet ressenti à confirmer
 

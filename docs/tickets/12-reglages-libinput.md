@@ -2,7 +2,7 @@
 
 - **Priorité :** faible
 - **Nature :** évolution (faite, à vérifier)
-- **Zone :** `crates/compositor/src/backend/udev.rs`, `config.rs`, `crates/config`, `crates/settings`
+- **Zone :** `crates/compositor/src/backend/udev/`, `config.rs`, `crates/config`, `crates/settings`
 - **Se vérifie :** sur le matériel seulement
 - **Certitude :** implémenté, jamais essayé sur le matériel
 
@@ -25,7 +25,7 @@ valeurs non accélérées) ne sont pas touchés ; le pointeur du bureau, si.
 - Implémenté :
   - Section `[mouse]` dans `config.toml` (`accel_speed`, `accel_profile`, `natural_scroll`, `left_handed`).
   - Prise en charge dans `coquille-config` (`Settings`, `Change`, `apply`).
-  - Application libinput dans `crates/compositor/src/backend/udev.rs` à l'ajout de périphérique (`DeviceAdded`) et au rechargement de configuration (`reload_config`).
+  - Application libinput dans `crates/compositor/src/backend/udev/devices.rs` à l'ajout de périphérique (`DeviceAdded`) et au rechargement de configuration (`reload_config`).
   - Page « Souris » ajoutée à l'application `coquille-settings` avec curseur de vitesse (-100..=100), choix de profil (Adaptatif / Plat), défilement naturel et inversion des boutons pour gauchers.
 - Reste à vérifier sur le matériel physique avec Jimmy.
 
