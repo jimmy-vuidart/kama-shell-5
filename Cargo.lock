@@ -875,6 +875,7 @@ dependencies = [
 name = "coquille-win"
 version = "0.1.0"
 dependencies = [
+ "coquille-apps",
  "coquille-config",
  "coquille-ipc",
  "coquille-model",

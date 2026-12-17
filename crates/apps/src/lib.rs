@@ -8,6 +8,7 @@ mod catalog;
 pub mod desktop;
 mod icons;
 mod reversal;
+pub mod steam;
 #[cfg(windows)]
 mod windows_apps;
 

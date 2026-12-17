@@ -1,4 +1,6 @@
-//! Steam library discovery on Windows (registry `SteamPath` + VDF/ACF parsing).
+//! Steam library discovery on Windows: the libraries and manifests read by
+//! `coquille_apps::steam` (registry `SteamPath`, VDF/ACF), indexed by the
+//! folder each game is installed in.
 //!
 //! Maps installed game directories (`steamapps/common/<installdir>`) to
 //! `steam_app_<appid>` so `coquille_model::AppKey::is_game()` works identically
@@ -7,6 +9,8 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 use std::path::{Path, PathBuf};
+
+use coquille_apps::steam;
 
 /// An installed Steam game directory mapped to its `steam_app_<id>` key.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,7 +29,7 @@ impl SteamIndex {
     /// Scans Steam libraries starting from the Windows registry `SteamPath`.
     #[cfg(windows)]
     pub fn discover() -> Self {
-        let Some(root) = read_steam_path_from_registry() else {
+        let Some(root) = steam::steam_root() else {
             return Self::default();
         };
         Self::from_steam_root(&root)
@@ -33,31 +37,10 @@ impl SteamIndex {
 
     /// Scans Steam libraries starting from `root` (e.g. `C:\Program Files (x86)\Steam`).
     pub fn from_steam_root(root: &Path) -> Self {
-        let mut libraries = vec![root.to_path_buf()];
-        let vdf_path = root.join("steamapps").join("libraryfolders.vdf");
-        if let Ok(content) = std::fs::read_to_string(&vdf_path) {
-            for extra in parse_library_folders(&content) {
-                let p = PathBuf::from(extra);
-                if !libraries.iter().any(|existing| eq_path_ci(existing, &p)) {
-                    libraries.push(p);
-                }
-            }
-        }
-
         let mut games = Vec::new();
-        for lib in libraries {
-            let steamapps = lib.join("steamapps");
-            let Ok(entries) = std::fs::read_dir(&steamapps) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                    continue;
-                };
-                if !name.starts_with("appmanifest_") || !name.ends_with(".acf") {
-                    continue;
-                }
+        for library in steam::libraries(root) {
+            let steamapps = library.join("steamapps");
+            for path in steam::manifests(&library) {
                 let Ok(text) = std::fs::read_to_string(&path) else {
                     continue;
                 };
@@ -94,44 +77,11 @@ impl SteamIndex {
     }
 }
 
-/// Extracts `"path" "..."` values from `libraryfolders.vdf`.
-pub fn parse_library_folders(vdf: &str) -> Vec<String> {
-    let mut paths = Vec::new();
-    for line in vdf.lines() {
-        if let Some((key, value)) = parse_vdf_kv(line)
-            && key.eq_ignore_ascii_case("path")
-            && !value.is_empty()
-        {
-            paths.push(value.replace("\\\\", "\\"));
-        }
-    }
-    paths
-}
-
 /// Extracts `(appid, installdir)` from a Steam `appmanifest_*.acf`.
 pub fn parse_app_manifest(acf: &str) -> Option<(u32, String)> {
-    let mut app_id = None;
-    let mut install_dir = None;
-    for line in acf.lines() {
-        let Some((key, value)) = parse_vdf_kv(line) else {
-            continue;
-        };
-        if key.eq_ignore_ascii_case("appid") {
-            app_id = value.parse::<u32>().ok();
-        } else if key.eq_ignore_ascii_case("installdir") && !value.is_empty() {
-            install_dir = Some(value.to_owned());
-        }
-    }
-    Some((app_id?, install_dir?))
-}
-
-fn parse_vdf_kv(line: &str) -> Option<(&str, &str)> {
-    let mut parts = line.trim().split('"');
-    let _before = parts.next()?;
-    let key = parts.next()?;
-    let _between = parts.next()?;
-    let value = parts.next()?;
-    Some((key, value))
+    let app_id = steam::manifest_value(acf, "appid")?.parse().ok()?;
+    let install_dir = steam::manifest_value(acf, "installdir").filter(|dir| !dir.is_empty())?;
+    Some((app_id, install_dir.to_owned()))
 }
 
 fn normalize_path(path: &Path) -> String {
@@ -139,59 +89,6 @@ fn normalize_path(path: &Path) -> String {
         .replace('\\', "/")
         .trim_end_matches('/')
         .to_ascii_lowercase()
-}
-
-fn eq_path_ci(a: &Path, b: &Path) -> bool {
-    normalize_path(a) == normalize_path(b)
-}
-
-#[cfg(windows)]
-fn read_steam_path_from_registry() -> Option<PathBuf> {
-    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
-    use windows::core::w;
-
-    let mut size: u32 = 0;
-    // SAFETY: Standard Win32 two-step `RegGetValueW` size query on `HKEY_CURRENT_USER`.
-    #[allow(unsafe_code)]
-    let status = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            w!("Software\\Valve\\Steam"),
-            w!("SteamPath"),
-            RRF_RT_REG_SZ,
-            None,
-            None,
-            Some(&mut size),
-        )
-    };
-    if status.is_err() || size == 0 {
-        return None;
-    }
-
-    let mut buf = vec![0u16; (size as usize).div_ceil(2)];
-    // SAFETY: `buf` has at least `size` bytes allocated for the `REG_SZ` string.
-    #[allow(unsafe_code)]
-    let status = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            w!("Software\\Valve\\Steam"),
-            w!("SteamPath"),
-            RRF_RT_REG_SZ,
-            None,
-            Some(buf.as_mut_ptr().cast()),
-            Some(&mut size),
-        )
-    };
-    if status.is_err() {
-        return None;
-    }
-    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-    let path = String::from_utf16_lossy(&buf[..len]);
-    if path.is_empty() {
-        None
-    } else {
-        Some(PathBuf::from(path))
-    }
 }
 
 #[cfg(test)]
@@ -214,10 +111,10 @@ mod tests {
         }
         "#;
         assert_eq!(
-            parse_library_folders(vdf),
+            steam::parse_libraries(vdf),
             vec![
-                r"C:\Program Files (x86)\Steam".to_owned(),
-                r"D:\SteamLibrary".to_owned(),
+                PathBuf::from(r"C:\Program Files (x86)\Steam"),
+                PathBuf::from(r"D:\SteamLibrary"),
             ]
         );
     }
