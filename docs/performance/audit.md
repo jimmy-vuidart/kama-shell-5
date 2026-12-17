@@ -12,21 +12,25 @@ Cocher `[x]` au fur et à mesure que les points sont traités. Certains points r
 
 ## Passe du 17 décembre 2026
 
-Relu et réconcilié contre le code lors de l'audit technique complet ([`../audit-technique.md`](../audit-technique.md)), puis après le lot 1 (`a866422`). Les écarts par rapport à la passe du 29 novembre 2026 :
+Relu et réconcilié contre le code lors de l'audit technique complet ([`../audit-technique.md`](../audit-technique.md)), puis après les lots 1 (`a866422`), 2 et 3 (`57cea1b`–`377aa53`). Les écarts par rapport à la passe du 29 novembre 2026 :
 
 | N° | Statut | Précision |
 |---|---|---|
 | `#4` | partiel | `Hold::Locked` et `find_panel` sont bien en place, mais il reste encore 2× `hit_test` par mouvement et jusqu'à 27× `with_renderer_surface_state` en jeu confiné. |
 | `#7` | partiel | `.with_cache()` retiré de `apps/src/icons.rs` (`a866422`, stoppe la fuite interne `freedesktop-icons` et rétablit `forget_icons()`). Restent les `stat()` sur chemins absolus et les `Mutex`/allocations en `view()`. |
 | `#9` | partiel | L'éviction 90 s de `vendor/iced_wgpu` était cassée (`should_trim` remis à `false` aussitôt) : corrigée en `a866422` via `last_trim` plafonné à 5 s tant que le cache n'est pas vide. |
-| `#10` | ouvert | Nuance : passer l'opacité des drop zones en uniform ne suffit pas seul ; dans `vendor/smithay/.../damage/mod.rs` (`L544, 699-725`), tout damage d'un `FramebufferEffect` déclenche `needs_capture = true`. |
-| `#11` | ouvert | L'UB GLSL ES 1.00 `pow(x, 2.0)` pour `x < 0` (thème `gold`) est remplacée par `dx * dx` (`a866422`). Overdraw, `discard` anticipé et centre plat restent ouverts. |
+| `#10` | **réglé** *(nuance)* | Blit et pyramide en demi-résolution (`GL_LINEAR`) + `ScratchPool` partagé par contexte EGL (`57cea1b`). L'opacité `overlay_alpha` reste inchangée car dans `vendor/smithay/.../damage/mod.rs` (`L544, 699-725`), tout damage d'un `FramebufferEffect` déclenche `needs_capture = true`. |
+| `#11` | **réglé** | `dx * dx` (`a866422`), puis découpage `dst`/`damage` sur `shape` (+1 px AA), `discard` anticipé avant fetch, matrice `to_frag` CPU, centre plat à 1 fetch et `u * u * u` (`57cea1b`). |
+| `#12` | **réglé** | `glTexParameteri` une fois dans `ensure_with()`, `current_target()` dédupliqué, `glGetError` limité aux builds debug (`57cea1b`). |
+| `#15` | **réglé** | Dispatch exclusif dans `CompositorHandler::commit`, retour anticipé sur sous-surface sync, pas de redraw pour fenêtre cachée/réduite, `commit_panel_root` ne réarrange que si l'état layer-shell change (`b8a2686`). |
+| `#17` | partiel | Décodage/scale fond d'écran asynchrone + déduplication `CacheKey` + 1:1 sans bicubique et encodage PNG capture sur worker pool (`b8a2686`) ; `Catalog::find` indexé en `HashMap` (`8d1749a`). Restent : reload `Applications::identity` asynchrone, `TextureRenderElement::from_static_texture` et `ShapeCache` en mode freeze. |
 | `#18` | **réglé** | `TrayPixmap` et `Icon` (dans `Notice`) mettent en cache leur `image::Handle` (`a866422`), plus de `Handle::from_rgba` dans `view()`. |
-| `#19` | ouvert *(aggravé)* | `dock/backend/audio.rs` lance désormais 5 `pactl` séquentiels (au lieu de 3). `MissedTickBehavior::Delay` ajouté en `a866422` (`audio`, `battery`, `services`). |
-| `#21` | partiel | `ureq::Agent` partagé en `LazyLock` pour `tasks` et `foundry` (`c13f192`). Les recalculs dans `view()` et le polling hors visibilité/en jeu restent ouverts. |
+| `#19` | partiel | `nmcli`/`bluetoothctl`/`upower`/`busctl` remplacés par `zbus` et `installed.rs` (3 s) par `inotify` (`8963e76`) ; `MissedTickBehavior::Delay` (`a866422`). Restent : `dock/backend/audio.rs` (5 `pactl` séquentiels sans debounce) et le poll `backlight` 2 s. |
+| `#21` | **réglé** | `ureq::Agent` partagé (`c13f192`) ; `Catalog` et Steam indexés, caches `identities`/`apps_folded`/`started_games`, `Notice::plain_body` précalculé, polling HTTPS suspendu hors lanceur ou en jeu ancré et cache 10 min de `GET /projects` (`8d1749a`). |
 | `#22` | **réglé** | `settings` ne relit `config.toml` sur `Event::State` que si thème ou accent changent, garde les sinks `pactl` pré-parsés et charge `DefaultApps::load()` en `spawn_blocking` (`a866422`). |
+| `#23` | **réglé** | `FrameScene` préparée une fois par lot avant la boucle par écran (sautée si seul un écran ancré est dû et qu'un autre est libre) et `keep_animating()` appelé une fois après la boucle (`b8a2686`). *(À valider sur matériel.)* |
 | `#26` | partiel | `focused()` hoisté et `Shell::sync` indexé OK ; `Desk::arrangement()` reste super-linéaire et `State::manage()` l'appelle toujours 2–3×. |
-| `#27` | partiel | `dock/backend/tray.rs` réutilise la connexion `zbus` pour `context_menu` (`7958b5e`). Restent `volumes.json`, X11 primary roundtrip, `CursorImages`, VDF et `read_dir` tray. |
+| `#27` | partiel | `dock/backend/tray.rs` réutilise la connexion `zbus` (`7958b5e`) et `Dock::new` déporte `Catalog`/`steam::load`/`load_playtimes` en `spawn_blocking` (`377aa53`). Restent : debounce `volumes.json`, X11 primary roundtrip, `CursorImages`, VDF streaming et `read_dir` tray. |
 | `#28` | partiel | `xdg_activation` appelle `retain_tokens()` (`c13f192`), `Glyph::handle()` est caché dans un `OnceLock` (`a866422`), et `Icon::Pixels` est redimensionné à 64×64 avec `actions`/`Icon::Named`/`File` bornés (`7958b5e`). Restent : zombies (ticket 10) et `fit_bars()`. |
 | `#31` | partiel | Correction : `Painter::fitted` **est** borné à 512 entrées ; seuls `SwashCache` et `IconCache` restent sans borne. |
 | `#32` | **réglé** | `default-features = false` sur `iced_layershell` dans `dock`, `login` et `polkit` (`a866422`) supprime effectivement `mundy`, `async-io` et le blocage 200 ms au démarrage (et `coquille-login-core` les retire aussi de `settings`). `polkit` continue de lire `theme`/`accent` sur `Event::State` (coût négligeable). |
@@ -42,10 +46,9 @@ Relu et réconcilié contre le code lors de l'audit technique complet ([`../audi
   - `login` : minuteur `confirming` arrêté à expiration.
   - `keyring` : aucune écriture disque quand seule la collection éphémère `session` change.
   - Build : `iced` passe de `"image"` à `"image-without-codecs"` (retire `rav1e`, `rayon` et les codecs inutilisés).
-- **Encore ouverts (voir Lot 3 de `docs/audit-technique.md`)** :
-  - `files` : virtualisation de `content.rs` (`C11`), remplacement du poll 5 s + `df` + `child_count` récursif par `inotify` + `statvfs` + comptage différé, réutilisation de `zbus::Connection::system()`.
-  - `dock` : chargement asynchrone de `Dock::new`, `notice_card` non virtualisées (200 entrées), `unread_for`, `syncthing`/`gdrive`/`audio_win`.
-  - `compositor` : `keep_animating()` / `switcher.rs` réveillant tous les écrans, `handle.raw_syms()` répété par frappe, `Pending` sur écran déconnecté.
+- **Encore ouverts** :
+  - `dock` : `notice_card` non virtualisées (200 entrées), `unread_for`, `syncthing`/`gdrive`/`audio_win`.
+  - `compositor` : `handle.raw_syms()` répété par frappe, `Pending` sur écran déconnecté.
   - `login` / `win` : sondage `watch_login` 10 Hz ; `SetWinEventHook(EVENT_MIN, EVENT_MAX)` global et `mgr.snapshot()` O(W²) côté Windows.
 
 ---
@@ -169,19 +172,19 @@ Ordre conseillé : **#13** (une ligne, bug réel), **#25** (fiabilité du dock),
 
 ## Élevés
 
-- [ ] **#10 — `[Avéré]` Dual Kawase blur : passe 1:1 pleine résolution, pyramides `down[]` non mutualisées et re-captures via `blur_margin`**
+- [x] **#10 — `[Avéré]` Dual Kawase blur : passe 1:1 pleine résolution, pyramides `down[]` non mutualisées et re-captures via `blur_margin`**
   - **Où** : `crates/compositor/src/render/glass.rs:114-147`, `crates/compositor/src/render/glass.rs:590-668`, `crates/compositor/src/render/scene.rs:1265-1277`
   - **Cause** : Copie `glBlitFramebuffer` 1:1 et passe finale `up[0]` (8 taps) en pleine résolution 1:1 (jusqu'à 3840×2160 = 33,2 Mo, 8 à 12 passes en 4K). Chaque `GlassElement` garde ses propres textures intermédiaires `down[]` en VRAM (50–80 textures sur 3 écrans). `blur_margin` (32–76 px, jusqu'à 437 px à `strength = 5` en 4K) déborde du dock dans les fenêtres adjacentes à 8 px : un défilement/vidéo près du dock refloute toute la barre à 60–144 FPS. Idem pendant le fondu des drop zones (`overlay_alpha`).
   - **Impact** : Coût GPU/VRAM et consommation batterie élevés en 4K Intel ; saccades pendant un glisser de fenêtre ou un défilement près de la barre latérale.
   - **Piste** : Blitter en demi-résolution (`GL_LINEAR`) et arrêter l'upsample à demi-résolution ; mutualiser un pool scratch `down[]` dans `SharedGl` ; passer l'opacité des drop zones en uniform au lieu de `Element::alpha`.
 
-- [ ] **#11 — `[Avéré]` Overdraw 2,5×–3,2× dans `draw_glass` et coût excessif du shader `glass.frag` (`liquid_glass`)**
+- [x] **#11 — `[Avéré]` Overdraw 2,5×–3,2× dans `draw_glass` et coût excessif du shader `glass.frag` (`liquid_glass`)**
   - **Où** : `crates/compositor/src/render/glass.rs:891-901`, `crates/compositor/src/render/shaders/glass.frag:108-196`
   - **Cause** : `draw_glass` rastérise `dst = self.geometry` (`shape + 2 * blur_margin`, 60–70 % de pixels hors forme), et `glass.frag` ne fait aucun `discard` anticipé : sur la marge extérieure et le centre plat d'une pilule, il exécute 6 SDF, `pow`/`atan`/`sin`/`asin`/`tan`, une inversion `mat2` par pixel sur des uniforms constants, et 3 fetches de texture.
   - **Impact** : Gaspillage massif de cycles ALU/TMU, particulièrement sensible sur Intel 4K.
   - **Piste** : Restreindre `dst` et `damage` à `self.shape.intersection(dst)` dans `draw_glass` ; calculer la SDF en premier avec `if (d > 0.5) discard;` ; court-circuiter le centre plat (`-d >= bezel`) à 1 fetch ; précalculer la matrice inverse côté CPU.
 
-- [ ] **#12 — `[Avéré]` Requêtes synchrones OpenGL (`glGetError`, `glGetIntegerv`) et `glTexParameteri` répétés dans `glass.rs`**
+- [x] **#12 — `[Avéré]` Requêtes synchrones OpenGL (`glGetError`, `glGetIntegerv`) et `glTexParameteri` répétés dans `glass.rs`**
   - **Où** : `crates/compositor/src/render/glass.rs:496-586`, `crates/compositor/src/render/glass.rs:627-634`, `crates/compositor/src/render/glass.rs:880-887`
   - **Cause** : 2× `glGetError()`, jusqu'à 11 `glGetIntegerv`/`glIsEnabled` (dont `DRAW_FRAMEBUFFER_BINDING` et `VIEWPORT` lus deux fois) par `capture()`/`draw_mask()`, et `glTexParameteri` ×4 sur chaque passe (`2 * passes` fois) et sur `mask_tex` à chaque `draw_glass`.
   - **Impact** : Casse `mesa_glthread` sur Intel et sérialise le pipeline GL à chaque capture de flou.
@@ -199,7 +202,7 @@ Ordre conseillé : **#13** (une ligne, bug réel), **#25** (fiabilité du dock),
   - **Impact** : Perte silencieuse et irréversible du VRR / direct scanout jusqu'au redémarrage.
   - **Piste** : Compteur d'échecs consécutifs (ex. 3–5 frames) et réinitialisation à chaque nouveau jeu ancré.
 
-- [ ] **#15 — `[Avéré]` `CompositorHandler::commit` : travail redondant à 240 FPS et redraws de surfaces invisibles / panneaux**
+- [x] **#15 — `[Avéré]` `CompositorHandler::commit` : travail redondant à 240 FPS et redraws de surfaces invisibles / panneaux**
   - **Où** : `crates/compositor/src/handlers/compositor.rs:72-117`, `crates/compositor/src/panels.rs:193-264`
   - **Cause** : Chaque `wl_surface.commit` exécute 2 scans O(W) des fenêtres, `map_window`, 2 remontées `get_parent`, 3 lookups `layer_map_for_output` dans `commit_panel`, les popups, puis `queue_redraw()` inconditionnellement — même pour une fenêtre cachée derrière celle affichée, réduite ou masquée derrière un jeu. Sur commit d'un panneau animé, `commit_panel()` exécute `map.arrange()`, `tell_panels_scale()` et 2× `self.panels()` à chaque frame.
   - **Impact** : Surcoût CPU par frame en jeu 240 FPS ; réveils GPU continus causés par des fenêtres invisibles.
@@ -238,7 +241,7 @@ Ordre conseillé : **#13** (une ligne, bug réel), **#25** (fiabilité du dock),
   - **Impact** : Charge GPU/CPU soutenue précisément lorsque la batterie est critique.
   - **Piste** : Armer un unique timer one-shot jusqu'à la prochaine échéance `expire_ms.is_some()` (aucun timer si tous les toasts visibles sont sticky).
 
-- [ ] **#21 — `[Avéré]` Dock : recalculs massifs dans `view()` (`identify()`, `filter_apps()`, `started_games()`, `plain_text()`) + polling HTTPS 60 s hors visibilité**
+- [x] **#21 — `[Avéré]` Dock : recalculs massifs dans `view()` (`identify()`, `filter_apps()`, `started_games()`, `plain_text()`) + polling HTTPS 60 s hors visibilité**
   - **Où** : `crates/dock/src/ui/launcher.rs`, `crates/dock/src/ui/cards.rs`, `crates/dock/src/ui/controls.rs:421-707`, `crates/dock/src/model/mod.rs:57-123`, `crates/dock/src/app.rs:1580-1678`, `crates/dock/src/backend/tasks.rs:56-67`, `crates/dock/src/backend/foundry.rs:101-116`
   - **Cause** : `dock.identify()` scanne les jeux Steam (avec `format!("steam_app_{}")` par jeu) puis `Catalog::find` (4× O(N) + `.to_lowercase()`), appelé jusqu'à 80–90 fois par `view()` (et à 12,5 Hz dans le mixeur). `filter_apps`, `started_games` (24 items × 3 écrans) et `plain_text` (×200) recalculent à chaque `view()`. Côté réseau, les cartes du lanceur font 3 requêtes HTTPS/min même lanceur fermé ou jeu ancré, en recréant un `ureq::Agent` neuf à chaque minute (pas de keep-alive / cache TLS).
   - **Impact** : Latence de frappe, churn allocateur CPU sur `view()`, réveils réseau/Wi-Fi et charge TLS inutiles.
@@ -253,7 +256,7 @@ Ordre conseillé : **#13** (une ligne, bug réel), **#25** (fiabilité du dock),
   - **Cause** : Chaque changement de focus ou de titre de fenêtre déclenche `read_file()` → relecture `config.toml` + 2 `Command::new("pactl").output()` synchrones sur le thread UI, même hors page Audio.
   - **Piste** : Ne relire la config que sur `Event::ConfigChanged` et charger les sinks en `spawn_blocking` uniquement à l'ouverture de la page Audio.
 
-- [ ] **#23 — `[Avéré]` `refresh_chrome()`, `refresh_switcher()`, `keep_animating()` et `panels()` exécutés N fois par cycle (par écran)**
+- [x] **#23 — `[Avéré]` `refresh_chrome()`, `refresh_switcher()`, `keep_animating()` et `panels()` exécutés N fois par cycle (par écran)**
   - **Où** : `crates/compositor/src/backend/udev.rs:665-692`, `crates/compositor/src/backend/udev.rs:880`, `crates/compositor/src/animate.rs:213-237`, `crates/compositor/src/shell.rs:417-537`
   - **Cause** : Exécutés 3 fois par cycle sur 3 écrans avec allocations de `TitlebarSpec` (`String`/`Vec`) juste pour comparer `==`. `keep_animating()` réveille les 3 écrans tant qu'une animation joue sur 1 écran et peut purger une animation avant que les écrans suivants ne dessinent leur dernière frame.
   - **Piste** : Appeler `refresh_chrome`/`refresh_switcher` une fois avant la boucle (avec dirty flag + comparaison par `&str`), et `keep_animating()` une fois après la boucle en marquant uniquement les `OutputId` animés.

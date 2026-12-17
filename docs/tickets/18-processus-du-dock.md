@@ -6,6 +6,12 @@
 - **Se vérifie :** en imbriqué
 - **Certitude :** lu dans le code ; coût non mesuré
 
+## Avancement (17 décembre 2026)
+
+- **Point 1 réglé (`8963e76`)** : `nmcli`, `bluetoothctl`, `upower` et `busctl` sont remplacés sous Linux par des abonnements/appels `zbus` (drain 150 ms / 300 ms), et le scan `installed.rs` (3 s) par `inotify` (`coquille_ui::watch`, debounce 2 s).
+- **Point 3 réglé** : `audio.rs` regroupe déjà les requêtes de volume/muet en file sur la dernière valeur demandée.
+- **Reste ouvert** : le point 2 (`audio.rs` relance encore 5 `pactl` séquentiels par événement sans debounce) ainsi que le poll `backlight` 2 s sur portable (`#33`).
+
 ## Constat
 
 Le dock passe par les outils des services plutôt que par leurs bibliothèques.
