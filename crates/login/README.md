@@ -30,5 +30,5 @@ target/debug/coquille --backend nested --role center --greeter \
   --spawn "target/debug/coquille-login --demo --root /tmp/essai"
 ```
 
-Installation : `scripts/install.sh --greeter` (voir `docs/developpement.md`).
+Installation : `scripts/install.sh` (voir `docs/developpement.md`).
 Journaux : `/var/lib/coquille-login/log/`.

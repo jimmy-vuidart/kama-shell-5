@@ -19,7 +19,7 @@ Ce fichier ne contient que des consignes stables. Pour le reste :
 - Chaque fichier commence par un commentaire `//!` qui dit son rôle (la recherche du graphe s'en sert).
 - CI locale : `scripts/ci.sh` (fmt, clippy, tests).
 - **Tâche finie et CI verte : commiter sur `main`** sans attendre qu'on le demande. Ne pas pousser sans demande.
-- **En fin de tâche qui touche des binaires ou des scripts : relancer `scripts/install.sh`**, et `scripts/install.sh --greeter` si le compositeur ou l'écran de connexion a changé.
+- **En fin de tâche qui touche des binaires ou des scripts : relancer `scripts/install.sh`** (il installe et met à jour tout, écran de connexion compris).
 - Les API de Smithay et des crates Wayland changent vite : **vérifier la documentation de la version réellement utilisée** (`cargo doc -p smithay`, exemples `anvil`/`smallvil` dans `~/.cargo/git/checkouts/smithay-*/`), jamais de mémoire.
 - Un ticket terminé est supprimé dans le commit qui le règle, et sa ligne est retirée de `docs/tickets/README.md`.
 - Quand une décision de comportement change, mettre à jour `docs/conception/specification.md`, pas ce fichier.
@@ -87,4 +87,4 @@ Même chose par l'outil MCP `codegraph_explore`. Le graphe s'arrête au dépôt 
 - Ne jamais remplacer ma session par défaut ni toucher au gestionnaire de connexion sans me le demander.
 - Pour un essai sur TTY : prévoir une sortie sûre (`Ctrl+Alt+Retour arrière`, `--exit-after`) et rappeler de garder un autre TTY ou un accès SSH.
 - Ne pas installer de paquets système sans m'avoir montré la commande.
-- **`sudo` est disponible sans mot de passe** (`NOPASSWD`) sur le PC de bureau : l'utiliser pour ce que la tâche demande (`scripts/install.sh --session`, `scripts/install.sh --greeter` après un changement du compositeur, de l'écran de connexion ou de leurs fichiers système, réglages dans `/etc`). Les règles ci-dessus restent : ne pas installer de paquet sans montrer la commande, ne pas changer de gestionnaire de connexion ni de session par défaut sans accord, et dire ce qui a été écrit en root.
+- **`sudo` est disponible sans mot de passe** (`NOPASSWD`) sur le PC de bureau : l'utiliser pour ce que la tâche demande (`scripts/install.sh`, réglages dans `/etc`). Les règles ci-dessus restent : ne pas installer de paquet sans montrer la commande, ne pas changer de gestionnaire de connexion ni de session par défaut sans accord, et dire ce qui a été écrit en root.

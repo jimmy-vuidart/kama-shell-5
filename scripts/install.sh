@@ -1,21 +1,24 @@
 #!/usr/bin/env bash
 # Installs coquille for the current user.
 #
-#   scripts/install.sh               build and install in the home directory
-#   scripts/install.sh --session     same, and add coquille to the login screen
-#   scripts/install.sh --greeter     same, and install the login screen of coquille
-#                                    for greetd (without making greetd the login manager)
+#   scripts/install.sh               build and install (or update) everything
 #   scripts/install.sh --uninstall   remove everything that was installed
+#
+# Everything is installed in one go: the programs in the home directory, the
+# sessions of the login screen and the system portals, and, when greetd is
+# there (its user `greeter`), the login screen of coquille. Nothing is asked
+# for: what is missing is added, what exists is updated. greetd is never
+# enabled, and its configuration is only written while greetd is not the
+# active login manager.
 #
 # The icons come from the AUR package reversal-icon-theme-git: the script
 # says when it is missing, and never installs it.
 #
-# Only --session and --greeter need root: --session for the two files of the
-# login screen and the portal file of the keyring, --greeter for the login
-# screen of coquille (programs in /usr/local, where the user `greeter` can
-# run them, the configuration of greetd, the polkit rule of the automatic
-# login). Neither changes the default session nor the login manager. PREFIX
-# (default ~/.local) chooses where the rest goes.
+# Root (sudo) is only used for the system files: sessions and portals, and the
+# login screen of coquille (programs in /usr/local, where the user `greeter`
+# can run them, the polkit rule of the automatic login). Neither the default
+# session nor the login manager is changed. PREFIX (default ~/.local) chooses
+# where the rest goes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -90,40 +93,15 @@ as_root() {
     fi
 }
 
-usage() {
-    cat <<USAGE
-Usage : scripts/install.sh [--session] [--greeter] [--uninstall] [--help]
-  --session     installe aussi les entrées Wayland et les fichiers de portails
-  --greeter     installe aussi l'écran de connexion coquille pour greetd
-  --uninstall   désinstalle coquille (ne peut pas être combiné avec --session/--greeter)
-  --help        affiche cette aide
-USAGE
-}
-
-do_session=false
-do_greeter=false
 do_uninstall=false
-while [[ $# -gt 0 ]]; do
-    case "$1" in
-        --session) do_session=true ;;
-        --greeter) do_greeter=true ;;
-        --uninstall) do_uninstall=true ;;
-        -h|--help)
-            usage
-            exit 0
-            ;;
-        *)
-            echo "Option inconnue : $1" >&2
-            usage >&2
-            exit 2
-            ;;
-    esac
-    shift
-done
-if $do_uninstall && ( $do_session || $do_greeter ); then
-    echo "--uninstall ne peut pas être combiné avec --session ou --greeter." >&2
-    exit 2
-fi
+case "${1:-}" in
+    "") ;;
+    --uninstall) do_uninstall=true ;;
+    *)
+        echo "Usage : scripts/install.sh [--uninstall]" >&2
+        exit 2
+        ;;
+esac
 
 staging=""
 cleanup_staging() {
@@ -349,14 +327,9 @@ if command -v update-desktop-database >/dev/null; then
     update-desktop-database -q "$(dirname "$entry")" || true
 fi
 
-# The entries of the login screen name the session script, which was just
-# replaced: once there, they need no second installation.
-if [[ -e "${session_entries[0]}" ]]; then
-    session_note="déjà installée dans $sessions"
-else
-    session_note="non installée (scripts/install.sh --session)"
-fi
-if $do_session; then
+# Sessions of the login screen and system portals: always (re)installed, so
+# they follow the session script and the portal files.
+{
     # The display managers derived from SDDM (plasmalogin among them) hand
     # Exec to a shell script that runs it unquoted (`exec $@`): quotes would
     # stay part of the program name, and a space would cut it in two. The
@@ -389,15 +362,11 @@ DESKTOP
     as_root "$portals" install -Dm644 -t "$portals" config/coquille.portal config/coquille-files.portal
     rm -rf -- "$staging"
     staging=""
-fi
-greeter_note="non installé (scripts/install.sh --greeter)"
-if $do_greeter; then
-    greeter_user=greeter
-    if ! getent passwd "$greeter_user" >/dev/null; then
-        echo "Il manque l'utilisateur $greeter_user : il vient avec greetd, à installer d'abord :" >&2
-        echo "  sudo pacman -S greetd" >&2
-        exit 1
-    fi
+}
+greeter_user=greeter
+if ! getent passwd "$greeter_user" >/dev/null; then
+    greeter_note="non installé : greetd absent (sudo pacman -S greetd, puis relancer)"
+else
     echo "Installation de l'écran de connexion de coquille (droits administrateur) :"
     staging="$(mktemp -d)"
     install -m755 target/release/coquille target/release/coquille-login \
@@ -422,6 +391,9 @@ if $do_greeter; then
         "$login_dir/last-session" "$login_dir/log"
     if grep -q coquille-greeter "$greetd_config" 2>/dev/null; then
         greetd_note="déjà configuré"
+    elif systemctl is-enabled greetd >/dev/null 2>&1; then
+        # greetd already serves another greeter: never replaced behind the user's back.
+        greetd_note="actif avec un autre greeter, $greetd_config laissé tel quel"
     else
         if [[ -e "$greetd_config" ]]; then
             as_root "$greetd_config" cp -n -- "$greetd_config" "$greetd_config.orig"
@@ -441,18 +413,16 @@ if $do_greeter; then
     else
         greeter_note="$greeter_note ; greetd n'est pas activé (voir docs/developpement.md)"
     fi
-elif [[ -e "$greeter_bin_dir/coquille-greeter" ]]; then
-    greeter_note="installé dans $greeter_bin_dir, PAS mis à jour (scripts/install.sh --greeter)"
 fi
 if [[ -e "$portal_entry" ]]; then
     portal_note="portail $portal_entry"
 else
-    portal_note="portail de gnome-keyring en attendant (scripts/install.sh --session)"
+    portal_note="portail de gnome-keyring en attendant"
 fi
 if [[ -e "$files_portal_entry" ]]; then
     files_portal_note="portail $files_portal_entry"
 else
-    files_portal_note="portail gtk en attendant (scripts/install.sh --session)"
+    files_portal_note="portail gtk en attendant"
 fi
 
 cat <<DONE
