@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use chrono::{Local, NaiveDate};
 use coquille_config::Settings;
-use coquille_ipc::{Command, Event, Snapshot, ThemeName};
+use coquille_ipc::{Command, Event, Snapshot, ThemeKind};
 use coquille_ui::compositor;
 use coquille_ui::style::{Palette, parse_color};
 use iced::advanced::widget::Id as WidgetId;
@@ -445,11 +445,11 @@ impl App {
         format!("{base} — {loc_title}")
     }
 
-    pub fn theme(&self) -> ThemeName {
+    pub fn theme(&self) -> ThemeKind {
         if let Some(snapshot) = &self.snapshot {
             return snapshot.theme;
         }
-        self.settings.theme.unwrap_or(ThemeName::Dark)
+        self.settings.theme.unwrap_or(ThemeKind::Dark)
     }
 
     pub fn palette(&self) -> Palette {

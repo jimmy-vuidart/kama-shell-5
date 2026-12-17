@@ -13,7 +13,7 @@ use crate::win32::{
     inspect_window, is_borderless_fullscreen, is_iconic, is_valid_window, is_zoomed,
     raise_no_activate, restore_window, window_title,
 };
-use coquille_ipc::{Command, Event, Screen as IpcScreen, Snapshot, ThemeName, Window as IpcWindow};
+use coquille_ipc::{Command, Event, Screen as IpcScreen, Snapshot, ThemeKind, Window as IpcWindow};
 use coquille_model::{AppKey, Desk, Metrics, OpenRequest, OutputId, OutputRole, Scale, WindowId};
 use coquille_theme::Tokens;
 use std::collections::{HashMap, HashSet};
@@ -52,7 +52,7 @@ pub struct Manager {
     by_id: HashMap<WindowId, isize>,
     elevated_logged: HashSet<u32>,
     dragging: Option<isize>,
-    theme: ThemeName,
+    theme: ThemeKind,
     accent: Option<String>,
 }
 
@@ -561,12 +561,12 @@ impl Manager {
             })
             .collect();
 
-        let accent = if self.theme == ThemeName::Gold {
-            Tokens::new(self.theme.into()).accent.hex()
+        let accent = if self.theme == ThemeKind::Gold {
+            Tokens::new(self.theme).accent.hex()
         } else {
             self.accent
                 .clone()
-                .unwrap_or_else(|| Tokens::new(self.theme.into()).accent.hex())
+                .unwrap_or_else(|| Tokens::new(self.theme).accent.hex())
         };
         Snapshot {
             theme: self.theme,
@@ -679,7 +679,7 @@ pub enum CommandOutcome {
     Quit,
 }
 
-fn read_config_appearance() -> (ThemeName, Option<String>) {
+fn read_config_appearance() -> (ThemeKind, Option<String>) {
     let text = coquille_config::default_path()
         .and_then(|p| std::fs::read_to_string(p).ok())
         .unwrap_or_default();

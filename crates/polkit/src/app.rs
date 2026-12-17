@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use coquille_ipc::{Command, Event, ThemeName};
+use coquille_ipc::{Command, Event, ThemeKind};
 use coquille_ui::compositor;
 use coquille_ui::style::{Palette, parse_color};
 use iced::widget::{operation, space};
@@ -50,7 +50,7 @@ pub enum Message {
 
 pub struct Prompt {
     options: Options,
-    theme: ThemeName,
+    theme: ThemeKind,
     accent: Option<String>,
     agent: Option<UnboundedSender<Action>>,
     /// The link to the compositor, which says the theme.
@@ -67,7 +67,7 @@ impl Prompt {
             coquille_config::Settings::parse(&std::fs::read_to_string(path).unwrap_or_default())
         });
         let prompt = Self {
-            theme: file.as_ref().map_or(ThemeName::Dark, |file| file.theme()),
+            theme: file.as_ref().map_or(ThemeKind::Dark, |file| file.theme()),
             accent: file.and_then(|file| file.accent),
             options,
             agent: None,

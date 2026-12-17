@@ -6,7 +6,7 @@ use coquille_config::{
     Change, DockPlace, MouseAccelProfile, PerScreen, TouchpadClick, WallpaperDefinition,
     WallpaperMode,
 };
-use coquille_ipc::ThemeName;
+use coquille_ipc::ThemeKind;
 use coquille_model::OutputRole;
 use coquille_ui::glyph::{Glyph, glyph};
 use coquille_ui::shine;
@@ -193,9 +193,9 @@ fn appearance<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
     let custom = app.file.accent.as_deref().and_then(parse_color);
     let current = app.theme();
     let themes = row![
-        theme_tile(ThemeName::Light, "Clair", current, custom, palette),
-        theme_tile(ThemeName::Dark, "Sombre", current, custom, palette),
-        theme_tile(ThemeName::Gold, "Or métallique", current, custom, palette)
+        theme_tile(ThemeKind::Light, "Clair", current, custom, palette),
+        theme_tile(ThemeKind::Dark, "Sombre", current, custom, palette),
+        theme_tile(ThemeKind::Gold, "Or métallique", current, custom, palette)
     ]
     .spacing(12);
     let theme = column![
@@ -206,7 +206,7 @@ fn appearance<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
 
     // The accent of the theme first, then the ones offered. The gold theme
     // imposes its own: the choice stays, greyed, for the other themes.
-    let locked = current == ThemeName::Gold;
+    let locked = current == ThemeKind::Gold;
     let usual = Palette::new(current, None).accent;
     let mut swatches: Row<'_, Message> = row![usual_accent(
         usual,
@@ -465,9 +465,9 @@ fn wallpaper<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
 
 /// A theme to choose, shown as a small screen in its colors.
 fn theme_tile<'a>(
-    theme: ThemeName,
+    theme: ThemeKind,
     name: &'a str,
-    current: ThemeName,
+    current: ThemeKind,
     accent: Option<Color>,
     palette: Palette,
 ) -> Element<'a, Message> {

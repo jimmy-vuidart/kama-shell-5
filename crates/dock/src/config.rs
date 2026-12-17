@@ -7,7 +7,7 @@ use std::path::Path;
 
 use coquille_config::{Array, DockPlace, PerScreen, Settings, Value, docks_for, with_value};
 pub use coquille_config::{default_path, update};
-use coquille_ipc::ThemeName;
+use coquille_ipc::ThemeKind;
 use coquille_model::OutputRole;
 use toml_edit::{DocumentMut, Item};
 
@@ -17,7 +17,7 @@ use crate::model::Side;
 /// belongs to the compositor and is ignored here.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Config {
-    pub theme: Option<ThemeName>,
+    pub theme: Option<ThemeKind>,
     /// `#rrggbb`.
     pub accent: Option<String>,
     /// The font of the whole shell.
@@ -137,7 +137,7 @@ pub fn parse(text: &str) -> Config {
         })
         .unwrap_or_default();
     Config {
-        theme: text_of("theme").and_then(ThemeName::from_name),
+        theme: text_of("theme").and_then(ThemeKind::from_name),
         accent: text_of("accent").map(str::to_owned),
         font: settings.font(),
         places: settings.docks,
@@ -192,7 +192,7 @@ favorites = ["firefox", "discord"]
     fn the_settings_of_the_dock_are_read() {
         let config = parse(FILE);
 
-        assert_eq!(config.theme, Some(ThemeName::Dark));
+        assert_eq!(config.theme, Some(ThemeKind::Dark));
         assert_eq!(config.accent.as_deref(), Some("#7aa7ff"));
         assert_eq!(config.favorites, ["firefox", "discord"]);
     }
@@ -279,7 +279,7 @@ favorites = ["firefox", "discord"]
         let changed = with_favorites("theme = \"light\"\n", &names(&["kitty"])).unwrap();
 
         assert_eq!(parse(&changed).favorites, ["kitty"]);
-        assert_eq!(parse(&changed).theme, Some(ThemeName::Light));
+        assert_eq!(parse(&changed).theme, Some(ThemeKind::Light));
     }
 
     #[test]

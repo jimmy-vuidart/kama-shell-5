@@ -8,4 +8,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# `Serialize`/`Deserialize` for `ThemeKind` (as `"light"`, `"dark"`, `"gold"`),
+# for the IPC messages and the compositor's configuration.
+serde = ["dep:serde"]
+
 [dependencies]
+serde = { workspace = true, optional = true }

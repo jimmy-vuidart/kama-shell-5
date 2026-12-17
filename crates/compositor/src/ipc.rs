@@ -10,8 +10,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 
 use coquille_ipc::{
-    Command, Event, GlassShape, LineBuffer, Screen, Snapshot, ThemeName, Window, decode, encode,
-    socket_path,
+    Command, Event, GlassShape, LineBuffer, Screen, Snapshot, Window, decode, encode, socket_path,
 };
 use coquille_model::{AppKey, OutputRole, WindowId};
 use smithay::reexports::calloop::generic::Generic;
@@ -156,26 +155,6 @@ impl Ipc {
 impl Drop for Ipc {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.path);
-    }
-}
-
-impl From<ThemeKind> for ThemeName {
-    fn from(kind: ThemeKind) -> Self {
-        match kind {
-            ThemeKind::Light => Self::Light,
-            ThemeKind::Dark => Self::Dark,
-            ThemeKind::Gold => Self::Gold,
-        }
-    }
-}
-
-impl From<ThemeName> for ThemeKind {
-    fn from(name: ThemeName) -> Self {
-        match name {
-            ThemeName::Light => Self::Light,
-            ThemeName::Dark => Self::Dark,
-            ThemeName::Gold => Self::Gold,
-        }
     }
 }
 
@@ -412,7 +391,7 @@ impl State {
             })
         });
         Snapshot {
-            theme: self.theme.kind.into(),
+            theme: self.theme.kind,
             accent: self.theme.accent.hex(),
             simulated: matches!(self.backend, Backend::Winit(_)),
             screens: screens.collect(),
@@ -442,7 +421,7 @@ impl State {
         if self.is_locked() {
             match command {
                 Command::Lock => self.trigger_lock(),
-                Command::SetTheme { theme } => self.set_theme(theme.into()),
+                Command::SetTheme { theme } => self.set_theme(theme),
                 _ => {
                     debug!(?command, "ignoring shell command while session is locked");
                 }
@@ -470,7 +449,7 @@ impl State {
                 }
             }
             Command::ToggleLauncher => self.toggle_launcher(),
-            Command::SetTheme { theme } => self.set_theme(theme.into()),
+            Command::SetTheme { theme } => self.set_theme(theme),
             Command::ReloadConfig => self.reload_config(),
             Command::Screenshot { target } => match target {
                 coquille_ipc::ScreenshotTarget::Screen => {

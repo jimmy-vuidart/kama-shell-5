@@ -7,7 +7,6 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-coquille-ipc.workspace = true
 coquille-theme.workspace = true
 coquille-model.workspace = true
 toml_edit.workspace = true

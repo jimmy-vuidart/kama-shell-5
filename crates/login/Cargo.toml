@@ -15,7 +15,6 @@ path = "src/lib.rs"
 
 [dependencies]
 coquille-config.workspace = true
-coquille-ipc.workspace = true
 coquille-login-core.workspace = true
 coquille-ui.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock"] }

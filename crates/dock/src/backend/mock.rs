@@ -1,14 +1,14 @@
 //! A made-up world, for trying the dock without a compositor nor any
 //! service: an evening of raid, as in the mockups.
 
-use coquille_ipc::{Screen, Snapshot, ThemeName, Window};
+use coquille_ipc::{Screen, Snapshot, ThemeKind, Window};
 use coquille_model::OutputRole;
 
 use super::{Audio, AudioSink, Switch};
 use crate::model::mixer::Stream;
 
 /// Three screens, a game at the center, the messenger in use on the left.
-pub fn snapshot(theme: ThemeName, favorites: &[String]) -> Snapshot {
+pub fn snapshot(theme: ThemeKind, favorites: &[String]) -> Snapshot {
     let screen = |name: &str, role, width, height, anchored| Screen {
         name: name.to_owned(),
         role,

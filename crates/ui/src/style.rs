@@ -1,6 +1,5 @@
 //! Colors, fonts and the few shapes every view of the shell shares.
 
-use coquille_ipc::ThemeName;
 pub use coquille_theme::ThemeKind;
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -135,8 +134,7 @@ impl From<coquille_theme::Metal> for Metal {
 impl Palette {
     /// The colors of `theme`, with the accent the user chose (ignored by
     /// the gold theme, which imposes its own).
-    pub fn new(theme: ThemeName, accent: Option<Color>) -> Self {
-        let kind = coquille_theme::ThemeKind::from(theme);
+    pub fn new(kind: ThemeKind, accent: Option<Color>) -> Self {
         let tokens = coquille_theme::Tokens::new(kind);
         let accent = match kind {
             coquille_theme::ThemeKind::Gold => None,
@@ -427,8 +425,8 @@ mod tests {
 
     #[test]
     fn accents_match_the_design() {
-        let dark = Palette::new(ThemeName::Dark, None);
-        let light = Palette::new(ThemeName::Light, None);
+        let dark = Palette::new(ThemeKind::Dark, None);
+        let light = Palette::new(ThemeKind::Light, None);
 
         assert_eq!(dark.accent, Color::from_rgb8(0x8f, 0x97, 0xff));
         assert_eq!(light.accent, Color::from_rgb8(0x5b, 0x63, 0xe6));
@@ -438,14 +436,14 @@ mod tests {
     fn the_accent_of_the_configuration_replaces_the_one_of_the_theme() {
         let accent = parse_color("#ff8800");
 
-        let palette = Palette::new(ThemeName::Dark, accent);
+        let palette = Palette::new(ThemeKind::Dark, accent);
 
         assert_eq!(palette.accent, Color::from_rgb8(0xff, 0x88, 0x00));
     }
 
     #[test]
     fn the_gold_theme_keeps_its_gold_and_writes_dark_on_it() {
-        let gold = Palette::new(ThemeName::Gold, parse_color("#ff8800"));
+        let gold = Palette::new(ThemeKind::Gold, parse_color("#ff8800"));
 
         assert!(gold.dark);
         assert_eq!(gold.accent, Color::from_rgb8(0xf5, 0xc9, 0x6a));
@@ -457,13 +455,13 @@ mod tests {
 
     #[test]
     fn the_plain_themes_fill_active_elements_with_the_accent() {
-        let dark = Palette::new(ThemeName::Dark, None);
+        let dark = Palette::new(ThemeKind::Dark, None);
 
         assert_eq!(dark.active_fill(), Background::Color(dark.accent));
         assert_eq!(dark.active_text(), dark.on_accent());
         assert_eq!(dark.on_accent(), Color::from_rgb8(0x0f, 0x12, 0x18));
         assert_eq!(
-            Palette::new(ThemeName::Light, None).on_accent(),
+            Palette::new(ThemeKind::Light, None).on_accent(),
             Color::WHITE
         );
         assert!(dark.metal.is_none());

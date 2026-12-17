@@ -9,8 +9,14 @@ pub mod shine;
 pub use font::UiFont;
 pub use gtk4::{Gtk4Options, nearest_gnome_accent_name, render_gtk3_css, render_gtk4_css};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "lowercase")
+)]
 pub enum ThemeKind {
+    #[default]
     Light,
     Dark,
     /// « Or métallique »: warm obsidian, smoked glass and brushed gold. A
@@ -20,6 +26,20 @@ pub enum ThemeKind {
 
 impl ThemeKind {
     pub const ALL: [Self; 3] = [Self::Light, Self::Dark, Self::Gold];
+
+    /// The name written in `config.toml` (`theme = "gold"`).
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+            Self::Gold => "gold",
+        }
+    }
+
+    /// The theme a name of `config.toml` stands for.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|theme| theme.as_str() == name)
+    }
 
     /// Whether applications, icons and wallpapers take their dark variant.
     pub const fn is_dark(self) -> bool {

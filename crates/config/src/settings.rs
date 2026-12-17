@@ -5,8 +5,8 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use coquille_ipc::ThemeName;
 use coquille_model::{OutputRole, Scale};
+use coquille_theme::ThemeKind;
 pub use coquille_theme::UiFont;
 use toml_edit::{DocumentMut, Item, Value};
 
@@ -199,7 +199,7 @@ impl WallpaperDefinition {
 /// What the file says. `None` is a setting left to its default.
 #[derive(Clone, Default, PartialEq)]
 pub struct Settings {
-    pub theme: Option<ThemeName>,
+    pub theme: Option<ThemeKind>,
     /// `#rrggbb`.
     pub accent: Option<String>,
     /// The font of the whole shell.
@@ -351,7 +351,7 @@ impl Settings {
         Self {
             theme: text_of(&["theme"])
                 .as_deref()
-                .and_then(ThemeName::from_name),
+                .and_then(ThemeKind::from_name),
             accent: text_of(&["accent"]).filter(|accent| is_color(accent)),
             font: text_of(&["font"]).as_deref().and_then(UiFont::named),
             terminal: name_of(&["terminal"]),
@@ -405,7 +405,7 @@ impl Settings {
         }
     }
 
-    pub fn theme(&self) -> ThemeName {
+    pub fn theme(&self) -> ThemeKind {
         self.theme.unwrap_or_default()
     }
 
@@ -539,7 +539,7 @@ pub(crate) fn is_color(text: &str) -> bool {
 /// Something the user changed on the settings screen.
 #[derive(Clone, PartialEq)]
 pub enum Change {
-    Theme(ThemeName),
+    Theme(ThemeKind),
     /// `None` goes back to the accent of the theme.
     Accent(Option<String>),
     Font(UiFont),
@@ -814,7 +814,7 @@ mod tests {
         let settings = Settings::parse("");
 
         assert_eq!(settings, Settings::default());
-        assert_eq!(settings.theme(), ThemeName::Light);
+        assert_eq!(settings.theme(), ThemeKind::Light);
         assert!(settings.xwayland() && settings.direct_scanout() && settings.vrr());
         assert!(settings.animations());
         assert_eq!(settings.dock(OutputRole::Left), DockPlace::Left);
@@ -858,7 +858,7 @@ mod tests {
             "##,
         );
 
-        assert_eq!(settings.theme, Some(ThemeName::Dark));
+        assert_eq!(settings.theme, Some(ThemeKind::Dark));
         assert_eq!(settings.accent.as_deref(), Some("#FF8800"));
         assert_eq!(settings.terminal.as_deref(), Some("foot"));
         assert!(!settings.xwayland());
@@ -900,7 +900,7 @@ mod tests {
     #[test]
     fn every_change_is_read_back_from_the_sample_file() {
         let changes = [
-            Change::Theme(ThemeName::Dark),
+            Change::Theme(ThemeKind::Dark),
             Change::Accent(Some("#ff8800".into())),
             Change::Terminal(Some("foot".into())),
             Change::Xwayland(false),
@@ -944,7 +944,7 @@ mod tests {
         }
 
         let expected = Settings {
-            theme: Some(ThemeName::Dark),
+            theme: Some(ThemeKind::Dark),
             accent: Some("#ff8800".into()),
             font: None,
             terminal: Some("foot".into()),
@@ -997,7 +997,7 @@ mod tests {
 
     #[test]
     fn the_sample_file_keeps_each_setting_under_its_explanation() {
-        let text = apply(SAMPLE, &Change::Theme(ThemeName::Dark)).unwrap();
+        let text = apply(SAMPLE, &Change::Theme(ThemeKind::Dark)).unwrap();
         let text = apply(&text, &Change::Vrr(false)).unwrap();
         let text = apply(&text, &Change::Dock(OutputRole::Center, DockPlace::Right)).unwrap();
 
@@ -1017,7 +1017,7 @@ mod tests {
 
     #[test]
     fn every_theme_is_written_then_read_back() {
-        for theme in ThemeName::ALL {
+        for theme in ThemeKind::ALL {
             let text = apply(SAMPLE, &Change::Theme(theme)).unwrap();
             assert_eq!(Settings::parse(&text).theme, Some(theme), "{theme:?}");
         }

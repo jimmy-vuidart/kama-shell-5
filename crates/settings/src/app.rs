@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use coquille_config::{Change, Settings, apply, assign};
-use coquille_ipc::{Command, Event, Snapshot, ThemeName};
+use coquille_ipc::{Command, Event, Snapshot, ThemeKind};
 use coquille_model::OutputRole;
 use coquille_ui::compositor;
 use coquille_ui::secrets::{self, Token, Tokens};
@@ -276,7 +276,7 @@ impl App {
 
     /// The theme in use: the one of the compositor, which the dock can
     /// change too, else the one of the file.
-    pub fn theme(&self) -> ThemeName {
+    pub fn theme(&self) -> ThemeKind {
         let live = self.snapshot.as_ref().map(|snapshot| snapshot.theme);
         live.unwrap_or(self.file.theme())
     }

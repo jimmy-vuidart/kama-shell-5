@@ -594,11 +594,11 @@ mod tests {
     #[test]
     fn what_the_settings_screen_writes_is_accepted() {
         use coquille_config::{Change, DockPlace, PerScreen, apply};
-        use coquille_ipc::ThemeName;
+        use coquille_theme::ThemeKind;
 
         let changes = [
-            Change::Theme(ThemeName::Gold),
-            Change::Theme(ThemeName::Dark),
+            Change::Theme(ThemeKind::Gold),
+            Change::Theme(ThemeKind::Dark),
             Change::Accent(Some("#ff8800".into())),
             Change::Font(coquille_config::UiFont::Windows),
             Change::Terminal(Some("foot".into())),

@@ -18,63 +18,14 @@ pub const SOCKET_ENV: &str = "COQUILLE_SOCKET";
 /// A line longer than this is not a message: it is dropped.
 const MAX_LINE: usize = 1 << 20;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ThemeName {
-    #[default]
-    Light,
-    Dark,
-    /// « Or métallique ».
-    Gold,
-}
-
-impl ThemeName {
-    pub const ALL: [Self; 3] = [Self::Light, Self::Dark, Self::Gold];
-
-    /// The name written in `config.toml` (`theme = "gold"`).
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Light => "light",
-            Self::Dark => "dark",
-            Self::Gold => "gold",
-        }
-    }
-
-    /// The theme a name of `config.toml` stands for.
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|theme| theme.as_str() == name)
-    }
-
-    /// Whether applications, icons and wallpapers take their dark variant.
-    pub fn is_dark(self) -> bool {
-        coquille_theme::ThemeKind::from(self).is_dark()
-    }
-}
-
-impl From<ThemeName> for coquille_theme::ThemeKind {
-    fn from(name: ThemeName) -> Self {
-        match name {
-            ThemeName::Light => Self::Light,
-            ThemeName::Dark => Self::Dark,
-            ThemeName::Gold => Self::Gold,
-        }
-    }
-}
-
-impl From<coquille_theme::ThemeKind> for ThemeName {
-    fn from(kind: coquille_theme::ThemeKind) -> Self {
-        match kind {
-            coquille_theme::ThemeKind::Light => Self::Light,
-            coquille_theme::ThemeKind::Dark => Self::Dark,
-            coquille_theme::ThemeKind::Gold => Self::Gold,
-        }
-    }
-}
+/// The theme of the shell, as `config.toml` and the messages name it
+/// (`"light"`, `"dark"`, `"gold"`).
+pub use coquille_theme::ThemeKind;
 
 /// Everything the shell shows of the compositor's state.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Snapshot {
-    pub theme: ThemeName,
+    pub theme: ThemeKind,
     /// The accent color, as `#rrggbb`.
     pub accent: String,
     /// The screens are made up (the compositor runs in a window): their
@@ -212,7 +163,7 @@ pub enum Command {
     /// Opens or closes the launcher, as its shortcut does.
     ToggleLauncher,
     SetTheme {
-        theme: ThemeName,
+        theme: ThemeKind,
     },
     /// The configuration file changed: the compositor reads it again,
     /// applies what can change while it runs, and tells the other programs
@@ -393,7 +344,7 @@ mod tests {
 
     fn snapshot() -> Snapshot {
         Snapshot {
-            theme: ThemeName::Dark,
+            theme: ThemeKind::Dark,
             accent: "#7aa7ff".into(),
             simulated: false,
             screens: vec![Screen {
@@ -434,7 +385,7 @@ mod tests {
             },
             Command::ToggleLauncher,
             Command::SetTheme {
-                theme: ThemeName::Dark,
+                theme: ThemeKind::Dark,
             },
             Command::ReloadConfig,
             Command::Quit,
@@ -549,13 +500,13 @@ mod tests {
     #[test]
     fn the_gold_theme_is_written_gold() {
         let command = Command::SetTheme {
-            theme: ThemeName::Gold,
+            theme: ThemeKind::Gold,
         };
         let line = encode(&command);
         assert!(line.contains("\"theme\":\"gold\""), "{line}");
         assert_eq!(decode::<Command>(&line).unwrap(), command);
-        assert!(ThemeName::Gold.is_dark());
-        assert!(!ThemeName::Light.is_dark());
+        assert!(ThemeKind::Gold.is_dark());
+        assert!(!ThemeKind::Light.is_dark());
     }
 
     #[test]

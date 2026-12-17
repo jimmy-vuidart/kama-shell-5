@@ -40,7 +40,7 @@ impl IconCache {
         {
             return;
         }
-        let name = coquille_apps::icon_theme_for(kind.into(), accent);
+        let name = coquille_apps::icon_theme_for(kind, accent);
         if self.theme.as_ref().is_none_or(|(_, used)| *used != name) {
             tracing::info!(theme = name, "icon theme");
             self.files.clear();

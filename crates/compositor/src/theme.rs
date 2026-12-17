@@ -1,39 +1,9 @@
 //! Light, dark and gold colors of the shell chrome (see `docs/maquettes/`
 //! and `docs/nouveau_design/`).
 
-use clap::ValueEnum;
-
 pub use coquille_theme::Color as Rgba;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, ValueEnum, serde::Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ThemeKind {
-    Light,
-    Dark,
-    Gold,
-}
-
-impl ThemeKind {
-    /// The kind of the pure tokens.
-    pub const fn tokens(self) -> coquille_theme::ThemeKind {
-        match self {
-            ThemeKind::Light => coquille_theme::ThemeKind::Light,
-            ThemeKind::Dark => coquille_theme::ThemeKind::Dark,
-            ThemeKind::Gold => coquille_theme::ThemeKind::Gold,
-        }
-    }
-
-    /// Whether applications, icons and wallpapers take their dark variant.
-    pub const fn is_dark(self) -> bool {
-        self.tokens().is_dark()
-    }
-}
-
-impl From<ThemeKind> for coquille_theme::ThemeKind {
-    fn from(kind: ThemeKind) -> Self {
-        kind.tokens()
-    }
-}
+pub use coquille_theme::ThemeKind;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Theme {
@@ -73,7 +43,7 @@ pub struct Theme {
 
 impl Theme {
     pub const fn new(kind: ThemeKind) -> Self {
-        let tokens = coquille_theme::Tokens::new(kind.tokens());
+        let tokens = coquille_theme::Tokens::new(kind);
         Self {
             kind,
             backdrop: tokens.backdrop,
@@ -100,7 +70,7 @@ impl Theme {
     /// The same theme with the accent the user chose, unless the theme
     /// imposes its own (gold).
     pub const fn with_accent(mut self, accent: Rgba) -> Self {
-        self.accent = coquille_theme::effective_accent(self.kind.tokens(), Some(accent));
+        self.accent = coquille_theme::effective_accent(self.kind, Some(accent));
         self
     }
 }

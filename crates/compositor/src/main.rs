@@ -145,7 +145,7 @@ struct Cli {
     fullscreen: bool,
 
     /// Thème des décorations (sinon celui du fichier de configuration).
-    #[arg(long, value_enum)]
+    #[arg(long, value_parser = theme_parser())]
     theme: Option<ThemeKind>,
 
     /// Disposition du clavier (par exemple « fr »). Par défaut, celle de la
@@ -254,6 +254,13 @@ struct Cli {
     debug_input: Option<std::vec::Vec<debug::TimedStep>>,
 }
 
+/// Parses `--theme` from the names of `config.toml` (`light`, `dark`, `gold`).
+fn theme_parser() -> impl clap::builder::TypedValueParser<Value = ThemeKind> {
+    use clap::builder::TypedValueParser;
+    clap::builder::PossibleValuesParser::new(ThemeKind::ALL.map(ThemeKind::as_str))
+        .map(|name| ThemeKind::from_name(&name).unwrap_or_default())
+}
+
 fn main() -> anyhow::Result<()> {
     startup::begin();
     let cli = Cli::parse();
@@ -269,7 +276,7 @@ fn main() -> anyhow::Result<()> {
     }
     if cli.install_gtk_theme {
         let activate = coquille_apps::running_in_coquille();
-        let kind = config.theme.unwrap_or(ThemeKind::Light).tokens();
+        let kind = config.theme.unwrap_or(ThemeKind::Light);
         coquille_apps::sync_gtk4_theme(kind, config.accent(), config.glass.blur, activate)
             .context("cannot install GTK4 theme")?;
         coquille_apps::install_gold_gtk3_theme().context("cannot install the gold GTK 3 theme")?;

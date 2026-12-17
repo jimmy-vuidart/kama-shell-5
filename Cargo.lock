@@ -685,7 +685,6 @@ dependencies = [
 name = "coquille-config"
 version = "0.1.0"
 dependencies = [
- "coquille-ipc",
  "coquille-model",
  "coquille-theme",
  "toml_edit",
@@ -787,7 +786,6 @@ dependencies = [
  "chrono",
  "clap",
  "coquille-config",
- "coquille-ipc",
  "coquille-login-core",
  "coquille-ui",
  "iced",
@@ -856,6 +854,9 @@ dependencies = [
 [[package]]
 name = "coquille-theme"
 version = "0.1.0"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "coquille-ui"

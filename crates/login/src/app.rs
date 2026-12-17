@@ -8,11 +8,11 @@ use std::time::{Duration, Instant};
 
 use chrono::{Local, Timelike};
 use coquille_config::Settings;
-use coquille_ipc::ThemeName;
 use coquille_login::account::{self, Account};
 use coquille_login::flow::{Effect, Flow, Phase};
 use coquille_login::greetd::Request;
 use coquille_login::sessions::{self, Session};
+use coquille_ui::style::ThemeKind;
 use coquille_ui::style::{Palette, parse_color};
 use iced::widget::operation;
 use iced::{Color, Element, Subscription, Task, keyboard, window};
@@ -81,7 +81,7 @@ impl std::fmt::Debug for Message {
 
 pub struct Login {
     options: Options,
-    pub theme: ThemeName,
+    pub theme: ThemeKind,
     pub accent: Option<String>,
     pub layout: String,
     pub account: Option<Account>,
@@ -136,7 +136,7 @@ impl Login {
             "login screen ready"
         );
         let mut login = Self {
-            theme: appearance.as_ref().map_or(ThemeName::Dark, Settings::theme),
+            theme: appearance.as_ref().map_or(ThemeKind::Dark, Settings::theme),
             accent: appearance.and_then(|appearance| appearance.accent),
             layout,
             flow: Flow::new(account.as_ref().map(|a| a.user.clone()).unwrap_or_default()),
