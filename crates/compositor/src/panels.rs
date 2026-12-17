@@ -4,13 +4,15 @@
 //! It may keep an edge of its screen for itself, and take the keyboard
 //! while it needs it.
 
+use std::sync::Mutex;
+
 use coquille_ipc::GlassShape;
 use coquille_model::{Insets, OutputId, OutputRole, Rect, Size};
 use smithay::desktop::{LayerMap, LayerSurface, WindowSurfaceType, layer_map_for_output};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::utils::{Logical, Point};
+use smithay::utils::{Logical, Point, Size as SmithaySize};
 use smithay::wayland::compositor::get_parent;
-use smithay::wayland::shell::wlr_layer::{Anchor, KeyboardInteractivity, Layer};
+use smithay::wayland::shell::wlr_layer::{Anchor, ExclusiveZone, KeyboardInteractivity, Layer};
 use tracing::{debug, warn};
 
 use crate::animation::{Arrival, Side, edge_of};
@@ -293,17 +295,63 @@ impl State {
         }
     }
 
-    /// A client drew on a panel, or changed what it asks for it.
-    pub fn commit_panel(&mut self, surface: &WlSurface) {
-        let Some(panel) = self.panel_of(surface) else {
-            return;
+    /// A client drew on a panel whose root surface is `root`, or changed its
+    /// layer-shell state. Returns the owning output when `root` is a panel.
+    /// Pixel-only commits (no layout/interactivity change) skip `arrange_panels`
+    /// and avoid waking every screen.
+    pub fn commit_panel_root(&mut self, root: &WlSurface) -> Option<OutputId> {
+        let (output, layer, has_geometry) = self.outputs.iter().find_map(|screen| {
+            let map = layer_map_for_output(&screen.output);
+            let layer = map
+                .layer_for_surface(root, WindowSurfaceType::TOPLEVEL)?
+                .clone();
+            let has_geometry = map.layer_geometry(&layer).is_some();
+            Some((screen.id, layer, has_geometry))
+        })?;
+        let state = layer.cached_state();
+        let snapshot = PanelLayoutState {
+            size: state.size,
+            anchor: state.anchor,
+            exclusive_zone: state.exclusive_zone,
+            exclusive_edge: state.exclusive_edge,
+            margin: (
+                state.margin.top,
+                state.margin.right,
+                state.margin.bottom,
+                state.margin.left,
+            ),
+            keyboard_interactivity: state.keyboard_interactivity,
+            layer: state.layer,
         };
-        self.arrange_panels(panel.output);
-        // The first configure answers the first commit, as the protocol
-        // wants; later ones are sent by the arrangement itself.
-        panel.surface.layer_surface().send_pending_configure();
-        self.refresh_pointer_focus_over_panels();
+        let cell = layer
+            .user_data()
+            .get_or_insert_threadsafe(|| Mutex::new(None::<PanelLayoutState>));
+        let changed = {
+            let mut last = cell.lock().unwrap();
+            let diff = last.as_ref() != Some(&snapshot) || !has_geometry;
+            *last = Some(snapshot);
+            diff
+        };
+        if changed {
+            self.arrange_panels(output);
+            // The first configure answers the first commit, as the protocol
+            // wants; later ones are sent by the arrangement itself.
+            layer.layer_surface().send_pending_configure();
+            self.refresh_pointer_focus_over_panels();
+        }
+        Some(output)
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PanelLayoutState {
+    size: SmithaySize<i32, Logical>,
+    anchor: Anchor,
+    exclusive_zone: ExclusiveZone,
+    exclusive_edge: Option<Anchor>,
+    margin: (i32, i32, i32, i32),
+    keyboard_interactivity: KeyboardInteractivity,
+    layer: Layer,
 }
 
 fn ask(panel: &Panel) -> Ask {

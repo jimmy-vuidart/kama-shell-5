@@ -43,7 +43,7 @@ impl State {
     /// The screen a surface shows on: its window's, its panel's (walking
     /// subsurfaces and popups to the root), else the pointer's (where a new
     /// window opens).
-    fn screen_of_surface(&self, surface: &WlSurface) -> Option<OutputId> {
+    pub fn screen_of_surface(&self, surface: &WlSurface) -> Option<OutputId> {
         let mut root = surface.clone();
         for _ in 0..64 {
             if let Some(parent) = get_parent(&root) {

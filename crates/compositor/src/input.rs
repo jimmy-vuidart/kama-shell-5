@@ -1405,7 +1405,7 @@ impl State {
                             self.queue_redraw();
                             let rect = Rect::new(x, y, w, h);
                             if let Err(error) =
-                                crate::screenshot::save_frozen_region(self, freeze.as_ref(), rect)
+                                crate::screenshot::save_frozen_region(self, freeze, rect)
                             {
                                 warn!(%error, "cannot capture region screenshot");
                             }

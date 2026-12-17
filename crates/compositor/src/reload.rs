@@ -58,7 +58,7 @@ impl State {
             });
         }
         self.wallpaper_config = config.wallpaper.clone();
-        self.refresh_wallpapers();
+        self.refresh_wallpapers_async();
         self.redraw_whole();
         // A screen that just lost its variable refresh rate needs a frame
         // to learn it.
@@ -290,7 +290,7 @@ impl State {
                 "X11 applications keep their scale until the next start"
             );
         }
-        self.refresh_wallpapers();
+        self.refresh_wallpapers_async();
         self.reconfigure_lock_surfaces();
         self.shell_changed();
     }

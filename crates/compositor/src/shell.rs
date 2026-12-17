@@ -376,19 +376,19 @@ fn toplevel_names(toplevel: &ToplevelSurface) -> (String, String) {
 
 impl State {
     /// A toplevel made its first commit: the model places it, and it gets its
-    /// initial configure.
-    pub fn map_window(&mut self, surface: &WlSurface) {
+    /// initial configure. Returns `true` when `surface` belonged to an unmapped toplevel.
+    pub fn map_window(&mut self, surface: &WlSurface) -> bool {
         let Some(index) = self
             .shell
             .unmapped
             .iter()
             .position(|unmapped| is_surface_of(&unmapped.window, surface))
         else {
-            return;
+            return false;
         };
         let Unmapped { window, fullscreen } = self.shell.unmapped.swap_remove(index);
         let Some(toplevel) = window.toplevel() else {
-            return;
+            return false;
         };
         let (app_id, title) = toplevel_names(toplevel);
         // A dialog (a toplevel with a parent) floats over its window.
@@ -411,6 +411,7 @@ impl State {
             fullscreen,
             own_titlebar,
         });
+        true
     }
 
     /// A new window, Wayland or X11: the model places it, and its client is

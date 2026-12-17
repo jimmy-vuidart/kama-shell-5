@@ -457,26 +457,57 @@ impl State {
             wallpaper_manager: WallpaperManager::new(),
             wallpapers: Vec::new(),
         };
+        let (wp_tx, wp_rx) = smithay::reexports::calloop::channel::channel();
+        if let Err(error) = state.loop_handle.insert_source(wp_rx, |event, _, state| {
+            if let smithay::reexports::calloop::channel::Event::Msg(batch) = event {
+                let rects: Vec<(OutputId, Rect)> =
+                    state.shell.screens.iter().map(|s| (s.id, s.rect)).collect();
+                if let Some(wallpapers) = state.wallpaper_manager.apply_batch(batch, &rects) {
+                    state.wallpapers = wallpapers;
+                    state.redraw_whole();
+                    state.queue_redraw();
+                }
+            }
+        }) {
+            tracing::warn!(%error, "cannot register wallpaper channel; decoding stays synchronous");
+        } else {
+            state.wallpaper_manager.set_sender(wp_tx);
+        }
         crate::startup::timed("wallpapers loaded", || state.refresh_wallpapers());
         state.arm_idle_timer();
         Ok(state)
     }
 
-    /// Re-evaluates wallpapers for all current screens.
-    pub fn refresh_wallpapers(&mut self) {
-        let screens: Vec<(OutputId, OutputRole, Rect, Scale)> = self
-            .outputs
+    fn wallpaper_screens(&self) -> Vec<(OutputId, OutputRole, Rect, Scale)> {
+        self.outputs
             .iter()
             .filter_map(|screen| {
                 let info = self.shell.screen(screen.id)?;
                 Some((screen.id, info.role, info.rect, info.scale))
             })
-            .collect();
+            .collect()
+    }
+
+    /// Re-evaluates wallpapers synchronously (startup).
+    pub fn refresh_wallpapers(&mut self) {
+        let screens = self.wallpaper_screens();
         self.wallpapers = self.wallpaper_manager.update(
             &screens,
             &self.wallpaper_config,
             self.theme.kind,
             self.theme.backdrop,
+        );
+    }
+
+    /// Re-evaluates wallpapers on a worker thread (live theme/config/scale changes).
+    pub fn refresh_wallpapers_async(&mut self) {
+        let screens = self.wallpaper_screens();
+        self.wallpapers = self.wallpaper_manager.update_async(
+            &screens,
+            &self.wallpaper_config,
+            self.theme.kind,
+            self.theme.backdrop,
+            &self.wallpapers,
         );
     }
 

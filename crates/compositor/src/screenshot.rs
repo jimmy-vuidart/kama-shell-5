@@ -1,6 +1,7 @@
 //! Taking screenshots of a screen or an interactive region.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::Context;
 use coquille_model::{OutputId, Rect, Scale};
@@ -53,24 +54,59 @@ fn screenshot_path() -> PathBuf {
     candidate
 }
 
-/// Saves the pixmap as a PNG file and copies it to the clipboard if possible.
-fn save_and_copy(state: &State, pixmap: &tiny_skia::Pixmap) -> anyhow::Result<PathBuf> {
-    let path = screenshot_path();
-    pixmap
-        .save_png(&path)
-        .context("cannot save the screenshot image")?;
-    info!(path = %path.display(), "screenshot saved");
+const MAX_SCREENSHOT_WORKERS: usize = 4;
+static ACTIVE_WORKERS: AtomicUsize = AtomicUsize::new(0);
 
-    // Copy to clipboard via wl-copy if available.
-    match std::fs::File::open(&path) {
+struct WorkerSlot;
+
+impl WorkerSlot {
+    fn acquire() -> Option<Self> {
+        let mut current = ACTIVE_WORKERS.load(Ordering::Relaxed);
+        loop {
+            if current >= MAX_SCREENSHOT_WORKERS {
+                return None;
+            }
+            match ACTIVE_WORKERS.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::AcqRel,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return Some(Self),
+                Err(actual) => current = actual,
+            }
+        }
+    }
+}
+
+impl Drop for WorkerSlot {
+    fn drop(&mut self) {
+        ACTIVE_WORKERS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn write_png_and_copy(
+    path: &std::path::Path,
+    socket_name: &std::ffi::OsStr,
+    pixmap: &tiny_skia::Pixmap,
+) {
+    if let Err(error) = pixmap.save_png(path) {
+        warn!(%error, path = %path.display(), "cannot save the screenshot image");
+        return;
+    }
+    info!(path = %path.display(), "screenshot saved");
+    match std::fs::File::open(path) {
         Ok(file) => {
             let mut cmd = std::process::Command::new("wl-copy");
             cmd.arg("--type")
                 .arg("image/png")
-                .env("WAYLAND_DISPLAY", &state.socket_name)
+                .env("WAYLAND_DISPLAY", socket_name)
                 .stdin(file);
             match cmd.spawn() {
-                Ok(child) => info!(pid = child.id(), "wl-copy started for screenshot"),
+                Ok(mut child) => {
+                    info!(pid = child.id(), "wl-copy started for screenshot");
+                    let _ = child.wait();
+                }
                 Err(error) => warn!(%error, "cannot start wl-copy"),
             }
         }
@@ -78,6 +114,21 @@ fn save_and_copy(state: &State, pixmap: &tiny_skia::Pixmap) -> anyhow::Result<Pa
             warn!(%error, path = %path.display(), "cannot open screenshot file for copying");
         }
     }
+}
+
+fn spawn_save_and_copy(state: &State, pixmap: tiny_skia::Pixmap) -> anyhow::Result<PathBuf> {
+    let slot = WorkerSlot::acquire()
+        .context("too many screenshots encoding in parallel; try again in a moment")?;
+    let path = screenshot_path();
+    let out_path = path.clone();
+    let socket_name = state.socket_name.clone();
+    std::thread::Builder::new()
+        .name("coquille-shot".to_owned())
+        .spawn(move || {
+            let _slot = slot;
+            write_png_and_copy(&out_path, &socket_name, &pixmap);
+        })
+        .context("cannot spawn screenshot encoder thread")?;
     Ok(path)
 }
 
@@ -185,7 +236,7 @@ pub fn capture_screen(state: &mut State, output_id: Option<OutputId>) -> anyhow:
         .or_else(|| state.outputs.first().map(|s| s.id))
         .context("no screen to capture")?;
     let pixmap = capture_output(state, screen_id)?;
-    save_and_copy(state, &pixmap)
+    spawn_save_and_copy(state, pixmap)
 }
 
 /// Pre-captured screen buffer for interactive region selection.
@@ -247,10 +298,11 @@ pub fn freeze_screens(state: &mut State) -> ScreenshotFreeze {
     ScreenshotFreeze { screens }
 }
 
-/// Crops a global region from the pre-captured screen freeze and saves it.
+/// Crops a global region from the pre-captured screen freeze and saves it
+/// asynchronously (PNG encoding and `wl-copy` run off the compositor thread).
 pub fn save_frozen_region(
     state: &State,
-    freeze: Option<&ScreenshotFreeze>,
+    freeze: Option<ScreenshotFreeze>,
     global_rect: Rect,
 ) -> anyhow::Result<PathBuf> {
     let Some(freeze) = freeze else {
@@ -259,7 +311,39 @@ pub fn save_frozen_region(
     if global_rect.w <= 0 || global_rect.h <= 0 {
         anyhow::bail!("selection region is empty");
     }
+    let intersects = freeze.screens.iter().any(|screen| {
+        screen
+            .rect
+            .intersection(global_rect)
+            .is_some_and(|i| i.w > 0 && i.h > 0)
+    });
+    if !intersects {
+        anyhow::bail!("selection region did not intersect any screen");
+    }
+    let slot = WorkerSlot::acquire()
+        .context("too many screenshots encoding in parallel; try again in a moment")?;
+    let path = screenshot_path();
+    let out_path = path.clone();
+    let socket_name = state.socket_name.clone();
+    std::thread::Builder::new()
+        .name("coquille-shot".to_owned())
+        .spawn(move || {
+            let _slot = slot;
+            let cropped = match crop_freeze(&freeze, global_rect) {
+                Ok(pixmap) => pixmap,
+                Err(error) => {
+                    warn!(%error, "cannot crop region screenshot");
+                    return;
+                }
+            };
+            drop(freeze);
+            write_png_and_copy(&out_path, &socket_name, &cropped);
+        })
+        .context("cannot spawn screenshot encoder thread")?;
+    Ok(path)
+}
 
+fn crop_freeze(freeze: &ScreenshotFreeze, global_rect: Rect) -> anyhow::Result<tiny_skia::Pixmap> {
     // The image has the pixels of the most detailed screen it covers.
     let scale = freeze
         .screens
@@ -309,7 +393,7 @@ pub fn save_frozen_region(
         anyhow::bail!("selection region did not intersect any screen");
     }
 
-    save_and_copy(state, &cropped)
+    Ok(cropped)
 }
 
 fn copy_rect(

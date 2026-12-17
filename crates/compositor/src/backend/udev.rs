@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow};
-use coquille_model::{OutputId, Rect, Scale, Size as ModelSize};
+use coquille_model::{OutputId, Rect, Size as ModelSize};
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::allocator::gbm::{GbmAllocator, GbmBufferFlags, GbmDevice};
 use smithay::backend::drm::compositor::{FrameFlags, PrimaryPlaneElement};
@@ -22,6 +22,7 @@ use smithay::backend::drm::{
 use smithay::backend::egl::context::ContextPriority;
 use smithay::backend::egl::{EGLContext, EGLDevice, EGLDisplay};
 use smithay::backend::libinput::{LibinputInputBackend, LibinputSessionInterface};
+use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::session::libseat::LibSeatSession;
 use smithay::backend::session::{Event as SessionEvent, Session};
@@ -905,7 +906,100 @@ impl Udev {
     }
 }
 
+/// Per-batch scene data shared across every output rendered in one `redraw_screens`
+/// cycle so `refresh_chrome`, `refresh_switcher`, `panels` and `wallpapers` run once.
+struct FrameScene {
+    locked: bool,
+    lock_surfaces: Vec<(WlSurface, Rect)>,
+    overlay: Vec<crate::render::scene::Shape>,
+    overlay_alpha: f32,
+    switcher: Option<crate::render::scene::SwitcherPanel>,
+    panels: Vec<crate::panels::Panel>,
+    wallpapers: Vec<(MemoryRenderBuffer, Rect)>,
+    freeze: Vec<(MemoryRenderBuffer, Rect)>,
+    pointer: smithay::utils::Point<f64, smithay::utils::Logical>,
+    now: Instant,
+}
+
 impl State {
+    fn prepare_frame_scene(&mut self, all_due_anchored: bool) -> FrameScene {
+        let locked = self.is_locked();
+        let pointer = self.pointer_location();
+        let now = Instant::now();
+        let empty = |locked, lock_surfaces| FrameScene {
+            locked,
+            lock_surfaces,
+            overlay: Vec::new(),
+            overlay_alpha: 0.0,
+            switcher: None,
+            panels: Vec::new(),
+            wallpapers: Vec::new(),
+            freeze: Vec::new(),
+            pointer,
+            now,
+        };
+        if locked {
+            return empty(true, self.lock_surfaces_to_render());
+        }
+        self.flush_configures();
+        self.panel_glass
+            .retain(|(surface, _), _| surface.is_alive());
+        let any_unanchored = self
+            .outputs
+            .iter()
+            .any(|screen| !self.is_anchored(screen.id));
+        // Fast path when only a game screen is due and another screen holds the shell.
+        if all_due_anchored
+            && any_unanchored
+            && self.switcher.is_none()
+            && self.screenshot_mode.is_none()
+            && self.gesture.is_none()
+            && self.overlay_since.is_none()
+        {
+            return empty(false, Vec::new());
+        }
+        self.shell
+            .refresh_chrome(&mut self.painter, &self.theme, self.hover);
+        self.refresh_switcher();
+        let overlay = self.overlay();
+        let overlay_alpha = self.overlay_alpha(!overlay.is_empty());
+        let accent = self.theme.accent;
+        let switcher = self
+            .switcher
+            .as_ref()
+            .and_then(|switcher| switcher.panel(self.switcher_look(switcher.rect), accent));
+        let panels = self.panels();
+        let wallpapers = self.active_wallpapers();
+        let freeze = self.active_freeze();
+        FrameScene {
+            locked: false,
+            lock_surfaces: Vec::new(),
+            overlay,
+            overlay_alpha,
+            switcher,
+            panels,
+            wallpapers,
+            freeze,
+            pointer,
+            now,
+        }
+    }
+
+    fn redraw_one_screen(&mut self, index: usize) {
+        let anchored = match &self.backend {
+            Backend::Udev(udev) => udev
+                .screens
+                .get(index)
+                .is_some_and(|screen| self.is_anchored(screen.id)),
+            Backend::Winit(_) => return,
+        };
+        let scene = self.prepare_frame_scene(anchored);
+        let rendered = self.render_screen(index, &scene);
+        if rendered && !scene.locked {
+            self.keep_animating();
+        }
+    }
+
     fn connected_screen_ids(&self) -> Vec<OutputId> {
         match &self.backend {
             Backend::Udev(udev) => udev.connected_screen_ids(),
@@ -939,24 +1033,35 @@ impl State {
             })
             .map(|(index, screen)| (!self.is_anchored(screen.id), index))
             .collect();
+        if due.is_empty() {
+            self.popups.cleanup();
+            return;
+        }
         due.sort_by_key(|(not_a_game, _)| *not_a_game);
+        let all_due_anchored = due.iter().all(|(not_a_game, _)| !*not_a_game);
+        let scene = self.prepare_frame_scene(all_due_anchored);
+        let mut rendered_any = false;
         for (_, index) in due {
-            self.render_screen(index);
+            rendered_any |= self.render_screen(index, &scene);
+        }
+        if rendered_any && !scene.locked {
+            self.keep_animating();
         }
         self.popups.cleanup();
     }
 
-    /// Draws one screen and sends the frame on its way.
-    fn render_screen(&mut self, index: usize) {
+    /// Draws one screen and sends the frame on its way. Returns `true` when
+    /// a frame was actually built/submitted for the screen.
+    fn render_screen(&mut self, index: usize, scene: &FrameScene) -> bool {
         let (id, connected) = {
             let Backend::Udev(udev) = &self.backend else {
-                return;
+                return false;
             };
             let Some(screen) = udev.screens.get(index) else {
-                return;
+                return false;
             };
             if !screen.is_connected() {
-                return;
+                return false;
             }
             (screen.id, udev.connected_screen_ids())
         };
@@ -969,83 +1074,39 @@ impl State {
                 surface.with_compositor(|compositor| compositor.reset_buffer_ages());
             }
         }
-        let locked = self.is_locked();
-        let scale = match &self.backend {
-            Backend::Udev(udev) => udev.screens.get(index).map(|screen| screen.id),
-            Backend::Winit(_) => None,
-        }
-        .map_or(Scale::ONE, |id| self.shell.scale_of(id));
+        let locked = scene.locked;
+        let scale = self.shell.scale_of(id);
         let cursor = self.cursor(true, scale);
-        let (lock_surfaces, dnd_icon, overlay, overlay_alpha, switcher, panels, wallpapers, freeze) =
-            if locked {
-                (
-                    self.lock_surfaces_to_render(),
-                    None,
-                    Vec::new(),
-                    0.0,
-                    None,
-                    Vec::new(),
-                    Vec::new(),
-                    Vec::new(),
-                )
-            } else {
-                self.flush_configures();
-                self.shell
-                    .refresh_chrome(&mut self.painter, &self.theme, self.hover);
-                let dnd_icon = self.dnd_cursor(scale);
-                self.refresh_switcher();
-                let overlay = self.overlay();
-                let overlay_alpha = self.overlay_alpha(!overlay.is_empty());
-                let accent = self.theme.accent;
-                let switcher = self
-                    .switcher
-                    .as_ref()
-                    .and_then(|switcher| switcher.panel(self.switcher_look(switcher.rect), accent));
-                let panels = self.panels();
-                let wallpapers = self.active_wallpapers();
-                let freeze = self.active_freeze();
-                (
-                    Vec::new(),
-                    dnd_icon,
-                    overlay,
-                    overlay_alpha,
-                    switcher,
-                    panels,
-                    wallpapers,
-                    freeze,
-                )
-            };
-        let splash_view = match &self.backend {
-            Backend::Udev(udev) => udev
-                .screens
-                .get(index)
-                .and_then(|screen| self.shell.screen(screen.id))
-                .map(|info| info.rect),
-            Backend::Winit(_) => None,
-        };
-        let splash = splash_view
+        let dnd_icon = (!locked).then(|| self.dnd_cursor(scale)).flatten();
+        let splash = self
+            .shell
+            .screen(id)
+            .map(|info| info.rect)
             .filter(|_| !locked)
             .and_then(|view| self.splash_layer(view));
-        let pointer = self.pointer_location();
         let Backend::Udev(udev) = &mut self.backend else {
-            return;
+            return false;
         };
         let Some(screen) = udev.screens.get_mut(index) else {
-            return;
+            return false;
         };
         if !screen.is_connected() {
-            return;
+            return false;
         }
         let Some(view) = self.shell.screen(screen.id).map(|info| info.rect) else {
-            return;
+            return false;
         };
         let scale = scale.get();
 
         let elements = if locked {
-            scene::build_locked(&mut udev.renderer, view, scale, &lock_surfaces, cursor)
+            scene::build_locked(
+                &mut udev.renderer,
+                view,
+                scale,
+                &scene.lock_surfaces,
+                cursor,
+            )
         } else {
-            self.panel_glass
-                .retain(|(surface, _), _| surface.is_alive());
             scene::build(
                 &mut udev.renderer,
                 &udev.shaders,
@@ -1054,27 +1115,27 @@ impl State {
                 Layers {
                     view,
                     scale,
-                    overlay: &overlay,
-                    panel: switcher.as_ref(),
+                    overlay: &scene.overlay,
+                    panel: scene.switcher.as_ref(),
                     panel_shapes: &mut self.switcher_shapes,
-                    panels: &panels,
+                    panels: &scene.panels,
                     cursor,
                     dnd_icon,
-                    wallpapers: &wallpapers,
-                    freeze: &freeze,
+                    wallpapers: &scene.wallpapers,
+                    freeze: &scene.freeze,
                     glass: &self.glass,
                     panel_glass: &mut self.panel_glass,
                     bar_glass: &mut self.bar_glass,
                     drop_glass: &mut self.drop_glass,
                     bar_shadow: &mut self.bar_shadow,
                     overlay_shapes: &mut self.overlay_shapes,
-                    overlay_alpha,
+                    overlay_alpha: scene.overlay_alpha,
                     panel_motion: PanelAnimation {
                         motions: &mut self.panel_motions,
                         ghosts: &mut self.panel_ghosts,
                         pace: self.pace,
-                        pointer,
-                        now: Instant::now(),
+                        pointer: scene.pointer,
+                        now: scene.now,
                         splash: splash.as_ref().map(|layer| layer.look),
                     },
                     splash: splash.as_ref(),
@@ -1100,7 +1161,7 @@ impl State {
             ..
         } = screen
         else {
-            return;
+            return false;
         };
         let id = *id;
         let crtc = *crtc;
@@ -1289,8 +1350,7 @@ impl State {
                     Err(error) => error!(%error, "cannot arm a frame timer"),
                 }
             }
-            self.keep_animating();
-            return;
+            return true;
         }
         *pacing = Pacing::Waiting;
         if !sent {
@@ -1313,9 +1373,7 @@ impl State {
                 }
             }
         }
-        if !locked {
-            self.keep_animating();
-        }
+        true
     }
 
     /// The screen showed the frame that was queued.
@@ -1407,7 +1465,7 @@ impl State {
         }
         self.send_frame_callbacks(Some(id));
         if can_draw && self.redraw.is_due(id) {
-            self.render_screen(index);
+            self.redraw_one_screen(index);
         }
     }
 

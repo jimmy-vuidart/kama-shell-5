@@ -632,7 +632,7 @@ impl State {
             }
         }
         // The default wallpaper has a night and a gold version.
-        self.refresh_wallpapers();
+        self.refresh_wallpapers_async();
         self.redraw_whole();
         self.shell_changed();
         self.queue_redraw();

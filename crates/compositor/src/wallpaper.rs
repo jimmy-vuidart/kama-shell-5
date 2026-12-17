@@ -1,11 +1,12 @@
 //! Loading, scaling, and caching screen wallpapers.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use coquille_model::{OutputId, OutputRole, Rect, Scale, Size};
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
+use smithay::reexports::calloop::channel::Sender;
 use tiny_skia::{Color, FilterQuality, IntSize, Pixmap, PixmapPaint, Transform};
 use tracing::warn;
 
@@ -20,17 +21,27 @@ pub struct ScreenWallpaper {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct CacheKey {
+pub struct CacheKey {
     source: Option<PathBuf>,
     mode: WallpaperMode,
     size: (i32, i32),
     backdrop: (u8, u8, u8),
 }
 
-/// Manages and caches wallpaper textures for each output.
+/// Decoded wallpaper buffers produced on a background thread for `generation`.
+pub struct WallpaperBatch {
+    generation: u64,
+    targets: Vec<(OutputId, CacheKey)>,
+    loaded: Vec<(CacheKey, MemoryRenderBuffer)>,
+}
+
+/// Manages and caches wallpaper textures, deduplicated across outputs that
+/// share the same resolved file, mode, physical size and backdrop.
 #[derive(Default)]
 pub struct WallpaperManager {
-    cache: HashMap<OutputId, (CacheKey, MemoryRenderBuffer)>,
+    cache: HashMap<CacheKey, MemoryRenderBuffer>,
+    generation: u64,
+    sender: Option<Sender<WallpaperBatch>>,
 }
 
 impl WallpaperManager {
@@ -38,8 +49,37 @@ impl WallpaperManager {
         Self::default()
     }
 
-    /// Updates the wallpapers for active screens, reusing cached textures
-    /// when settings and dimensions have not changed.
+    pub fn set_sender(&mut self, sender: Sender<WallpaperBatch>) {
+        self.sender = Some(sender);
+    }
+
+    fn resolve_targets(
+        screens: &[(OutputId, OutputRole, Rect, Scale)],
+        config: &WallpaperConfig,
+        kind: ThemeKind,
+        backdrop: Rgba,
+    ) -> Vec<(OutputId, Rect, CacheKey)> {
+        let mode = config.mode();
+        screens
+            .iter()
+            .map(|&(output_id, role, rect, scale)| {
+                // As many pixels as the screen has: the image is never enlarged.
+                let pixels = scale.physical(rect.size());
+                let size = (pixels.w, pixels.h);
+                let path = resolve_wallpaper_path(config, role, pixels, kind);
+                let key = CacheKey {
+                    source: path,
+                    mode,
+                    size,
+                    backdrop: (backdrop.r, backdrop.g, backdrop.b),
+                };
+                (output_id, rect, key)
+            })
+            .collect()
+    }
+
+    /// Updates wallpapers synchronously (used at startup), deduplicating
+    /// identical screens and skipping bicubic resampling on 1:1 images.
     pub fn update(
         &mut self,
         screens: &[(OutputId, OutputRole, Rect, Scale)],
@@ -47,53 +87,152 @@ impl WallpaperManager {
         kind: ThemeKind,
         backdrop: Rgba,
     ) -> Vec<ScreenWallpaper> {
-        let active_ids: Vec<OutputId> = screens.iter().map(|(id, ..)| *id).collect();
-        self.cache.retain(|id, _| active_ids.contains(id));
+        self.generation = self.generation.wrapping_add(1);
+        let targets = Self::resolve_targets(screens, config, kind, backdrop);
+        let needed: HashSet<&CacheKey> = targets.iter().map(|(_, _, k)| k).collect();
+        self.cache.retain(|k, _| needed.contains(k));
 
-        let mut result = Vec::new();
-        for &(output_id, role, rect, scale) in screens {
-            // As many pixels as the screen has: the image is never enlarged.
-            let pixels = scale.physical(rect.size());
-            let size = (pixels.w, pixels.h);
-            let path = resolve_wallpaper_path(config, role, pixels, kind);
-            let mode = config.mode();
-            let key = CacheKey {
-                source: path.clone(),
-                mode,
-                size,
-                backdrop: (backdrop.r, backdrop.g, backdrop.b),
-            };
+        for key in needed {
+            if self.cache.contains_key(key) {
+                continue;
+            }
+            if let Some(buf) = decode_key(key) {
+                self.cache.insert(key.clone(), buf);
+            }
+        }
+        self.assemble(&targets)
+    }
 
-            let cached = self
-                .cache
-                .get(&output_id)
-                .filter(|(cached_key, _)| *cached_key == key)
-                .map(|(_, buffer)| buffer.clone());
+    /// Updates wallpapers asynchronously: cached entries apply immediately,
+    /// missing entries decode on a worker thread (keeping the previous wallpaper
+    /// on screen in the meantime to avoid freezing the compositor or flashing).
+    pub fn update_async(
+        &mut self,
+        screens: &[(OutputId, OutputRole, Rect, Scale)],
+        config: &WallpaperConfig,
+        kind: ThemeKind,
+        backdrop: Rgba,
+        current: &[ScreenWallpaper],
+    ) -> Vec<ScreenWallpaper> {
+        let Some(sender) = self.sender.clone() else {
+            return self.update(screens, config, kind, backdrop);
+        };
+        self.generation = self.generation.wrapping_add(1);
+        let generation = self.generation;
+        let targets = Self::resolve_targets(screens, config, kind, backdrop);
 
-            let buffer = match cached {
-                Some(buf) => buf,
-                None => {
-                    let pixmap = path
-                        .as_ref()
-                        .and_then(|p| load_and_scale(p, mode, size, backdrop));
-                    let Some(pixmap) = pixmap else {
-                        self.cache.remove(&output_id);
-                        continue;
-                    };
-                    let buf = texture_from_pixmap(&pixmap);
-                    self.cache.insert(output_id, (key, buf.clone()));
-                    buf
-                }
-            };
+        let mut missing: Vec<CacheKey> = Vec::new();
+        let mut seen_missing: HashSet<CacheKey> = HashSet::new();
+        for (_, _, key) in &targets {
+            if key.source.is_some()
+                && !self.cache.contains_key(key)
+                && seen_missing.insert(key.clone())
+            {
+                missing.push(key.clone());
+            }
+        }
 
-            result.push(ScreenWallpaper {
-                output_id,
-                buffer,
-                rect,
+        if missing.is_empty() {
+            let needed: HashSet<&CacheKey> = targets.iter().map(|(_, _, k)| k).collect();
+            self.cache.retain(|k, _| needed.contains(k));
+            return self.assemble(&targets);
+        }
+
+        let batch_targets: Vec<(OutputId, CacheKey)> = targets
+            .iter()
+            .map(|(id, _, key)| (*id, key.clone()))
+            .collect();
+        let spawned = std::thread::Builder::new()
+            .name("coquille-wall".to_owned())
+            .spawn(move || {
+                let loaded: Vec<(CacheKey, MemoryRenderBuffer)> = missing
+                    .into_iter()
+                    .filter_map(|key| decode_key(&key).map(|buf| (key, buf)))
+                    .collect();
+                let _ = sender.send(WallpaperBatch {
+                    generation,
+                    targets: batch_targets,
+                    loaded,
+                });
             });
+        if let Err(error) = spawned {
+            warn!(%error, "cannot spawn wallpaper decoder thread; decoding synchronously");
+            return self.update(screens, config, kind, backdrop);
+        }
+
+        // Keep cached matches or previous buffers while the worker finishes.
+        let mut result = Vec::with_capacity(targets.len());
+        for (output_id, rect, key) in &targets {
+            if let Some(buffer) = self.cache.get(key) {
+                result.push(ScreenWallpaper {
+                    output_id: *output_id,
+                    buffer: buffer.clone(),
+                    rect: *rect,
+                });
+            } else if let Some(prev) = current.iter().find(|wp| wp.output_id == *output_id) {
+                result.push(ScreenWallpaper {
+                    output_id: *output_id,
+                    buffer: prev.buffer.clone(),
+                    rect: *rect,
+                });
+            }
         }
         result
     }
+
+    /// Applies a decoded worker batch if it matches the latest requested generation.
+    pub fn apply_batch(
+        &mut self,
+        batch: WallpaperBatch,
+        rects: &[(OutputId, Rect)],
+    ) -> Option<Vec<ScreenWallpaper>> {
+        if batch.generation != self.generation {
+            return None;
+        }
+        for (key, buf) in batch.loaded {
+            self.cache.insert(key, buf);
+        }
+        let needed: HashSet<&CacheKey> = batch.targets.iter().map(|(_, k)| k).collect();
+        self.cache.retain(|k, _| needed.contains(k));
+        let mut result = Vec::with_capacity(batch.targets.len());
+        for (output_id, key) in &batch.targets {
+            let Some(&(_, rect)) = rects.iter().find(|(id, _)| id == output_id) else {
+                continue;
+            };
+            if let Some(buffer) = self.cache.get(key) {
+                result.push(ScreenWallpaper {
+                    output_id: *output_id,
+                    buffer: buffer.clone(),
+                    rect,
+                });
+            }
+        }
+        Some(result)
+    }
+
+    fn assemble(&self, targets: &[(OutputId, Rect, CacheKey)]) -> Vec<ScreenWallpaper> {
+        targets
+            .iter()
+            .filter_map(|(output_id, rect, key)| {
+                self.cache.get(key).map(|buffer| ScreenWallpaper {
+                    output_id: *output_id,
+                    buffer: buffer.clone(),
+                    rect: *rect,
+                })
+            })
+            .collect()
+    }
+}
+
+fn decode_key(key: &CacheKey) -> Option<MemoryRenderBuffer> {
+    let path = key.source.as_ref()?;
+    let backdrop = Rgba::rgb(
+        (u32::from(key.backdrop.0) << 16)
+            | (u32::from(key.backdrop.1) << 8)
+            | u32::from(key.backdrop.2),
+    );
+    let pixmap = load_and_scale(path, key.mode, key.size, backdrop)?;
+    Some(texture_from_pixmap(&pixmap))
 }
 
 /// Converts a tiny-skia Pixmap into a Smithay MemoryRenderBuffer, opaque
@@ -307,8 +446,13 @@ fn load_and_scale(
     (tw, th): (i32, i32),
     backdrop: Rgba,
 ) -> Option<Pixmap> {
+    let (tw, th) = (u32::try_from(tw).ok()?, u32::try_from(th).ok()?);
     let src = load_image(path)?;
-    scale_pixmap(&src, mode, tw as u32, th as u32, backdrop)
+    // Zero-copy fast path for exact-size opaque wallpapers (all built-in assets).
+    if src.width() == tw && src.height() == th && is_opaque(&src) {
+        return Some(src);
+    }
+    scale_pixmap(&src, mode, tw, th, backdrop)
 }
 
 /// Loads an image into a premultiplied Pixmap.
@@ -361,13 +505,30 @@ pub fn scale_pixmap(
     th: u32,
     backdrop: Rgba,
 ) -> Option<Pixmap> {
+    let (sw, sh) = (src.width(), src.height());
+    if sw == tw && sh == th {
+        let mut target = Pixmap::new(tw, th)?;
+        let bg_color = Color::from_rgba8(backdrop.r, backdrop.g, backdrop.b, 255);
+        target.fill(bg_color);
+        target.draw_pixmap(
+            0,
+            0,
+            src.as_ref(),
+            &PixmapPaint {
+                quality: FilterQuality::Nearest,
+                ..PixmapPaint::default()
+            },
+            Transform::identity(),
+            None,
+        );
+        return Some(target);
+    }
     let mut target = Pixmap::new(tw, th)?;
     let bg_color = Color::from_rgba8(backdrop.r, backdrop.g, backdrop.b, 255);
     // Every mode starts from the backdrop, so that the wallpaper is opaque
     // everywhere (a see-through image, an edge the scaling misses): the
     // compositor then never draws what is under it.
     target.fill(bg_color);
-    let (sw, sh) = (src.width(), src.height());
 
     let paint = PixmapPaint {
         quality: FilterQuality::Bicubic,

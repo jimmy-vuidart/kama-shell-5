@@ -1,5 +1,8 @@
+//! Wayland `wl_compositor` commit dispatch, routed exclusively by surface role
+//! (cursor, lock surface, managed window, layer-shell panel, popup, unmapped).
+
 use smithay::backend::renderer::utils::on_commit_buffer_handler;
-use smithay::desktop::{PopupKind, WindowSurfaceType, layer_map_for_output};
+use smithay::desktop::PopupKind;
 use smithay::input::pointer::CursorImageStatus;
 use smithay::reexports::wayland_server::protocol::{wl_buffer, wl_surface::WlSurface};
 use smithay::reexports::wayland_server::{Client, Resource};
@@ -15,6 +18,17 @@ use smithay::xwayland::XWaylandClientData;
 use tracing::warn;
 
 use crate::state::{ClientState, State};
+
+fn root_surface(surface: &WlSurface) -> WlSurface {
+    let mut root = surface.clone();
+    for _ in 0..64 {
+        match get_parent(&root) {
+            Some(parent) => root = parent,
+            None => break,
+        }
+    }
+    root
+}
 
 impl CompositorHandler for State {
     fn compositor_state(&mut self) -> &mut CompositorState {
@@ -72,49 +86,14 @@ impl CompositorHandler for State {
 
     fn commit(&mut self, surface: &WlSurface) {
         on_commit_buffer_handler::<Self>(surface);
-
-        let mut covers_anew = false;
-        let mut drawn_first = None;
-        if !is_sync_subsurface(surface) {
-            let mut root = surface.clone();
-            while let Some(parent) = get_parent(&root) {
-                root = parent;
-            }
-            if let Some(managed) = self.shell.by_surface_mut(&root) {
-                managed.window.on_commit();
-                let covered = managed.window.bbox().size;
-                covers_anew = std::mem::replace(&mut managed.covered, covered) != covered;
-                if covered.w > 0 && covered.h > 0 && managed.drawn_at.is_none() {
-                    managed.drawn_at = Some(std::time::Instant::now());
-                    drawn_first = Some(managed.id);
-                }
-            }
+        // Synchronous subsurfaces only become visible when their parent commits.
+        if is_sync_subsurface(surface) {
+            return;
         }
 
-        // First commit of a toplevel: the model places it, it gets configured.
-        self.map_window(surface);
-        self.follow_client_size(surface);
-        if let Some(id) = drawn_first {
-            self.window_drawn(id);
-        }
-        // What the window covers changed (its first buffer, most of the
-        // time): so may have what is under the pointer.
-        if covers_anew {
-            self.refresh_pointer_focus();
-        }
+        let root = root_surface(surface);
+        self.dispatch_commit(surface, &root);
 
-        self.commit_panel(surface);
-        self.commit_lock_surface(surface);
-
-        self.popups.commit(surface);
-        if let Some(PopupKind::Xdg(popup)) = self.popups.find_popup(surface)
-            && !popup.is_initial_configure_sent()
-            && let Err(error) = popup.send_configure()
-        {
-            warn!(%error, "cannot configure a popup");
-        }
-
-        self.queue_redraw_for(surface);
         if self.idle.inhibits_surface(surface) {
             self.refresh_idle_inhibition();
         }
@@ -126,18 +105,10 @@ impl CompositorHandler for State {
 }
 
 impl State {
-    /// A surface drew: only the screens it shows on are drawn again, so
-    /// that a video on one screen does not wake the game on another. What
-    /// cannot be placed for sure (a menu, an X11 window of its own) asks
-    /// for every screen.
-    fn queue_redraw_for(&mut self, surface: &WlSurface) {
-        let mut root = surface.clone();
-        while let Some(parent) = get_parent(&root) {
-            root = parent;
-        }
-        // The pointer's own image.
+    fn dispatch_commit(&mut self, surface: &WlSurface, root: &WlSurface) {
+        // 1. Pointer cursor surface.
         if let CursorImageStatus::Surface(cursor) = &self.cursor_status
-            && *cursor == root
+            && *cursor == *root
         {
             match self.pointer_screen() {
                 Some(screen) => self.queue_redraw_on(screen.id),
@@ -145,33 +116,83 @@ impl State {
             }
             return;
         }
-        // While locked, only lock surfaces (and the cursor above) are visible;
-        // hidden desktop windows and panels do not trigger redraws.
-        if self.is_locked() {
-            if let Some(id) = self.lock_surface_output(&root) {
-                self.queue_redraw_on(id);
-            }
+
+        // 2. Session lock surface.
+        let locked = self.is_locked();
+        if locked && let Some(output_id) = self.lock_surface_output(root) {
+            self.sync_keyboard_focus();
+            self.refresh_pointer_focus();
+            self.queue_redraw_on(output_id);
             return;
         }
-        if let Some(managed) = self.shell.by_surface(&root) {
+
+        // 3. Managed toplevel window (or its desync subsurface).
+        if let Some(managed) = self.shell.by_surface_mut(root) {
+            managed.window.on_commit();
+            let covered = managed.window.bbox().size;
+            let covers_anew = std::mem::replace(&mut managed.covered, covered) != covered;
+            let drawn_first = if covered.w > 0 && covered.h > 0 && managed.drawn_at.is_none() {
+                managed.drawn_at = Some(std::time::Instant::now());
+                Some(managed.id)
+            } else {
+                None
+            };
             let geometry = managed.geometry;
-            // A hidden window (behind another, minimized, under a game) shows
-            // nothing of what it draws.
-            if geometry.visible && !geometry.minimized {
-                let frame = managed.frame();
+            let may_resize = *surface == *root
+                && geometry.floating
+                && !geometry.anchored
+                && !managed.user_sized
+                && managed.window.x11_surface().is_none();
+            let frame = (geometry.visible && !geometry.minimized).then(|| managed.frame());
+
+            if may_resize {
+                self.follow_client_size(surface);
+            }
+            if let Some(id) = drawn_first {
+                self.window_drawn(id);
+            }
+            if covers_anew {
+                self.refresh_pointer_focus();
+            }
+            if !locked && let Some(frame) = frame {
                 self.queue_redraw_in(crate::shell::around(frame));
             }
             return;
         }
-        let panel_output = self.outputs.iter().find_map(|screen| {
-            let map = layer_map_for_output(&screen.output);
-            map.layer_for_surface(&root, WindowSurfaceType::TOPLEVEL)
-                .is_some()
-                .then_some(screen.id)
-        });
-        match panel_output {
-            Some(id) => self.queue_redraw_on(id),
-            None => self.queue_redraw(),
+
+        // 4. Layer-shell panel (only re-arranged when layer-shell state changed).
+        if let Some(output_id) = self.commit_panel_root(root) {
+            if !locked {
+                self.queue_redraw_on(output_id);
+            }
+            return;
+        }
+
+        // 5. Popup (or its desync subsurface).
+        self.popups.commit(surface);
+        if let Some(popup) = self.popups.find_popup(root) {
+            if let PopupKind::Xdg(xdg) = popup
+                && *surface == *root
+                && !xdg.is_initial_configure_sent()
+                && let Err(error) = xdg.send_configure()
+            {
+                warn!(%error, "cannot configure a popup");
+            }
+            if !locked {
+                match self.screen_of_surface(root) {
+                    Some(output_id) => self.queue_redraw_on(output_id),
+                    None => self.queue_redraw(),
+                }
+            }
+            return;
+        }
+
+        // 6. First commit of an unmapped toplevel, or an untracked surface (e.g. X11 override-redirect).
+        if !self.shell.unmapped.is_empty() && self.map_window(surface) {
+            self.follow_client_size(surface);
+        }
+        if !locked {
+            self.queue_redraw();
         }
     }
 }
