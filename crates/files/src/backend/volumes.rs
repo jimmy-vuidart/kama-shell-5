@@ -381,3 +381,34 @@ fn prop_byte_string_array(map: &HashMap<String, OwnedValue>, key: &str) -> Vec<S
         .filter(|s| !s.is_empty())
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn system_mounts_are_not_volumes() {
+        for system in [
+            "/",
+            "/home",
+            "/boot",
+            "/boot/efi",
+            "/root",
+            "/srv",
+            "/var/log",
+            "/usr/local",
+            "/etc",
+        ] {
+            assert!(is_system_mount(Path::new(system)), "{system}");
+        }
+        for volume in [
+            "/mnt/data",
+            "/media/jimmy/USB",
+            "/run/media/jimmy/Disque",
+            "/home/jimmy/gdrive",
+            "/variable",
+        ] {
+            assert!(!is_system_mount(Path::new(volume)), "{volume}");
+        }
+    }
+}

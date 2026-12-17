@@ -149,3 +149,95 @@ impl Screen {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const A: WindowId = WindowId(1);
+    const B: WindowId = WindowId(2);
+    const DIALOG: WindowId = WindowId(3);
+
+    fn screen() -> Screen {
+        Screen::new(OutputInfo::new(
+            OutputId(7),
+            OutputRole::Center,
+            Size::new(1920, 1080),
+        ))
+    }
+
+    #[test]
+    fn a_window_is_listed_once_and_floating_ones_come_last() {
+        let mut screen = screen();
+        screen.push(A);
+        screen.push(B);
+        screen.push(A);
+        screen.push_floating(DIALOG, Rect::new(100, 100, 400, 300));
+        assert_eq!(screen.windows(), [A, B]);
+        assert_eq!(screen.all_windows().collect::<Vec<_>>(), [A, B, DIALOG]);
+        assert!(screen.contains(DIALOG));
+        assert_eq!(screen.id(), OutputId(7));
+        assert_eq!(screen.role(), OutputRole::Center);
+    }
+
+    #[test]
+    fn removing_the_anchoring_window_frees_the_screen() {
+        let mut screen = screen();
+        screen.push(A);
+        screen.push(B);
+        screen.set_anchored(Some(A));
+        assert!(!screen.remove(WindowId(99)));
+        assert!(screen.remove(B));
+        assert_eq!(screen.anchored(), Some(A));
+        assert!(screen.remove(A));
+        assert_eq!(screen.anchored(), None);
+        assert!(screen.windows().is_empty());
+    }
+
+    #[test]
+    fn raising_a_dialog_puts_it_on_top_without_moving_it() {
+        let mut screen = screen();
+        let first = Rect::new(10, 10, 100, 100);
+        screen.push_floating(DIALOG, first);
+        screen.push_floating(B, Rect::new(50, 50, 100, 100));
+        screen.raise(DIALOG);
+        let order: Vec<_> = screen.floating().iter().map(|window| window.id).collect();
+        assert_eq!(order, [B, DIALOG]);
+        assert_eq!(screen.floating_rect(DIALOG), Some(first));
+        screen.raise(WindowId(99));
+        assert_eq!(screen.floating().len(), 2);
+    }
+
+    #[test]
+    fn floating_windows_stay_inside_when_the_screen_shrinks_or_reserves() {
+        let metrics = Metrics::default();
+        let mut screen = screen();
+        assert_eq!(
+            screen.floating_area(&metrics),
+            Rect::new(8, 8, 1920 - 16, 1080 - 16)
+        );
+        screen.push_floating(DIALOG, Rect::new(1500, 700, 400, 300));
+        screen.set_size(Size::new(1280, 720), &metrics);
+        assert_eq!(
+            screen.floating_rect(DIALOG),
+            Some(Rect::new(1280 - 8 - 400, 720 - 8 - 300, 400, 300))
+        );
+        // A side bar reserved on the left pushes the dialog right.
+        screen.set_floating_rect(DIALOG, Rect::new(0, 100, 400, 300));
+        screen.set_reserved(
+            Insets {
+                left: 72,
+                ..Insets::ZERO
+            },
+            &metrics,
+        );
+        assert_eq!(screen.floating_rect(DIALOG).map(|rect| rect.x), Some(80));
+    }
+
+    #[test]
+    fn a_screen_takes_its_new_role() {
+        let mut screen = screen();
+        screen.set_role(OutputRole::Left);
+        assert_eq!(screen.info().role, OutputRole::Left);
+    }
+}

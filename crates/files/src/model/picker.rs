@@ -164,4 +164,47 @@ mod tests {
         assert!(any.matches(&sample_file("doc.pdf", "application/pdf")));
         assert!(any.matches(&sample_file("raw.bin", "application/octet-stream")));
     }
+
+    #[test]
+    fn folders_and_empty_filters_always_match() {
+        let pdf = PickerFilter {
+            label: "PDF".to_owned(),
+            rules: vec![FilterRule::Mime("application/pdf".to_owned())],
+        };
+        let mut folder = sample_file("Documents", "inode/directory");
+        folder.is_dir = true;
+        assert!(pdf.matches(&folder));
+        assert!(pdf.matches(&sample_file("a.pdf", "Application/PDF")));
+        assert!(!pdf.matches(&sample_file("a.pdfx", "application/pdfx")));
+        let none = PickerFilter {
+            label: "Tout".to_owned(),
+            rules: Vec::new(),
+        };
+        assert!(none.matches(&sample_file("x.bin", "application/octet-stream")));
+    }
+
+    #[test]
+    fn a_mime_family_needs_its_slash() {
+        let images = PickerFilter {
+            label: "Images".to_owned(),
+            rules: vec![FilterRule::Mime("image/*".to_owned())],
+        };
+        assert!(!images.matches(&sample_file("a.x", "imagex/png")));
+        assert!(!images.matches(&sample_file("a.x", "image")));
+        assert_eq!(images.to_string(), "Images");
+    }
+
+    #[test]
+    fn modes_name_their_dialog_in_french() {
+        assert_eq!(
+            PickerMode::OpenDirectory.default_accept_label(),
+            "Sélectionner"
+        );
+        assert_eq!(
+            PickerMode::SaveFiles.default_title(),
+            "Enregistrer les fichiers"
+        );
+        assert!(PickerMode::SaveFile.is_save());
+        assert!(!PickerMode::OpenMultiple.is_save());
+    }
 }

@@ -408,4 +408,14 @@ mod tests {
     async fn free_space_reads_root_via_statvfs() {
         assert!(free_space(PathBuf::from("/")).await.is_some());
     }
+
+    #[test]
+    fn unix_modes_are_shown_as_ls_does_with_their_octal_value() {
+        assert_eq!(format_unix_mode(0o644), "rw-r--r-- (644)");
+        assert_eq!(format_unix_mode(0o755), "rwxr-xr-x (755)");
+        assert_eq!(format_unix_mode(0o000), "--------- (0)");
+        // File type and special bits are left out.
+        assert_eq!(format_unix_mode(0o100_600), "rw------- (600)");
+        assert_eq!(format_unix_mode(0o4755), "rwxr-xr-x (755)");
+    }
 }

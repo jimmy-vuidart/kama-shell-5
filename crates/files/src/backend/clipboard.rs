@@ -157,4 +157,31 @@ mod tests {
         assert!(!parsed_uris.is_cut);
         assert_eq!(parsed_uris.paths, paths);
     }
+
+    #[test]
+    fn only_files_are_taken_from_the_clipboard() {
+        // An unknown verb, or a verb without any file, is not a file copy.
+        assert_eq!(parse_gnome_copied_files("move\nfile:///tmp/a"), None);
+        assert_eq!(parse_gnome_copied_files("copy\n"), None);
+        assert_eq!(parse_gnome_copied_files(""), None);
+        // Comments, blank lines and other schemes of a uri-list are skipped.
+        let list = "# from a browser\r\nhttps://example.com/a\r\n\r\nfile:///tmp/b%20c\r\n";
+        assert_eq!(
+            parse_uri_list(list),
+            Some(FileClipboard {
+                is_cut: false,
+                paths: vec![PathBuf::from("/tmp/b c")],
+            })
+        );
+        assert_eq!(parse_uri_list("https://example.com\r\n"), None);
+    }
+
+    #[test]
+    fn a_localhost_uri_is_a_local_file() {
+        let parsed =
+            parse_gnome_copied_files("copy\nfile://localhost/tmp/x\nfile:relative").unwrap();
+        assert_eq!(parsed.paths, [PathBuf::from("/tmp/x")]);
+        assert_eq!(format_uri_list(&[]), "");
+        assert_eq!(format_gnome_copied_files(&[], false), "copy");
+    }
 }

@@ -278,4 +278,35 @@ mod tests {
         assert!(!tap.key_up(b'W' as u16));
         assert!(tap.key_up(SuperTap::VK_LWIN));
     }
+
+    #[test]
+    fn both_win_keys_together_are_not_a_tap() {
+        let mut tap = SuperTap::new();
+        tap.key_down(SuperTap::VK_LWIN, false);
+        tap.key_down(SuperTap::VK_RWIN, false);
+        assert!(!tap.key_up(SuperTap::VK_RWIN));
+        assert!(!tap.key_up(SuperTap::VK_LWIN));
+    }
+
+    #[test]
+    fn a_stray_win_release_spoils_the_held_one() {
+        // RWin released while LWin is held (its press was missed).
+        let mut tap = SuperTap::new();
+        tap.key_down(SuperTap::VK_LWIN, false);
+        assert!(!tap.key_up(SuperTap::VK_RWIN));
+        assert!(!tap.key_up(SuperTap::VK_LWIN));
+        // The next tap starts afresh.
+        tap.key_down(SuperTap::VK_LWIN, false);
+        assert!(tap.key_up(SuperTap::VK_LWIN));
+    }
+
+    #[test]
+    fn keys_pressed_before_win_do_not_count() {
+        let mut tap = SuperTap::new();
+        tap.key_down(b'W' as u16, false);
+        tap.key_down(SuperTap::VK_LWIN, false);
+        assert!(tap.key_up(SuperTap::VK_LWIN));
+        assert!(SuperTap::is_super(0x5B) && SuperTap::is_super(0x5C) && !SuperTap::is_super(0x5D));
+        assert_eq!(SuperTap::new(), SuperTap::default());
+    }
 }

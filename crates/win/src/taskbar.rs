@@ -235,4 +235,38 @@ mod tests {
         assert_eq!(loaded, original);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn a_missing_or_broken_state_file_restores_nothing() {
+        let dir =
+            std::env::temp_dir().join(format!("coquille-taskbar-broken-{}", std::process::id()));
+        let path = dir.join("taskbar-state.json");
+        assert_eq!(TaskbarState::load_from(&path), None);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&path, "{ not json").unwrap();
+        assert_eq!(TaskbarState::load_from(&path), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saving_again_replaces_the_state_and_leaves_no_temporary() {
+        let dir =
+            std::env::temp_dir().join(format!("coquille-taskbar-again-{}", std::process::id()));
+        let path = dir.join("nested").join("taskbar-state.json");
+        for hidden in [true, false] {
+            let state = TaskbarState {
+                hidden,
+                was_autohide: !hidden,
+            };
+            state.save_to(&path).unwrap();
+            assert_eq!(TaskbarState::load_from(&path), Some(state));
+        }
+        let names: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name())
+            .collect();
+        assert_eq!(names, ["taskbar-state.json"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

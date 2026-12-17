@@ -150,4 +150,89 @@ mod tests {
             None
         );
     }
+
+    #[test]
+    fn a_manifest_without_id_or_folder_is_left_out() {
+        assert_eq!(
+            parse_app_manifest("\"AppState\"\n{\n\t\"installdir\"\t\"X\"\n}"),
+            None
+        );
+        assert_eq!(
+            parse_app_manifest("\"AppState\"\n{\n\t\"appid\"\t\"10\"\n\t\"installdir\"\t\"\"\n}"),
+            None
+        );
+        assert_eq!(
+            parse_app_manifest("\"appid\"\t\"abc\"\n\"installdir\"\t\"X\""),
+            None
+        );
+    }
+
+    #[test]
+    fn a_sibling_folder_with_a_longer_name_is_another_game() {
+        let index = SteamIndex {
+            games: vec![SteamGame {
+                app_id: 1,
+                install_dir: PathBuf::from(r"D:\Steam\steamapps\common\Factorio"),
+            }],
+        };
+        assert_eq!(
+            index.app_key_for_exe(Path::new(r"D:\Steam\steamapps\common\Factorio2\game.exe")),
+            None
+        );
+        assert_eq!(
+            index.app_key_for_exe(Path::new(r"D:/Steam/steamapps/common/Factorio/")),
+            Some("steam_app_1".to_owned())
+        );
+    }
+
+    #[test]
+    fn libraries_and_manifests_are_read_from_the_steam_folder() {
+        let root = std::env::temp_dir().join(format!("coquille-win-steam-{}", std::process::id()));
+        let other = root.join("library");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("steamapps")).unwrap();
+        std::fs::create_dir_all(other.join("steamapps")).unwrap();
+        std::fs::write(
+            root.join("steamapps").join("libraryfolders.vdf"),
+            format!(
+                "\"libraryfolders\"\n{{\n\t\"1\"\n\t{{\n\t\t\"path\"\t\t\"{}\"\n\t}}\n}}\n",
+                other.display()
+            ),
+        )
+        .unwrap();
+        let manifest = |id: u32, dir: &str| {
+            format!("\"AppState\"\n{{\n\t\"appid\"\t\"{id}\"\n\t\"installdir\"\t\"{dir}\"\n}}\n")
+        };
+        std::fs::write(
+            root.join("steamapps/appmanifest_10.acf"),
+            manifest(10, "Alpha"),
+        )
+        .unwrap();
+        std::fs::write(
+            other.join("steamapps/appmanifest_20.acf"),
+            manifest(20, "Beta"),
+        )
+        .unwrap();
+        // Not a manifest: no `.acf` suffix.
+        std::fs::write(
+            other.join("steamapps/appmanifest_30.tmp"),
+            manifest(30, "Gamma"),
+        )
+        .unwrap();
+
+        let index = SteamIndex::from_steam_root(&root);
+        assert_eq!(index.len(), 2);
+        let exe =
+            |library: &Path, dir: &str| library.join("steamapps/common").join(dir).join("game");
+        assert_eq!(
+            index.app_key_for_exe(&exe(&root, "Alpha")),
+            Some("steam_app_10".to_owned())
+        );
+        assert_eq!(
+            index.app_key_for_exe(&exe(&other, "Beta")),
+            Some("steam_app_20".to_owned())
+        );
+        assert_eq!(index.app_key_for_exe(&exe(&other, "Gamma")), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
