@@ -139,21 +139,18 @@ fn field(login: &Login, palette: Palette) -> Element<'_, Message> {
         .size(15)
         .padding(Padding::from([10.0, 14.0]))
         .width(Length::Fill)
-        .style(move |_, status| text_input::Style {
-            background: palette.card.into(),
-            border: Border {
-                color: match status {
-                    text_input::Status::Focused { .. } => palette.accent,
-                    _ if failed => style::DANGER,
-                    _ => palette.separator,
-                },
-                width: 1.5,
-                radius: RADIUS.into(),
-            },
-            icon: palette.muted,
-            placeholder: palette.muted,
-            value: palette.text,
-            selection: style::alpha(palette.accent, 0.35),
+        .style(move |_, status| {
+            let idle = if failed {
+                style::DANGER
+            } else {
+                palette.separator
+            };
+            style::field(
+                palette,
+                style::field_line(palette, status, idle),
+                1.5,
+                RADIUS,
+            )
         });
 
     let arrow = glyph(Glyph::ChevronRight, 18.0, palette.active_text());

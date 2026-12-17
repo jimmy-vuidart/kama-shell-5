@@ -1,7 +1,6 @@
 //! The control center, the history of the notifications and the mixer by
 //! application, as the popovers beside the side bar show them.
 
-use iced::overlay::menu;
 use iced::widget::text::Wrapping;
 use iced::widget::{
     Column, Row, button, column, container, mouse_area, pick_list, progress_bar, row, scrollable,
@@ -66,29 +65,9 @@ fn level<'a>(
     on_change: impl Fn(f32) -> Message + Clone + 'a,
 ) -> Element<'a, Message> {
     let scrolled = on_change.clone();
-    let knob_bg = if palette.dark {
-        palette.glass_strong
-    } else {
-        Color::WHITE
-    };
     let slider = slider(0.0..=1.0, value, on_change)
         .step(0.01_f32)
-        .style(move |_, _| slider::Style {
-            rail: slider::Rail {
-                backgrounds: (palette.accent.into(), palette.separator.into()),
-                width: 4.0,
-                border: Border {
-                    radius: 2.0.into(),
-                    ..Border::default()
-                },
-            },
-            handle: slider::Handle {
-                shape: slider::HandleShape::Circle { radius: 7.0 },
-                background: knob_bg.into(),
-                border_width: 1.0,
-                border_color: palette.rim,
-            },
-        });
+        .style(move |_, _| style::slider_style(palette));
     // The wheel over a slider moves it.
     mouse_area(slider)
         .on_scroll(move |delta| {
@@ -738,35 +717,8 @@ fn output_picker<'a>(dock: &'a Dock, palette: Palette) -> Element<'a, Message> {
     .padding(Padding::from([5.0, 8.0]))
     .text_size(12)
     .font(style::medium())
-    .style(move |_, status| {
-        let border_color = match status {
-            pick_list::Status::Active => palette.separator,
-            pick_list::Status::Hovered | pick_list::Status::Opened { .. } => palette.accent,
-        };
-        pick_list::Style {
-            text_color: palette.text,
-            placeholder_color: palette.muted,
-            handle_color: palette.muted,
-            background: palette.card.into(),
-            border: Border {
-                color: border_color,
-                width: 1.0,
-                radius: 8.0.into(),
-            },
-        }
-    })
-    .menu_style(move |_| menu::Style {
-        background: palette.glass_strong.into(),
-        border: Border {
-            color: palette.rim,
-            width: 1.0,
-            radius: 8.0.into(),
-        },
-        text_color: palette.text,
-        selected_text_color: palette.on_accent(),
-        selected_background: palette.accent.into(),
-        shadow: palette.shadow(),
-    });
+    .style(move |_, status| style::pick_list_style(palette, status, palette.separator))
+    .menu_style(move |_| style::menu_style(palette));
     container(picker).max_width(150).into()
 }
 

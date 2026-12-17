@@ -3,35 +3,17 @@
 //! draws itself come from `coquille-ui`.
 
 use std::collections::HashMap;
-use std::path::Path;
 
 use coquille_theme::{Color as Rgb, ThemeKind};
 pub use coquille_ui::glyph::{Glyph, glyph};
-use iced::widget::{container, image, space, stack, svg, text};
+pub use coquille_ui::icon::Icon;
+use iced::widget::{container, image, space, stack, text};
 use iced::{Color, ContentFit, Element, Length};
 
 use super::style::{self, Palette};
 use crate::app::Dock;
 use crate::model::Identity;
 use crate::model::tray::TrayItem;
-
-/// The image of an icon, ready to be drawn.
-#[derive(Debug, Clone)]
-pub enum Icon {
-    Vector(svg::Handle),
-    Raster(image::Handle),
-}
-
-impl Icon {
-    pub fn from_path(path: &Path) -> Self {
-        let is_svg = path.extension().is_some_and(|extension| extension == "svg");
-        if is_svg {
-            Self::Vector(svg::Handle::from_path(path))
-        } else {
-            Self::Raster(image::Handle::from_path(path))
-        }
-    }
-}
 
 /// What the icon theme is chosen from: the theme and the accent.
 pub type IconStyle = (ThemeKind, Rgb);
@@ -100,12 +82,7 @@ pub fn app<'a, Message: 'a>(icons: &Icons, identity: &Identity, size: f32) -> El
             .into();
     }
     match identity.icon.as_deref().and_then(|name| icons.get(name)) {
-        Some(Icon::Vector(handle)) => svg(handle.clone()).width(size).height(size).into(),
-        Some(Icon::Raster(handle)) => image(handle.clone())
-            .width(size)
-            .height(size)
-            .content_fit(ContentFit::Contain)
-            .into(),
+        Some(icon) => icon.view(size, 1.0),
         None => initial(&identity.name, &identity.key, size),
     }
 }
@@ -201,43 +178,14 @@ pub fn tray_icon_element<'a, Message: 'a>(
     // The item's own folder comes first: Electron names its icons
     // `status_icon_N`, which no theme has.
     if let Some(path) = &item.icon_file {
-        if path.extension().is_some_and(|ext| ext == "svg") {
-            return svg(svg::Handle::from_path(path))
-                .width(size)
-                .height(size)
-                .into();
-        }
-        return image(image::Handle::from_path(path))
-            .width(size)
-            .height(size)
-            .content_fit(ContentFit::Contain)
-            .into();
+        return coquille_ui::icon::from_path(path, size);
     }
     if let Some(icon_name) = &item.icon_name {
         if let Some(icon) = dock.icons.get(icon_name) {
-            return match icon {
-                Icon::Vector(handle) => svg(handle.clone()).width(size).height(size).into(),
-                Icon::Raster(handle) => image(handle.clone())
-                    .width(size)
-                    .height(size)
-                    .content_fit(ContentFit::Contain)
-                    .into(),
-            };
+            return icon.view(size, 1.0);
         }
         if let Some(path) = coquille_apps::find_icon(icon_name, dock.icons.theme()) {
-            let is_svg = path.extension().is_some_and(|ext| ext == "svg");
-            if is_svg {
-                return svg(svg::Handle::from_path(path))
-                    .width(size)
-                    .height(size)
-                    .into();
-            } else {
-                return image(image::Handle::from_path(path))
-                    .width(size)
-                    .height(size)
-                    .content_fit(ContentFit::Contain)
-                    .into();
-            }
+            return coquille_ui::icon::from_path(&path, size);
         }
     }
     let letter = item

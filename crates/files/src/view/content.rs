@@ -8,9 +8,9 @@ use chrono::Local;
 use coquille_ui::glyph::{Glyph, glyph};
 use coquille_ui::style::{self, Palette};
 use iced::widget::{
-    Column, Row, button, column, container, image, mouse_area, row, scrollable, space, svg, text,
+    Column, Row, button, column, container, mouse_area, row, scrollable, space, text,
 };
-use iced::{Alignment, Color, ContentFit, Element, Length, Padding};
+use iced::{Alignment, Color, Element, Length, Padding};
 
 use super::drop_zone::drop_zone;
 use crate::app::{App, DropTarget, Message};
@@ -553,20 +553,7 @@ fn file_icon<'a>(
         .or_else(|| coquille_apps::find_icon(fallback, theme));
 
     if let Some(path) = found {
-        let is_svg = path.extension().is_some_and(|e| e == "svg");
-        if is_svg {
-            return svg(svg::Handle::from_path(path))
-                .width(size)
-                .height(size)
-                .opacity(opacity)
-                .into();
-        }
-        return image(image::Handle::from_path(path))
-            .width(size)
-            .height(size)
-            .content_fit(ContentFit::Contain)
-            .opacity(opacity)
-            .into();
+        return coquille_ui::icon::Icon::from_path(&path).view(size, opacity);
     }
 
     let (g, color) = match entry.category {

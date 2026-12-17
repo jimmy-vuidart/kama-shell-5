@@ -4,6 +4,7 @@
 pub mod audio;
 pub mod compositor;
 pub mod glyph;
+pub mod icon;
 pub mod logging;
 pub mod mounts;
 #[cfg(feature = "secrets")]

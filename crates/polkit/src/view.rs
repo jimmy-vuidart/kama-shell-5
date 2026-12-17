@@ -152,20 +152,9 @@ fn field<'a>(
         .on_submit_maybe(can_submit.then_some(Message::Submit))
         .size(14)
         .padding(Padding::from([11.0, 14.0]))
-        .style(move |_, status| text_input::Style {
-            background: palette.card.into(),
-            border: Border {
-                color: match status {
-                    text_input::Status::Focused { .. } => palette.accent,
-                    _ => palette.separator,
-                },
-                width: 1.5,
-                radius: 12.0.into(),
-            },
-            icon: palette.muted,
-            placeholder: palette.muted,
-            value: palette.text,
-            selection: style::alpha(palette.accent, 0.35),
+        .style(move |_, status| {
+            let line = style::field_line(palette, status, palette.separator);
+            style::field(palette, line, 1.5, 12.0)
         });
     input.into()
 }

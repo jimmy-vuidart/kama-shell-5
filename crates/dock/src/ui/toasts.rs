@@ -8,7 +8,7 @@ use iced::widget::text::Wrapping;
 use iced::widget::{Column, Row, button, column, container, image, mouse_area, row, text};
 use iced::{Alignment, ContentFit, Element, Length, Padding};
 
-use super::icons::{self, Glyph, Icon as ThemeIcon};
+use super::icons::{self, Glyph};
 use super::style::{self, Palette};
 use crate::app::{Dock, Message, ToastSurface};
 use crate::model::notify::{self, Icon, Notice};
@@ -172,36 +172,21 @@ pub fn notice_icon<'a>(dock: &'a Dock, notice: &'a Notice, size: f32) -> Element
         }
         Some(Icon::File(path)) => {
             let path = path.strip_prefix("file://").unwrap_or(path);
-            return image(image::Handle::from_path(path))
-                .width(size)
-                .height(size)
-                .content_fit(ContentFit::Contain)
-                .into();
+            return coquille_ui::icon::from_path(std::path::Path::new(path), size);
         }
         Some(Icon::Named(name)) => {
             if let Some(icon) = dock.icons.get(name) {
-                return themed(icon.clone(), size);
+                return icon.view(size, 1.0);
             }
             // Looked up once, then cached by the icon lookup.
             if let Some(path) = coquille_apps::find_icon(name, dock.icons.theme()) {
-                return themed(ThemeIcon::from_path(&path), size);
+                return coquille_ui::icon::from_path(&path, size);
             }
         }
         None => {}
     }
     let app = notice.desktop_entry.as_deref().unwrap_or(&notice.app);
     icons::app(&dock.icons, &dock.identify(app), size)
-}
-
-fn themed<'a>(icon: ThemeIcon, size: f32) -> Element<'a, Message> {
-    match icon {
-        ThemeIcon::Vector(handle) => iced::widget::svg(handle).width(size).height(size).into(),
-        ThemeIcon::Raster(handle) => image(handle)
-            .width(size)
-            .height(size)
-            .content_fit(ContentFit::Contain)
-            .into(),
-    }
 }
 
 #[cfg(test)]

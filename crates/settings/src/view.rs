@@ -11,7 +11,6 @@ use coquille_model::OutputRole;
 use coquille_ui::glyph::{Glyph, glyph};
 use coquille_ui::shine;
 use coquille_ui::style::{self, Palette, parse_color};
-use iced::overlay::menu;
 use iced::widget::{
     Column, Row, button, column, container, pick_list, row, scrollable, slider, space, stack, text,
     text_input, toggler,
@@ -242,23 +241,12 @@ fn appearance<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
         .width(104)
         .padding(Padding::from([7.0, 10.0]))
         .style(move |_, status| {
-            let line = match status {
-                _ if wrong => style::DANGER,
-                text_input::Status::Focused { .. } => palette.accent,
-                _ => palette.rim,
+            let line = if wrong {
+                style::DANGER
+            } else {
+                style::field_line(palette, status, palette.rim)
             };
-            text_input::Style {
-                background: palette.card.into(),
-                border: Border {
-                    color: line,
-                    width: 1.0,
-                    radius: 8.0.into(),
-                },
-                icon: palette.muted,
-                placeholder: palette.muted,
-                value: palette.text,
-                selection: style::alpha(palette.accent, 0.35),
-            }
+            style::field(palette, line, 1.0, 8.0)
         });
     let accent = column![
         words(
@@ -311,7 +299,7 @@ fn appearance<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
         .step(model::DOCK_ICON_SIZE_STEP)
         .on_release(Message::DockIconSizeReleased)
         .width(200)
-        .style(move |_, _| slider_style(palette)),
+        .style(move |_, _| style::slider_style(palette)),
         text(format!("{} px", app.dock_icon_size))
             .size(13)
             .font(style::medium())
@@ -631,22 +619,8 @@ fn api_token_control<'a>(
         .width(220)
         .padding(Padding::from([7.0, 10.0]))
         .style(move |_, status| {
-            let line = match status {
-                text_input::Status::Focused { .. } => palette.accent,
-                _ => palette.rim,
-            };
-            text_input::Style {
-                background: palette.card.into(),
-                border: Border {
-                    color: line,
-                    width: 1.0,
-                    radius: 8.0.into(),
-                },
-                icon: palette.muted,
-                placeholder: palette.muted,
-                value: palette.text,
-                selection: style::alpha(palette.accent, 0.35),
-            }
+            let line = style::field_line(palette, status, palette.rim);
+            style::field(palette, line, 1.0, 8.0)
         });
     let reveal_btn = button(
         text(if visible { "Masquer" } else { "Afficher" })
@@ -985,22 +959,8 @@ fn audio<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
             .width(200)
             .padding(Padding::from([7.0, 10.0]))
             .style(move |_, status| {
-                let line = match status {
-                    text_input::Status::Focused { .. } => palette.accent,
-                    _ => palette.rim,
-                };
-                text_input::Style {
-                    background: palette.card.into(),
-                    border: Border {
-                        color: line,
-                        width: 1.0,
-                        radius: 8.0.into(),
-                    },
-                    icon: palette.muted,
-                    placeholder: palette.muted,
-                    value: palette.text,
-                    selection: style::alpha(palette.accent, 0.35),
-                }
+                let line = style::field_line(palette, status, palette.rim);
+                style::field(palette, line, 1.0, 8.0)
             });
 
         let mut control = row![field].spacing(8).align_y(Alignment::Center);
@@ -1097,7 +1057,7 @@ fn mouse<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
         .step(model::MOUSE_SPEED_STEP)
         .on_release(Message::MouseSpeedReleased)
         .width(180)
-        .style(move |_, _| slider_style(palette)),
+        .style(move |_, _| style::slider_style(palette)),
         text("Rapide").size(12).color(palette.muted),
         text(speed_label)
             .size(13)
@@ -1196,7 +1156,7 @@ fn touchpad<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
         .step(model::MOUSE_SPEED_STEP)
         .on_release(Message::TouchpadSpeedReleased)
         .width(180)
-        .style(move |_, _| slider_style(palette)),
+        .style(move |_, _| style::slider_style(palette)),
         text("Rapide").size(12).color(palette.muted),
         text(speed_label)
             .size(13)
@@ -1711,59 +1671,7 @@ fn picker<'a>(
         .padding(Padding::from([8.0, 12.0]))
         .text_size(13)
         .font(style::medium())
-        .style(move |_, status| {
-            let line = match status {
-                pick_list::Status::Active => palette.rim,
-                pick_list::Status::Hovered | pick_list::Status::Opened { .. } => palette.accent,
-            };
-            pick_list::Style {
-                text_color: palette.text,
-                placeholder_color: palette.muted,
-                handle_color: palette.muted,
-                background: palette.card.into(),
-                border: Border {
-                    color: line,
-                    width: 1.0,
-                    radius: 8.0.into(),
-                },
-            }
-        })
-        .menu_style(move |_| menu::Style {
-            background: palette.glass_strong.into(),
-            border: Border {
-                color: palette.rim,
-                width: 1.0,
-                radius: 8.0.into(),
-            },
-            text_color: palette.text,
-            selected_text_color: palette.on_accent(),
-            selected_background: palette.accent.into(),
-            shadow: palette.shadow(),
-        })
+        .style(move |_, status| style::pick_list_style(palette, status, palette.rim))
+        .menu_style(move |_| style::menu_style(palette))
         .into()
-}
-
-/// A slider filled with the accent up to its handle.
-fn slider_style(palette: Palette) -> slider::Style {
-    let knob_bg = if palette.dark {
-        palette.glass_strong
-    } else {
-        Color::WHITE
-    };
-    slider::Style {
-        rail: slider::Rail {
-            backgrounds: (palette.accent.into(), palette.separator.into()),
-            width: 4.0,
-            border: Border {
-                radius: 2.0.into(),
-                ..Border::default()
-            },
-        },
-        handle: slider::Handle {
-            shape: slider::HandleShape::Circle { radius: 7.0 },
-            background: knob_bg.into(),
-            border_width: 1.0,
-            border_color: palette.rim,
-        },
-    }
 }

@@ -5,7 +5,8 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use iced::font::{Family, Weight};
 use iced::gradient::Linear;
-use iced::widget::{button, container};
+use iced::overlay::menu;
+use iced::widget::{button, container, pick_list, slider, text_input};
 use iced::{Background, Border, Color, Font, Gradient, Radians, Shadow, Vector};
 
 pub use coquille_theme::UiFont;
@@ -397,6 +398,97 @@ pub fn tinted(
             },
             ..button::Style::default()
         }
+    }
+}
+
+/// A slider filled with the accent up to its round handle.
+pub fn slider_style(palette: Palette) -> slider::Style {
+    let knob_bg = if palette.dark {
+        palette.glass_strong
+    } else {
+        Color::WHITE
+    };
+    slider::Style {
+        rail: slider::Rail {
+            backgrounds: (palette.accent.into(), palette.separator.into()),
+            width: 4.0,
+            border: Border {
+                radius: 2.0.into(),
+                ..Border::default()
+            },
+        },
+        handle: slider::Handle {
+            shape: slider::HandleShape::Circle { radius: 7.0 },
+            background: knob_bg.into(),
+            border_width: 1.0,
+            border_color: palette.rim,
+        },
+    }
+}
+
+/// A list that unfolds, on a card: outlined with `idle` at rest, with the
+/// accent when hovered or open.
+pub fn pick_list_style(
+    palette: Palette,
+    status: pick_list::Status,
+    idle: Color,
+) -> pick_list::Style {
+    let line = match status {
+        pick_list::Status::Active => idle,
+        pick_list::Status::Hovered | pick_list::Status::Opened { .. } => palette.accent,
+    };
+    pick_list::Style {
+        text_color: palette.text,
+        placeholder_color: palette.muted,
+        handle_color: palette.muted,
+        background: palette.card.into(),
+        border: Border {
+            color: line,
+            width: 1.0,
+            radius: 8.0.into(),
+        },
+    }
+}
+
+/// The menu a pick list unfolds: strong glass, the choice in the accent
+/// (so it is never light on a dark or gold theme).
+pub fn menu_style(palette: Palette) -> menu::Style {
+    menu::Style {
+        background: palette.glass_strong.into(),
+        border: Border {
+            color: palette.rim,
+            width: 1.0,
+            radius: 8.0.into(),
+        },
+        text_color: palette.text,
+        selected_text_color: palette.on_accent(),
+        selected_background: palette.accent.into(),
+        shadow: palette.shadow(),
+    }
+}
+
+/// A text field on a card, outlined with `line` (`width` thick, rounded by
+/// `radius`); the selection is a veil of the accent.
+pub fn field(palette: Palette, line: Color, width: f32, radius: f32) -> text_input::Style {
+    text_input::Style {
+        background: palette.card.into(),
+        border: Border {
+            color: line,
+            width,
+            radius: radius.into(),
+        },
+        icon: palette.muted,
+        placeholder: palette.muted,
+        value: palette.text,
+        selection: alpha(palette.accent, 0.35),
+    }
+}
+
+/// The outline of a field: the accent while it has the focus, `idle` else.
+pub fn field_line(palette: Palette, status: text_input::Status, idle: Color) -> Color {
+    match status {
+        text_input::Status::Focused { .. } => palette.accent,
+        _ => idle,
     }
 }
 
