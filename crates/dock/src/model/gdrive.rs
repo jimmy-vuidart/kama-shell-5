@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use coquille_ui::glyph::Glyph;
+use coquille_ui::mounts::unescape_octal;
 use serde::Deserialize;
 
 /// Operational state of the rclone Google Drive FUSE mount.
@@ -386,31 +387,6 @@ fn plural(count: u64, singular: &str, plural: &str) -> String {
     } else {
         format!("{count} {plural}")
     }
-}
-
-/// Unescapes octal sequences (`\040` -> `' '`, `\011` -> `'\t'`, etc.) used in
-/// `/etc/fstab` and `/proc/self/mountinfo`.
-fn unescape_octal(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'\\'
-            && i + 3 < bytes.len()
-            && (b'0'..=b'3').contains(&bytes[i + 1])
-            && (b'0'..=b'7').contains(&bytes[i + 2])
-            && (b'0'..=b'7').contains(&bytes[i + 3])
-        {
-            let val =
-                ((bytes[i + 1] - b'0') << 6) | ((bytes[i + 2] - b'0') << 3) | (bytes[i + 3] - b'0');
-            out.push(val);
-            i += 4;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 fn percent_decode(input: &str) -> String {

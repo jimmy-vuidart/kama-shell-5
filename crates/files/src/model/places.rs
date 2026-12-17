@@ -7,6 +7,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use coquille_ui::mounts::unescape_octal;
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 
 /// Kind of icon to display for a sidebar place or volume.
@@ -363,32 +364,6 @@ pub fn volume_icon(fstype: &str, device: &str) -> PlaceIcon {
     } else {
         PlaceIcon::Drive
     }
-}
-
-/// Unescapes octal sequences (`\040` -> `' '`, `\011` -> `'\t'`) used in fstab/mountinfo.
-pub fn unescape_octal(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'\\' && i + 3 < bytes.len() {
-            let d0 = bytes[i + 1];
-            let d1 = bytes[i + 2];
-            let d2 = bytes[i + 3];
-            if (b'0'..=b'3').contains(&d0)
-                && (b'0'..=b'7').contains(&d1)
-                && (b'0'..=b'7').contains(&d2)
-            {
-                let val = ((d0 - b'0') << 6) | ((d1 - b'0') << 3) | (d2 - b'0');
-                out.push(val);
-                i += 4;
-                continue;
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 #[cfg(test)]
