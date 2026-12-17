@@ -16,6 +16,7 @@ pub mod metrics;
 pub mod output;
 pub mod scale;
 pub mod screen;
+pub mod tap;
 
 pub use desk::{
     Desk, Lifted, ModelError, OpenRequest, Placement, ScreenDropZone, WindowGeometry, WindowRecord,
@@ -26,3 +27,4 @@ pub use metrics::Metrics;
 pub use output::{OutputInfo, OutputRole};
 pub use scale::Scale;
 pub use screen::{FloatingWindow, Screen};
+pub use tap::ModTap;

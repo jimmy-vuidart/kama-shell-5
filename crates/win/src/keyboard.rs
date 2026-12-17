@@ -6,18 +6,20 @@
 //! etc.) are left untouched: if any other key is pressed while `Super` is held,
 //! the tap is disarmed and Windows handles the shortcut normally.
 
+use coquille_model::ModTap;
+
 /// Pure state machine distinguishing a bare `Super` tap from a shortcut.
 ///
-/// Mirrors `ModTap` in `crates/compositor/src/game.rs`, adapted for Win32
-/// virtual key events (where key repeats send repeated `key_down` events).
+/// Wraps the compositor's [`ModTap`] with what Win32 virtual key events need:
+/// two Super keys, and key repeats sending repeated `key_down` events.
 // Pure logic, tested everywhere; only the Windows build uses it.
 #[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct SuperTap {
     /// Currently held Super key virtual-key code (if any).
     held_vk: Option<u16>,
-    /// Still eligible to fire as a bare tap upon release.
-    armed: bool,
+    /// Whether the held Super key is still eligible to fire as a bare tap.
+    tap: ModTap,
 }
 
 // Pure logic, tested everywhere; only the Windows build uses it.
@@ -26,6 +28,14 @@ impl SuperTap {
     /// Virtual-key codes treated as the shell `Super` key (`VK_LWIN` / `VK_RWIN`).
     pub const VK_LWIN: u16 = 0x5B;
     pub const VK_RWIN: u16 = 0x5C;
+
+    /// Nothing held.
+    pub const fn new() -> Self {
+        Self {
+            held_vk: None,
+            tap: ModTap::new(),
+        }
+    }
 
     pub const fn is_super(vk: u16) -> bool {
         vk == Self::VK_LWIN || vk == Self::VK_RWIN
@@ -41,14 +51,14 @@ impl SuperTap {
             }
             if self.held_vk.is_none() {
                 self.held_vk = Some(vk);
-                self.armed = !other_modifier_held;
+                self.tap.key_pressed(true, !other_modifier_held);
             } else {
                 // Both LWin and RWin pressed together: not a bare tap.
-                self.armed = false;
+                self.tap.disturb();
             }
         } else if self.held_vk.is_some() {
             // Any other key pressed while Super is held turns this into a shortcut.
-            self.armed = false;
+            self.tap.key_pressed(false, false);
         }
     }
 
@@ -58,9 +68,9 @@ impl SuperTap {
         if Self::is_super(vk) {
             if self.held_vk == Some(vk) {
                 self.held_vk = None;
-                return std::mem::take(&mut self.armed);
+                return self.tap.key_released(true);
             }
-            self.armed = false;
+            self.tap.disturb();
         }
         false
     }
@@ -93,7 +103,7 @@ mod win_hook {
     static TARGET_THREAD: AtomicU32 = AtomicU32::new(0);
 
     thread_local! {
-        static TAP_STATE: RefCell<SuperTap> = const { RefCell::new(SuperTap { held_vk: None, armed: false }) };
+        static TAP_STATE: RefCell<SuperTap> = const { RefCell::new(SuperTap::new()) };
     }
 
     /// RAII guard for the low-level keyboard hook. Unhooks on drop.
