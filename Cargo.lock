@@ -732,6 +732,7 @@ dependencies = [
  "futures-util",
  "iced",
  "image",
+ "libc",
  "percent-encoding",
  "serde",
  "serde_json",

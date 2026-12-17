@@ -60,8 +60,10 @@ pub fn window(app: &App) -> Element<'_, Message> {
     if app.view_menu_open {
         layers.push(overlays::view_menu(app, palette));
     }
-    if let Some(menu) = &app.context_menu {
-        layers.push(overlays::context_menu(app, menu, palette));
+    if let Some(menu) = &app.context_menu
+        && let Some(layer) = overlays::context_menu(app, menu, palette)
+    {
+        layers.push(layer);
     }
     if let Some(dialog) = &app.dialog {
         layers.push(overlays::dialog_modal(dialog, palette));

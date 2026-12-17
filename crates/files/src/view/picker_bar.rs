@@ -45,7 +45,7 @@ pub fn context_banner<'a>(app: &'a App, palette: Palette) -> Option<Element<'a, 
                 .color(style::DANGER),
         )
         .padding(Padding::from([5.0, 11.0]))
-        .on_press(Message::EmptyTrash)
+        .on_press(Message::AskEmptyTrash)
         .style(style::tinted(
             style::alpha(style::DANGER, 0.14),
             style::alpha(style::DANGER, 0.24),

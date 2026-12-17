@@ -5,7 +5,7 @@ use coquille_ui::glyph::{Glyph, glyph};
 use coquille_ui::shine;
 use coquille_ui::style::{self, Palette};
 use iced::widget::{
-    Column, button, column, container, mouse_area, row, space, text, text_input, toggler,
+    Column, button, column, container, mouse_area, opaque, row, space, text, text_input, toggler,
 };
 use iced::{Alignment, Color, Element, Length, Padding};
 
@@ -17,11 +17,7 @@ use crate::model::tab::Location;
 use crate::view::pad;
 
 fn popup_bg(palette: Palette) -> Color {
-    if palette.dark {
-        Color::from_rgba8(24, 21, 38, 0.98)
-    } else {
-        Color::from_rgba8(250, 249, 255, 0.98)
-    }
+    style::alpha(palette.glass_strong, 0.98)
 }
 
 pub fn view_menu<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
@@ -71,7 +67,7 @@ pub fn view_menu<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
         .style(move |_| style::outlined(popup_bg(palette), palette.rim, 12.0));
 
     // Anchor near top-right under the toolbar.
-    let positioned = container(card)
+    let positioned = container(opaque(card))
         .width(Length::Fill)
         .height(Length::Fill)
         .padding(pad(52.0, 14.0, 0.0, 0.0))
@@ -80,96 +76,107 @@ pub fn view_menu<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
 
     mouse_area(positioned)
         .on_press(Message::CloseOverlays)
+        .on_right_press(Message::CloseOverlays)
+        .on_middle_press(Message::CloseOverlays)
         .into()
 }
+
+const CONTEXT_ITEM_HEIGHT: f32 = 30.0;
+const CONTEXT_SEP_HEIGHT: f32 = 9.0;
+const CONTEXT_SPACING: f32 = 1.0;
+const CONTEXT_CHROME_HEIGHT: f32 = 16.0;
 
 pub fn context_menu<'a>(
     app: &'a App,
     menu: &'a ContextMenu,
     palette: Palette,
-) -> Element<'a, Message> {
-    let mut items: Column<'_, Message> = column![].spacing(1);
+) -> Option<Element<'a, Message>> {
+    let mut items: Vec<Element<'_, Message>> = Vec::new();
+    let mut seps = 0usize;
     let in_trash = app.tabs.active().location == Location::Trash;
 
     match &menu.target {
         ContextTarget::Entry(entry) => {
             if in_trash {
-                items = items.push(menu_item(
+                items.push(menu_item(
                     "Restaurer",
                     "",
                     palette,
                     Message::RestoreSelected,
                 ));
-                items = items.push(menu_sep(palette));
-                items = items.push(menu_danger_item(
+                seps += 1;
+                items.push(menu_sep(palette));
+                items.push(menu_danger_item(
                     "Supprimer définitivement",
                     "Suppr",
                     palette,
                     Message::AskDeletePermanent,
                 ));
             } else {
-                items = items.push(menu_item(
+                items.push(menu_item(
                     "Ouvrir",
                     "Entrée",
                     palette,
                     Message::OpenEntry(entry.clone()),
                 ));
                 if entry.is_dir {
-                    items = items.push(menu_item(
+                    items.push(menu_item(
                         "Ouvrir dans un nouvel onglet",
                         "",
                         palette,
                         Message::OpenTab(Location::Directory(entry.path.clone())),
                     ));
-                    items = items.push(menu_item(
+                    items.push(menu_item(
                         "Ajouter aux signets",
                         "",
                         palette,
                         Message::AddBookmark(entry.path.clone()),
                     ));
                 }
-                items = items.push(menu_sep(palette));
-                items = items.push(menu_item("Couper", "Ctrl+X", palette, Message::CutSelected));
-                items = items.push(menu_item(
+                seps += 1;
+                items.push(menu_sep(palette));
+                items.push(menu_item("Couper", "Ctrl+X", palette, Message::CutSelected));
+                items.push(menu_item(
                     "Copier",
                     "Ctrl+C",
                     palette,
                     Message::CopySelected,
                 ));
-                items = items.push(menu_item(
+                items.push(menu_item(
                     "Renommer…",
                     "F2",
                     palette,
                     Message::OpenRenameDialog(entry.clone()),
                 ));
-                items = items.push(menu_sep(palette));
+                seps += 1;
+                items.push(menu_sep(palette));
                 if entry.is_archive() {
-                    items = items.push(menu_item(
+                    items.push(menu_item(
                         "Extraire ici",
                         "",
                         palette,
                         Message::ExtractArchive(entry.path.clone(), false),
                     ));
-                    items = items.push(menu_item(
+                    items.push(menu_item(
                         "Extraire dans un sous-dossier",
                         "",
                         palette,
                         Message::ExtractArchive(entry.path.clone(), true),
                     ));
                 } else {
-                    items = items.push(menu_item(
+                    items.push(menu_item(
                         "Compresser en .tar.zst",
                         "",
                         palette,
                         Message::CompressSelected(ArchiveFormat::TarZst),
                     ));
-                    items = items.push(menu_item(
+                    items.push(menu_item(
                         "Compresser en .tar.gz",
                         "",
                         palette,
                         Message::CompressSelected(ArchiveFormat::TarGz),
                     ));
-                    items = items.push(menu_item(
+                    items.push(menu_item(
                         "Compresser en .zip",
                         "",
                         palette,
@@ -185,26 +192,27 @@ pub fn context_menu<'a>(
                         .map(std::path::Path::to_path_buf)
                         .unwrap_or_else(|| entry.path.clone())
                 };
-                items = items.push(menu_item(
+                items.push(menu_item(
                     "Ouvrir dans le terminal",
                     "",
                     palette,
                     Message::OpenTerminal(term_dir),
                 ));
-                items = items.push(menu_item(
+                items.push(menu_item(
                     "Copier le chemin",
                     "",
                     palette,
                     Message::CopyPath(entry.path.clone()),
                 ));
-                items = items.push(menu_sep(palette));
-                items = items.push(menu_item(
+                seps += 1;
+                items.push(menu_sep(palette));
+                items.push(menu_item(
                     "Propriétés",
                     "",
                     palette,
                     Message::OpenProperties(entry.clone()),
                 ));
-                items = items.push(menu_danger_item(
+                items.push(menu_danger_item(
                     "Mettre à la corbeille",
                     "Suppr",
                     palette,
@@ -214,31 +222,32 @@ pub fn context_menu<'a>(
         }
         ContextTarget::Background => {
             if let Some(dir) = app.tabs.active().location.as_dir() {
-                items = items.push(menu_item(
+                items.push(menu_item(
                     "Nouveau dossier…",
                     "Ctrl+Maj+N",
                     palette,
                     Message::OpenNewFolderDialog,
                 ));
-                items = items.push(menu_item("Coller", "Ctrl+V", palette, Message::Paste));
-                items = items.push(menu_sep(palette));
-                items = items.push(menu_item(
+                items.push(menu_item("Coller", "Ctrl+V", palette, Message::Paste));
+                seps += 1;
+                items.push(menu_sep(palette));
+                items.push(menu_item(
                     "Ouvrir dans le terminal",
                     "",
                     palette,
                     Message::OpenTerminal(dir.to_path_buf()),
                 ));
-                items = items.push(menu_item("Actualiser", "F5", palette, Message::Refresh));
+                items.push(menu_item("Actualiser", "F5", palette, Message::Refresh));
             }
         }
         ContextTarget::Bookmark(path) => {
-            items = items.push(menu_item(
+            items.push(menu_item(
                 "Ouvrir dans un nouvel onglet",
                 "",
                 palette,
                 Message::OpenTab(Location::Directory(path.clone())),
             ));
-            items = items.push(menu_danger_item(
+            items.push(menu_danger_item(
                 "Retirer des signets",
                 "",
                 palette,
@@ -247,17 +256,26 @@ pub fn context_menu<'a>(
         }
     }
 
-    let card = container(items)
+    let total_children = items.len();
+    if total_children == 0 {
+        return None;
+    }
+    let item_count = total_children - seps;
+    let menu_height = item_count as f32 * CONTEXT_ITEM_HEIGHT
+        + seps as f32 * CONTEXT_SEP_HEIGHT
+        + total_children.saturating_sub(1) as f32 * CONTEXT_SPACING
+        + CONTEXT_CHROME_HEIGHT;
+
+    let card = container(Column::with_children(items).spacing(CONTEXT_SPACING))
         .width(236)
         .padding(6)
         .style(move |_| style::outlined(popup_bg(palette), palette.rim, 11.0));
-
     let max_x = (app.window_size.width - 252.0).max(8.0);
-    let max_y = (app.window_size.height - 340.0).max(8.0);
+    let max_y = (app.window_size.height - menu_height - 8.0).max(8.0);
     let left = menu.position.x.clamp(8.0, max_x);
     let top = menu.position.y.clamp(8.0, max_y);
 
-    let positioned = container(card)
+    let positioned = container(opaque(card))
         .width(Length::Fill)
         .height(Length::Fill)
         .padding(Padding {
@@ -267,9 +285,13 @@ pub fn context_menu<'a>(
             left,
         });
 
-    mouse_area(positioned)
-        .on_press(Message::CloseOverlays)
-        .into()
+    Some(
+        mouse_area(positioned)
+            .on_press(Message::CloseOverlays)
+            .on_right_press(Message::CloseOverlays)
+            .on_middle_press(Message::CloseOverlays)
+            .into(),
+    )
 }
 
 pub fn dialog_modal<'a>(dialog: &'a Dialog, palette: Palette) -> Element<'a, Message> {
@@ -335,6 +357,24 @@ pub fn dialog_modal<'a>(dialog: &'a Dialog, palette: Palette) -> Element<'a, Mes
         .spacing(14)
         .into(),
 
+        Dialog::ConfirmEmptyTrash => column![
+            text("Vider la corbeille ?")
+                .size(16)
+                .font(style::bold())
+                .color(palette.text),
+            text("Tous les éléments de la corbeille seront supprimés définitivement.")
+                .size(13)
+                .color(palette.muted),
+            row![
+                space().width(Length::Fill),
+                subtle_btn("Annuler", palette, Message::CloseDialog),
+                danger_btn("Vider", palette, Message::EmptyTrash),
+            ]
+            .spacing(8),
+        ]
+        .spacing(14)
+        .into(),
+
         Dialog::Properties { entry, info } => {
             let mut details = column![
                 text(&entry.name)
@@ -393,14 +433,18 @@ pub fn dialog_modal<'a>(dialog: &'a Dialog, palette: Palette) -> Element<'a, Mes
         style::outlined(style::alpha(palette.glass_strong, 0.98), palette.rim, 14.0)
     });
 
-    let backdrop = container(card)
+    let backdrop = container(opaque(card))
         .width(Length::Fill)
         .height(Length::Fill)
         .align_x(Alignment::Center)
         .align_y(Alignment::Center)
         .style(move |_| style::fill(palette.scrim, 0.0));
 
-    mouse_area(backdrop).on_press(Message::CloseDialog).into()
+    mouse_area(backdrop)
+        .on_press(Message::CloseDialog)
+        .on_right_press(Message::Noop)
+        .on_middle_press(Message::Noop)
+        .into()
 }
 
 /// Floating ghost badge following the pointer during an internal drag-and-drop.

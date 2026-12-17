@@ -11,8 +11,8 @@ use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 use crate::backend::fs::home_dir;
 use crate::model::places::{
-    Bookmark, PlaceIcon, Volume, format_bookmarks, merge_places, parse_bookmarks,
-    parse_fstab_volumes, parse_mountinfo, parse_user_dirs,
+    Bookmark, PlaceIcon, Volume, add_bookmark_line, format_bookmarks, merge_places,
+    parse_bookmarks, parse_fstab_volumes, parse_mountinfo, parse_user_dirs, remove_bookmark_line,
 };
 
 /// Snapshot of the sidebar sections loaded asynchronously.
@@ -71,40 +71,34 @@ fn load_bookmarks_sync() -> Vec<Bookmark> {
     merge_places(user_dirs, bookmarks)
 }
 
-/// Adds a folder to `~/.config/gtk-3.0/bookmarks` (plain text, zero GTK dependency).
+/// Adds a folder to `~/.config/gtk-3.0/bookmarks` (plain text, zero GTK dependency),
+/// preserving any non-`file://` entries verbatim.
 pub async fn add_bookmark(path: PathBuf) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
         let Some(file) = bookmarks_path() else {
             return Err("Dossier de configuration introuvable.".to_owned());
         };
-        let mut list = std::fs::read_to_string(&file)
-            .ok()
-            .map(|s| parse_bookmarks(&s))
-            .unwrap_or_else(load_bookmarks_sync);
-        if list.iter().any(|b| b.path == path) {
-            return Ok(());
-        }
         let label = path
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("Dossier")
             .to_owned();
-        list.push(Bookmark {
-            label,
-            path,
-            icon: PlaceIcon::Folder,
-            user_bookmark: true,
-        });
+        let existing = std::fs::read_to_string(&file).ok();
+        let base = existing.unwrap_or_else(|| format_bookmarks(&load_bookmarks_sync()));
+        let updated = add_bookmark_line(&base, &path, &label);
+        if updated == base && file.exists() {
+            return Ok(());
+        }
         if let Some(parent) = file.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        std::fs::write(&file, format_bookmarks(&list)).map_err(|e| e.to_string())
+        std::fs::write(&file, updated).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
-/// Removes a folder from `~/.config/gtk-3.0/bookmarks`.
+/// Removes a folder from `~/.config/gtk-3.0/bookmarks`, preserving non-`file://` lines.
 pub async fn remove_bookmark(path: PathBuf) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
         let Some(file) = bookmarks_path() else {
@@ -113,9 +107,8 @@ pub async fn remove_bookmark(path: PathBuf) -> Result<(), String> {
         let Ok(content) = std::fs::read_to_string(&file) else {
             return Ok(());
         };
-        let mut list = parse_bookmarks(&content);
-        list.retain(|b| b.path != path);
-        std::fs::write(&file, format_bookmarks(&list)).map_err(|e| e.to_string())
+        let updated = remove_bookmark_line(&content, &path);
+        std::fs::write(&file, updated).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?

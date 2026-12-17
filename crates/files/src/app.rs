@@ -12,10 +12,11 @@ use coquille_config::Settings;
 use coquille_ipc::{Command, Event, Snapshot, ThemeName};
 use coquille_ui::compositor;
 use coquille_ui::style::{Palette, parse_color};
+use iced::advanced::widget::Id as WidgetId;
 use iced::keyboard::key::Named;
 use iced::keyboard::{self, Key, Modifiers};
 use iced::widget::operation;
-use iced::{Element, Point, Size, Subscription, Task, mouse, window};
+use iced::{Element, Point, Size, Subscription, Task, event, mouse, window};
 use tokio::sync::mpsc::UnboundedSender;
 use tracing::{debug, warn};
 
@@ -55,6 +56,7 @@ pub enum Dialog {
     ConfirmDelete {
         paths: Vec<PathBuf>,
     },
+    ConfirmEmptyTrash,
     Properties {
         entry: FileEntry,
         info: Option<PropertiesInfo>,
@@ -163,10 +165,10 @@ pub enum Message {
     DragEnter(DropTarget),
     DragExit(DropTarget),
     /// The window's Wayland display, to receive drops from other applications.
-    DisplayFound(Option<usize>),
+    DisplayFound(Option<dnd::ForeignDisplay>),
     ExternalDrop(dnd::DropEvent),
     /// The target under a drag from another application.
-    ExternalTarget(Option<DropTarget>),
+    ExternalTarget(u64, Option<DropTarget>),
 
     // Navigation & tabs
     Navigate(Location),
@@ -181,7 +183,7 @@ pub enum Message {
     PathInputSubmit,
 
     // Sidebar & volumes
-    SidebarLoaded(SidebarData),
+    SidebarLoaded(u64, SidebarData),
     ClickVolume(Volume),
     VolumeMounted(Result<PathBuf, String>),
     EjectVolume(Volume),
@@ -191,7 +193,7 @@ pub enum Message {
 
     // Directory content & search
     DirectoryLoaded(u64, Location, Result<Vec<FileEntry>, String>),
-    FreeSpaceLoaded(Option<u64>),
+    FreeSpaceLoaded(u64, Option<u64>),
     ToggleSearch,
     SearchChanged(String),
     SearchRecursiveSubmit,
@@ -226,10 +228,11 @@ pub enum Message {
     CopySelected,
     CutSelected,
     Paste,
-    ClipboardReadForPaste(Option<FileClipboard>),
+    ClipboardReadForPaste(u64, PathBuf, Option<FileClipboard>),
     OpFinished(String, Result<(), String>),
     TrashSelected,
     RestoreSelected,
+    AskEmptyTrash,
     EmptyTrash,
     AskDeletePermanent,
     ConfirmDeletePermanent,
@@ -242,7 +245,7 @@ pub enum Message {
     DialogInputChanged(String),
     DialogSubmit,
     OpenProperties(FileEntry),
-    PropertiesLoaded(Result<PropertiesInfo, String>),
+    PropertiesLoaded(u64, Result<PropertiesInfo, String>),
     ToggleExecutable(PathBuf, bool),
     CloseDialog,
 
@@ -277,6 +280,7 @@ pub struct App {
     pub prefs: FilesState,
 
     pub sidebar: SidebarData,
+    sidebar_seq: u64,
     pub mounting_volume: Option<String>,
     pub tabs: TabSet,
     pub entries: Vec<FileEntry>,
@@ -301,21 +305,24 @@ pub struct App {
     pub view_menu_open: bool,
     pub context_menu: Option<ContextMenu>,
     pub dialog: Option<Dialog>,
+    properties_seq: u64,
+    paste_seq: u64,
     pub busy_task: Option<String>,
     /// Progress of the running copy or move, drawn in the status bar.
     pub transfer: Option<ops::ProgressHandle>,
     pub toast: Option<(String, Instant)>,
     pub cut_paths: HashSet<PathBuf>,
     pub drag: Option<DragState>,
+    dnd_guard: Option<dnd::ListenerGuard>,
     pub external_drop_hover: bool,
     /// Where a drag from another application would drop (the open folder
     /// when `None`).
     pub external_target: Option<DropTarget>,
+    external_target_seq: u64,
     /// The compositor chose to move what is dragged from another application.
     pub external_move: bool,
-    /// Drop targets of the last view, in the order they were drawn (see
-    /// `view::drop_zone`).
-    pub drop_zones: RefCell<Vec<DropTarget>>,
+    /// Drop targets of the last view with stable ids (see `view::drop_zone`).
+    pub drop_zones: RefCell<Vec<(WidgetId, DropTarget)>>,
 
     // Portal FileChooser mode
     pub picker: Option<PickerState>,
@@ -383,6 +390,7 @@ impl App {
             state_path,
             prefs,
             sidebar: SidebarData::default(),
+            sidebar_seq: 0,
             mounting_volume: None,
             tabs,
             entries: Vec::new(),
@@ -401,20 +409,24 @@ impl App {
             view_menu_open: false,
             context_menu: None,
             dialog: None,
+            properties_seq: 0,
+            paste_seq: 0,
             busy_task: None,
             transfer: None,
             toast: None,
             cut_paths: HashSet::new(),
             drag: None,
+            dnd_guard: None,
             external_drop_hover: false,
             external_target: None,
+            external_target_seq: 0,
             external_move: false,
             drop_zones: RefCell::new(Vec::new()),
             picker,
         };
 
         let load_dir = app.trigger_load();
-        let load_sidebar = Task::perform(volumes::load_sidebar(), Message::SidebarLoaded);
+        let load_sidebar = app.reload_sidebar();
         (app, Task::batch([load_dir, load_sidebar]))
     }
 
@@ -540,6 +552,19 @@ impl App {
         self.save_prefs();
     }
 
+    fn reload_sidebar(&mut self) -> Task<Message> {
+        self.sidebar_seq = self.sidebar_seq.wrapping_add(1);
+        let seq = self.sidebar_seq;
+        Task::perform(volumes::load_sidebar(), move |data| {
+            Message::SidebarLoaded(seq, data)
+        })
+    }
+
+    fn invalidate_navigation_tasks(&mut self) {
+        self.search_seq = self.search_seq.wrapping_add(1);
+        self.paste_seq = self.paste_seq.wrapping_add(1);
+    }
+
     fn trigger_load(&mut self) -> Task<Message> {
         self.load_seq = self.load_seq.wrapping_add(1);
         let seq = self.load_seq;
@@ -555,7 +580,9 @@ impl App {
         });
 
         let load_space = if let Some(dir) = self.tabs.active().location.as_dir() {
-            Task::perform(fs::free_space(dir.to_path_buf()), Message::FreeSpaceLoaded)
+            Task::perform(fs::free_space(dir.to_path_buf()), move |bytes| {
+                Message::FreeSpaceLoaded(seq, bytes)
+            })
         } else {
             self.free_space = None;
             Task::none()
@@ -620,7 +647,14 @@ impl App {
                     use window::raw_window_handle::RawDisplayHandle;
                     match window.display_handle().map(|h| h.as_raw()) {
                         Ok(RawDisplayHandle::Wayland(handle)) => {
-                            Some(handle.display.as_ptr() as usize)
+                            // SAFETY: `handle.display` is the live `wl_display` owned by
+                            // the single application window. `exit_on_close_request` is
+                            // `false` and `App` drops `dnd_guard` (stopping and joining
+                            // all DnD threads) in `WindowClose`, `finish_picker`, and `Drop`
+                            // before `window::close` / `iced::exit` destroys the display.
+                            #[allow(unsafe_code)]
+                            let foreign = unsafe { dnd::ForeignDisplay::new(handle.display) };
+                            Some(foreign)
                         }
                         _ => None,
                     }
@@ -635,6 +669,7 @@ impl App {
             Message::WindowToggleMaximize => self.with_window_id(window::toggle_maximize),
             Message::WindowMinimize => self.with_window_id(|id| window::minimize(id, true)),
             Message::WindowClose => {
+                self.dnd_guard = None;
                 if self.picker.is_some() {
                     return self.finish_picker(false);
                 }
@@ -722,40 +757,68 @@ impl App {
                     return Task::none();
                 };
                 let is_move = !self.modifiers.control();
-                self.drop_on(target, drag.paths, is_move)
+                self.drop_on(target, drag.paths, is_move, None)
             }
             Message::DisplayFound(display) => {
                 let Some(display) = display else {
                     return Task::none();
                 };
-                Task::run(dnd::listen(display), Message::ExternalDrop)
+                if self.dnd_guard.is_some() {
+                    return Task::none();
+                }
+                // SAFETY: See `ForeignDisplay::new` in `WindowOpened`; `self.dnd_guard`
+                // is dropped before closing the window or exiting.
+                #[allow(unsafe_code)]
+                let (stream, guard) = unsafe { dnd::listen(display.as_ptr()) };
+                self.dnd_guard = Some(guard);
+                Task::run(stream, Message::ExternalDrop)
             }
             Message::ExternalDrop(dnd::DropEvent::Hovered { x, y }) => {
+                self.external_target_seq = self.external_target_seq.wrapping_add(1);
+                if self.dialog.is_some() || self.context_menu.is_some() || self.view_menu_open {
+                    self.external_drop_hover = false;
+                    self.external_target = None;
+                    return Task::none();
+                }
                 self.external_drop_hover = true;
-                view::drop_zone::find(self, Point::new(x, y)).map(Message::ExternalTarget)
+                let seq = self.external_target_seq;
+                view::drop_zone::find(self, Point::new(x, y))
+                    .map(move |target| Message::ExternalTarget(seq, target))
             }
             Message::ExternalDrop(dnd::DropEvent::Action { is_move }) => {
                 self.external_move = is_move;
                 Task::none()
             }
-            Message::ExternalTarget(target) => {
-                if self.external_drop_hover {
+            Message::ExternalTarget(seq, target) => {
+                if self.external_drop_hover && seq == self.external_target_seq {
                     self.external_target = target;
                 }
                 Task::none()
             }
             Message::ExternalDrop(dnd::DropEvent::Left) => {
+                self.external_target_seq = self.external_target_seq.wrapping_add(1);
                 self.external_drop_hover = false;
                 self.external_target = None;
                 Task::none()
             }
-            Message::ExternalDrop(dnd::DropEvent::Dropped { paths, is_move }) => {
+            Message::ExternalDrop(dnd::DropEvent::Dropped {
+                paths,
+                is_move,
+                completion,
+            }) => {
+                self.external_target_seq = self.external_target_seq.wrapping_add(1);
                 self.external_drop_hover = false;
+                if self.dialog.is_some() || self.context_menu.is_some() || self.view_menu_open {
+                    self.external_target = None;
+                    completion.finish(false);
+                    return Task::none();
+                }
                 let target = self.external_target.take().or_else(|| {
                     let dir = self.tabs.active().location.as_dir()?;
                     Some(DropTarget::Directory(dir.to_path_buf()))
                 });
                 let Some(target) = target else {
+                    completion.finish(false);
                     return Task::none();
                 };
                 debug!(
@@ -764,7 +827,7 @@ impl App {
                     is_move,
                     "files dropped from another application"
                 );
-                self.drop_on(target, paths, is_move)
+                self.drop_on(target, paths, is_move, Some(completion))
             }
 
             Message::Navigate(loc) => {
@@ -773,6 +836,7 @@ impl App {
                 self.editing_path = false;
                 self.search_query.clear();
                 self.recursive_results = None;
+                self.invalidate_navigation_tasks();
                 self.tabs.active_mut().navigate(loc);
                 self.trigger_load()
             }
@@ -780,6 +844,7 @@ impl App {
                 self.context_menu = None;
                 self.editing_path = false;
                 if self.tabs.active_mut().go_back() {
+                    self.invalidate_navigation_tasks();
                     return self.trigger_load();
                 }
                 Task::none()
@@ -788,6 +853,7 @@ impl App {
                 self.context_menu = None;
                 self.editing_path = false;
                 if self.tabs.active_mut().go_forward() {
+                    self.invalidate_navigation_tasks();
                     return self.trigger_load();
                 }
                 Task::none()
@@ -796,21 +862,24 @@ impl App {
                 self.context_menu = None;
                 self.view_menu_open = false;
                 let load_dir = self.trigger_load();
-                let load_sb = Task::perform(volumes::load_sidebar(), Message::SidebarLoaded);
+                let load_sb = self.reload_sidebar();
                 Task::batch([load_dir, load_sb])
             }
             Message::OpenTab(loc) => {
                 self.context_menu = None;
+                self.invalidate_navigation_tasks();
                 self.tabs.open_tab(loc);
                 self.trigger_load()
             }
             Message::SelectTab(id) => {
                 self.context_menu = None;
+                self.invalidate_navigation_tasks();
                 self.tabs.active_id = id;
                 self.trigger_load()
             }
             Message::CloseTab(id) => {
                 if self.tabs.close_tab(id) {
+                    self.invalidate_navigation_tasks();
                     return self.trigger_load();
                 }
                 Task::none()
@@ -854,8 +923,10 @@ impl App {
                 }
             }
 
-            Message::SidebarLoaded(data) => {
-                self.sidebar = data;
+            Message::SidebarLoaded(seq, data) => {
+                if seq == self.sidebar_seq {
+                    self.sidebar = data;
+                }
                 Task::none()
             }
             Message::ClickVolume(vol) => {
@@ -870,7 +941,7 @@ impl App {
             }
             Message::VolumeMounted(res) => {
                 self.mounting_volume = None;
-                let reload_sb = Task::perform(volumes::load_sidebar(), Message::SidebarLoaded);
+                let reload_sb = self.reload_sidebar();
                 match res {
                     Ok(mp) => {
                         self.show_toast("Volume monté");
@@ -891,7 +962,7 @@ impl App {
                 })
             }
             Message::VolumeUnmounted(label, res) => {
-                let reload_sb = Task::perform(volumes::load_sidebar(), Message::SidebarLoaded);
+                let reload_sb = self.reload_sidebar();
                 match res {
                     Ok(()) => {
                         self.show_toast(format!("{label} éjecté"));
@@ -938,16 +1009,20 @@ impl App {
                 self.bump_entries_rev();
                 Task::none()
             }
-            Message::FreeSpaceLoaded(bytes) => {
-                self.free_space = bytes;
+            Message::FreeSpaceLoaded(seq, bytes) => {
+                if seq == self.load_seq {
+                    self.free_space = bytes;
+                }
                 Task::none()
             }
 
             Message::ToggleSearch => {
                 self.search_open = !self.search_open;
                 if !self.search_open {
+                    self.search_seq = self.search_seq.wrapping_add(1);
                     self.search_query.clear();
                     self.recursive_results = None;
+                    self.busy_task = None;
                     self.bump_entries_rev();
                     return Task::none();
                 }
@@ -1151,6 +1226,10 @@ impl App {
             }
             Message::RightClickBackground => {
                 self.view_menu_open = false;
+                if self.tabs.active().location.as_dir().is_none() {
+                    self.context_menu = None;
+                    return Task::none();
+                }
                 self.cursor = last_cursor();
                 self.context_menu = Some(ContextMenu {
                     position: self.cursor,
@@ -1232,17 +1311,23 @@ impl App {
             }
             Message::Paste => {
                 self.context_menu = None;
-                if self.tabs.active().location.as_dir().is_none() {
-                    return Task::none();
-                }
-                Task::perform(clipboard::read_files(), Message::ClipboardReadForPaste)
-            }
-            Message::ClipboardReadForPaste(clip) => {
-                let Some(clip) = clip else {
-                    self.show_toast("Aucun fichier dans le presse-papiers");
+                let Some(dest) = self.tabs.active().location.as_dir().map(Path::to_path_buf) else {
                     return Task::none();
                 };
-                let Some(dest) = self.tabs.active().location.as_dir().map(Path::to_path_buf) else {
+                self.paste_seq = self.paste_seq.wrapping_add(1);
+                let seq = self.paste_seq;
+                Task::perform(clipboard::read_files(), move |clip| {
+                    Message::ClipboardReadForPaste(seq, dest, clip)
+                })
+            }
+            Message::ClipboardReadForPaste(seq, dest, clip) => {
+                if seq != self.paste_seq
+                    || self.tabs.active().location.as_dir() != Some(dest.as_path())
+                {
+                    return Task::none();
+                }
+                let Some(clip) = clip else {
+                    self.show_toast("Aucun fichier dans le presse-papiers");
                     return Task::none();
                 };
                 let is_move = clip.is_cut;
@@ -1260,7 +1345,7 @@ impl App {
                 } else {
                     "Copie terminée"
                 };
-                self.start_transfer(clip.paths, dest, is_move, done_msg.to_owned())
+                self.start_transfer(clip.paths, dest, is_move, done_msg.to_owned(), None)
             }
             Message::OpFinished(ok_msg, res) => {
                 self.busy_task = None;
@@ -1302,7 +1387,15 @@ impl App {
                     Message::OpFinished("Élément(s) restauré(s)".to_owned(), res.map(|_| ()))
                 })
             }
+            Message::AskEmptyTrash => {
+                self.context_menu = None;
+                self.dialog = Some(Dialog::ConfirmEmptyTrash);
+                Task::none()
+            }
             Message::EmptyTrash => {
+                if !matches!(self.dialog.take(), Some(Dialog::ConfirmEmptyTrash)) {
+                    return Task::none();
+                }
                 self.busy_task = Some("Vidage de la corbeille…".to_owned());
                 Task::perform(ops::empty_trash(), |res| {
                     Message::OpFinished("Corbeille vidée".to_owned(), res)
@@ -1390,17 +1483,24 @@ impl App {
                             Message::OpFinished("Élément renommé".to_owned(), res.map(|_| ()))
                         })
                     }
-                    Dialog::ConfirmDelete { .. } | Dialog::Properties { .. } => Task::none(),
+                    Dialog::ConfirmDelete { .. }
+                    | Dialog::ConfirmEmptyTrash
+                    | Dialog::Properties { .. } => Task::none(),
                 }
             }
             Message::OpenProperties(entry) => {
                 self.context_menu = None;
                 let path = entry.path.clone();
+                self.properties_seq = self.properties_seq.wrapping_add(1);
+                let seq = self.properties_seq;
                 self.dialog = Some(Dialog::Properties { entry, info: None });
-                Task::perform(fs::compute_properties(path), Message::PropertiesLoaded)
+                Task::perform(fs::compute_properties(path), move |res| {
+                    Message::PropertiesLoaded(seq, res)
+                })
             }
-            Message::PropertiesLoaded(res) => {
-                if let Some(Dialog::Properties { info, .. }) = &mut self.dialog
+            Message::PropertiesLoaded(seq, res) => {
+                if seq == self.properties_seq
+                    && let Some(Dialog::Properties { info, .. }) = &mut self.dialog
                     && let Ok(loaded) = res
                 {
                     *info = Some(loaded);
@@ -1409,15 +1509,18 @@ impl App {
             }
             Message::ToggleExecutable(path, val) => {
                 let p2 = path.clone();
+                self.properties_seq = self.properties_seq.wrapping_add(1);
+                let seq = self.properties_seq;
                 Task::perform(
                     async move {
                         ops::set_executable(path, val).await?;
                         fs::compute_properties(p2).await
                     },
-                    Message::PropertiesLoaded,
+                    move |res| Message::PropertiesLoaded(seq, res),
                 )
             }
             Message::CloseDialog => {
+                self.properties_seq = self.properties_seq.wrapping_add(1);
                 self.dialog = None;
                 Task::none()
             }
@@ -1549,6 +1652,7 @@ impl App {
             }
         };
 
+        self.dnd_guard = None;
         if let Ok(json) = serde_json::to_string(&response) {
             let _ = std::fs::write(&picker.response_path, json);
         }
@@ -1562,6 +1666,7 @@ impl App {
                 return Task::none();
             }
             if self.dialog.is_some() {
+                self.properties_seq = self.properties_seq.wrapping_add(1);
                 self.dialog = None;
                 return Task::none();
             }
@@ -1690,8 +1795,9 @@ impl App {
             subs.push(compositor::subscription(socket).map(Message::Compositor));
         }
 
-        subs.push(iced::event::listen_with(|event, _, id| match event {
+        subs.push(iced::event::listen_with(|ev, status, id| match ev {
             iced::Event::Window(window::Event::Opened { .. }) => Some(Message::WindowOpened(id)),
+            iced::Event::Window(window::Event::CloseRequested) => Some(Message::WindowClose),
             iced::Event::Window(window::Event::Resized(size)) => Some(Message::WindowResized(size)),
             iced::Event::Mouse(mouse::Event::CursorMoved { position }) => {
                 record_cursor(position);
@@ -1710,7 +1816,9 @@ impl App {
             iced::Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
                 Some(Message::ModifiersChanged(m))
             }
-            iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
+            iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. })
+                if status == event::Status::Ignored || key == Key::Named(Named::Escape) =>
+            {
                 Some(Message::KeyPressed(key, modifiers))
             }
             _ => None,
@@ -1781,16 +1889,28 @@ impl App {
         dest: PathBuf,
         is_move: bool,
         done: String,
+        completion: Option<dnd::DropCompletion>,
     ) -> Task<Message> {
         let progress = ops::ProgressHandle::default();
         self.transfer = Some(progress.clone());
         Task::perform(
             ops::transfer_entries(paths, dest, is_move, progress),
-            move |r| Message::OpFinished(done, r.map(|_| ())),
+            move |r| {
+                if let Some(completion) = completion {
+                    completion.finish(r.is_ok());
+                }
+                Message::OpFinished(done, r.map(|_| ()))
+            },
         )
     }
 
-    fn drop_on(&mut self, target: DropTarget, paths: Vec<PathBuf>, is_move: bool) -> Task<Message> {
+    fn drop_on(
+        &mut self,
+        target: DropTarget,
+        paths: Vec<PathBuf>,
+        is_move: bool,
+        completion: Option<dnd::DropCompletion>,
+    ) -> Task<Message> {
         match target {
             DropTarget::Directory(dest) => {
                 // Already there, or into itself: nothing to do.
@@ -1799,6 +1919,9 @@ impl App {
                     .filter(|p| p.parent() != Some(dest.as_path()) && !dest.starts_with(p))
                     .collect();
                 if paths.is_empty() {
+                    if let Some(completion) = completion {
+                        completion.finish(false);
+                    }
                     return Task::none();
                 }
                 let count = paths.len();
@@ -1813,12 +1936,15 @@ impl App {
                 } else {
                     format!("{count} élément(s) copié(s) dans {label}")
                 };
-                self.start_transfer(paths, dest, is_move, done)
+                self.start_transfer(paths, dest, is_move, done, completion)
             }
             DropTarget::Trash => {
                 let count = paths.len();
                 self.busy_task = Some("Déplacement vers la corbeille…".to_owned());
                 Task::perform(ops::trash_entries(paths), move |r| {
+                    if let Some(completion) = completion {
+                        completion.finish(r.is_ok());
+                    }
                     Message::OpFinished(
                         format!("{count} élément(s) mis à la corbeille"),
                         r.map(|_| ()),
@@ -1828,6 +1954,9 @@ impl App {
             DropTarget::Bookmark => {
                 let dirs: Vec<PathBuf> = paths.into_iter().filter(|p| p.is_dir()).collect();
                 if dirs.is_empty() {
+                    if let Some(completion) = completion {
+                        completion.finish(false);
+                    }
                     return Task::none();
                 }
                 Task::perform(
@@ -1837,7 +1966,13 @@ impl App {
                         }
                         Ok(())
                     },
-                    |r| Message::OpFinished("Signet ajouté".to_owned(), r),
+                    move |r| {
+                        if let Some(completion) = completion {
+                            // Never confirm a Move onto bookmarks so the source keeps the folder.
+                            completion.finish(r.is_ok() && !is_move);
+                        }
+                        Message::OpFinished("Signet ajouté".to_owned(), r)
+                    },
                 )
             }
         }
@@ -1862,6 +1997,12 @@ impl App {
         } else {
             iced::Theme::Light
         }
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        self.dnd_guard = None;
     }
 }
 

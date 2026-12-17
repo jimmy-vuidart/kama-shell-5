@@ -142,14 +142,67 @@ pub fn parse_bookmarks(content: &str) -> Vec<Bookmark> {
     out
 }
 
-/// Serializes bookmarks back to the standard `file://` format.
+fn bookmark_line(path: &Path, label: &str) -> String {
+    let encoded = encode_file_uri(path);
+    let clean_label: String = label
+        .chars()
+        .map(|c| if matches!(c, '\r' | '\n') { ' ' } else { c })
+        .collect();
+    let trimmed = clean_label.trim();
+    if trimmed.is_empty() {
+        encoded
+    } else {
+        format!("{encoded} {trimmed}")
+    }
+}
+
+fn line_file_path(raw: &str) -> Option<PathBuf> {
+    let line = raw.trim();
+    if line.is_empty() {
+        return None;
+    }
+    let uri = line.split_once(' ').map_or(line, |(u, _)| u);
+    let encoded_path = uri.strip_prefix("file://")?;
+    let decoded = percent_decode_str(encoded_path).decode_utf8_lossy();
+    Some(PathBuf::from(decoded.as_ref()))
+}
+
+/// Serializes bookmarks back to the standard `file://` format, stripping line breaks.
 pub fn format_bookmarks(bookmarks: &[Bookmark]) -> String {
     let mut out = String::new();
     for b in bookmarks {
-        let encoded = encode_file_uri(&b.path);
-        out.push_str(&encoded);
-        out.push(' ');
-        out.push_str(&b.label);
+        out.push_str(&bookmark_line(&b.path, &b.label));
+        out.push('\n');
+    }
+    out
+}
+
+/// Appends a `file://` bookmark to a GTK bookmarks file while preserving all
+/// existing lines (including non-`file://` entries such as `sftp://` or `smb://`).
+pub fn add_bookmark_line(content: &str, path: &Path, label: &str) -> String {
+    if content
+        .lines()
+        .any(|raw| line_file_path(raw).as_deref() == Some(path))
+    {
+        return content.to_owned();
+    }
+    let mut out = content.to_owned();
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push_str(&bookmark_line(path, label));
+    out.push('\n');
+    out
+}
+
+/// Removes matching `file://` bookmark lines while keeping all other lines intact.
+pub fn remove_bookmark_line(content: &str, path: &Path) -> String {
+    let mut out = String::with_capacity(content.len());
+    for raw in content.lines() {
+        if line_file_path(raw).as_deref() == Some(path) {
+            continue;
+        }
+        out.push_str(raw);
         out.push('\n');
     }
     out
@@ -322,7 +375,7 @@ pub fn unescape_octal(input: &str) -> String {
             let d0 = bytes[i + 1];
             let d1 = bytes[i + 2];
             let d2 = bytes[i + 3];
-            if (b'0'..=b'7').contains(&d0)
+            if (b'0'..=b'3').contains(&d0)
                 && (b'0'..=b'7').contains(&d1)
                 && (b'0'..=b'7').contains(&d2)
             {
@@ -401,5 +454,25 @@ Google\040Drive: /mnt/google-drive rclone noauto,user,x-gvfs-show,x-gvfs-name=Go
         let targets = parse_mountinfo(mi);
         assert!(targets.contains(&PathBuf::from("/home")));
         assert!(targets.contains(&PathBuf::from("/mnt/google drive")));
+        assert_eq!(unescape_octal(r"a\040b\400c"), r"a b\400c");
+    }
+
+    #[test]
+    fn bookmarks_edit_preserves_remote_entries_and_strips_newlines() {
+        let raw = "file:///home/jimmy/Docs Docs\nsftp://nas/share NAS\nsmb://srv/data\n";
+        let added = add_bookmark_line(raw, Path::new("/home/jimmy/Projets"), "Mes\nProjets\r");
+        assert!(added.contains("sftp://nas/share NAS\n"));
+        assert!(added.contains("smb://srv/data\n"));
+        assert!(added.contains("file:///home/jimmy/Projets Mes Projets\n"));
+        // Duplicate path is a no-op.
+        assert_eq!(
+            add_bookmark_line(&added, Path::new("/home/jimmy/Projets"), "Autre"),
+            added
+        );
+        let removed = remove_bookmark_line(&added, Path::new("/home/jimmy/Docs"));
+        assert!(!removed.contains("file:///home/jimmy/Docs"));
+        assert!(removed.contains("sftp://nas/share NAS\n"));
+        assert!(removed.contains("smb://srv/data\n"));
+        assert!(removed.contains("file:///home/jimmy/Projets Mes Projets\n"));
     }
 }

@@ -147,16 +147,19 @@ pub async fn transfer_entries(
                     name.to_string_lossy()
                 ));
             }
-            let target = unique_destination(&raw_target);
+            let target = unique_destination(&raw_target)?;
             if is_move {
                 match std::fs::rename(&src, &target) {
                     Ok(()) => with_progress(&progress, |p| {
                         p.done_files += files;
                         p.done_bytes += bytes;
                     }),
-                    Err(_) => {
+                    Err(e) if is_cross_device(&e) => {
                         copy_recursive(&src, &target, &progress)?;
                         remove_path_sync(&src)?;
+                    }
+                    Err(e) => {
+                        return Err(format!("Déplacement impossible de {} : {e}", src.display()));
                     }
                 }
             } else {
@@ -170,9 +173,20 @@ pub async fn transfer_entries(
     .map_err(|e| e.to_string())?
 }
 
-fn unique_destination(desired: &Path) -> PathBuf {
-    if !desired.exists() {
-        return desired.to_path_buf();
+fn is_cross_device(err: &std::io::Error) -> bool {
+    err.kind() == std::io::ErrorKind::CrossesDevices || err.raw_os_error() == Some(libc::EXDEV)
+}
+
+fn path_slot_taken(path: &Path) -> bool {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => true,
+        Err(err) => err.kind() != std::io::ErrorKind::NotFound,
+    }
+}
+
+fn unique_destination(desired: &Path) -> Result<PathBuf, String> {
+    if !path_slot_taken(desired) {
+        return Ok(desired.to_path_buf());
     }
     let parent = desired.parent().unwrap_or_else(|| Path::new("/"));
     let name = desired
@@ -184,40 +198,51 @@ fn unique_destination(desired: &Path) -> PathBuf {
         _ => (name.as_str(), ""),
     };
     let first = parent.join(format!("{stem} (copie){ext}"));
-    if !first.exists() {
-        return first;
+    if !path_slot_taken(&first) {
+        return Ok(first);
     }
     for n in 2..10_000 {
         let cand = parent.join(format!("{stem} (copie {n}){ext}"));
-        if !cand.exists() {
-            return cand;
+        if !path_slot_taken(&cand) {
+            return Ok(cand);
         }
     }
-    first
+    Err(format!(
+        "Trop de copies existantes pour « {name} » dans {}.",
+        parent.display()
+    ))
 }
 
 fn copy_recursive(src: &Path, dst: &Path, progress: &ProgressHandle) -> Result<(), String> {
     let meta = std::fs::symlink_metadata(src)
         .map_err(|e| format!("Lecture impossible de {} : {e}", src.display()))?;
-    if meta.file_type().is_symlink() {
+    let file_type = meta.file_type();
+    if file_type.is_symlink() {
         let target =
             std::fs::read_link(src).map_err(|e| format!("Lien symbolique illisible : {e}"))?;
         std::os::unix::fs::symlink(target, dst)
             .map_err(|e| format!("Copie du lien impossible : {e}"))?;
         return Ok(());
     }
-    if meta.is_dir() {
+    if file_type.is_dir() {
         std::fs::create_dir_all(dst)
             .map_err(|e| format!("Création de {} impossible : {e}", dst.display()))?;
         let rd = std::fs::read_dir(src)
             .map_err(|e| format!("Lecture de {} impossible : {e}", src.display()))?;
-        for item in rd.flatten() {
+        for item in rd {
+            let item =
+                item.map_err(|e| format!("Lecture de {} impossible : {e}", src.display()))?;
             copy_recursive(&item.path(), &dst.join(item.file_name()), progress)?;
         }
-    } else {
+    } else if file_type.is_file() {
         copy_file(src, dst, meta.permissions(), progress)
             .map_err(|e| format!("Copie vers {} impossible : {e}", dst.display()))?;
         with_progress(progress, |p| p.done_files += 1);
+    } else {
+        return Err(format!(
+            "Impossible de copier le fichier spécial {} (FIFO, socket ou périphérique).",
+            src.display()
+        ));
     }
     Ok(())
 }
@@ -281,7 +306,8 @@ pub async fn trash_entries_in(paths: Vec<PathBuf>, trash_base: PathBuf) -> Resul
                 continue;
             };
             let stem = unique_trash_stem(&name, |cand| {
-                files_dir.join(cand).exists() || info_dir.join(format!("{cand}.trashinfo")).exists()
+                path_slot_taken(&files_dir.join(cand))
+                    || path_slot_taken(&info_dir.join(format!("{cand}.trashinfo")))
             });
             let info_path = info_dir.join(format!("{stem}.trashinfo"));
             let dst_path = files_dir.join(&stem);
@@ -290,10 +316,18 @@ pub async fn trash_entries_in(paths: Vec<PathBuf>, trash_base: PathBuf) -> Resul
             std::fs::write(&info_path, info_text)
                 .map_err(|e| format!("Écriture .trashinfo impossible : {e}"))?;
 
-            if std::fs::rename(&src, &dst_path).is_err()
-                && let Err(err) = copy_recursive(&src, &dst_path, &ProgressHandle::default())
-                    .and_then(|()| remove_path_sync(&src))
-            {
+            let moved = match std::fs::rename(&src, &dst_path) {
+                Ok(()) => Ok(()),
+                Err(e) if is_cross_device(&e) => {
+                    copy_recursive(&src, &dst_path, &ProgressHandle::default())
+                        .and_then(|()| remove_path_sync(&src))
+                }
+                Err(e) => Err(format!(
+                    "Déplacement vers la corbeille impossible pour {} : {e}",
+                    src.display()
+                )),
+            };
+            if let Err(err) = moved {
                 let _ = std::fs::remove_file(&info_path);
                 return Err(err);
             }
@@ -330,10 +364,16 @@ pub async fn restore_from_trash_in(
                 std::fs::create_dir_all(parent)
                     .map_err(|e| format!("Dossier d'origine inaccessible : {e}"))?;
             }
-            let target = unique_destination(&info.original_path);
-            if std::fs::rename(&trashed_path, &target).is_err() {
-                copy_recursive(&trashed_path, &target, &ProgressHandle::default())?;
-                remove_path_sync(&trashed_path)?;
+            let target = unique_destination(&info.original_path)?;
+            match std::fs::rename(&trashed_path, &target) {
+                Ok(()) => {}
+                Err(e) if is_cross_device(&e) => {
+                    copy_recursive(&trashed_path, &target, &ProgressHandle::default())?;
+                    remove_path_sync(&trashed_path)?;
+                }
+                Err(e) => {
+                    return Err(format!("Restauration impossible pour {stem} : {e}"));
+                }
             }
             let _ = std::fs::remove_file(&info_path);
             restored += 1;
@@ -409,7 +449,7 @@ pub async fn extract_archive(archive: PathBuf, into_subfolder: bool) -> Result<P
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "archive".to_owned());
         let stem = strip_archive_suffix(&name);
-        let dir = unique_destination(&parent.join(stem));
+        let dir = unique_destination(&parent.join(stem))?;
         tokio::fs::create_dir_all(&dir)
             .await
             .map_err(|e| format!("Création du dossier impossible : {e}"))?;
@@ -456,7 +496,7 @@ pub async fn compress_entries(
         "Archive".to_owned()
     };
     let archive_path =
-        unique_destination(&parent.join(format!("{base_name}{}", format.extension())));
+        unique_destination(&parent.join(format!("{base_name}{}", format.extension())))?;
 
     let mut cmd = Command::new("bsdtar");
     cmd.current_dir(&parent);
@@ -581,6 +621,37 @@ mod tests {
         let extracted_dir = extract_archive(archive.clone(), true).await.unwrap();
         assert!(extracted_dir.join("note.txt").exists());
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn unique_destination_skips_broken_symlinks() {
+        let root = std::env::temp_dir().join(format!("coquille-files-sym-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let target = root.join("file.txt");
+        std::os::unix::fs::symlink("/nonexistent/target", &target).unwrap();
+        assert_eq!(
+            unique_destination(&target).unwrap(),
+            root.join("file (copie).txt")
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn copy_recursive_rejects_fifo() {
+        let root = std::env::temp_dir().join(format!("coquille-files-fifo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let fifo = root.join("pipe");
+        let c_path = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        // SAFETY: `c_path` is a valid NUL-terminated path string.
+        #[allow(unsafe_code)]
+        let rc = unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) };
+        assert_eq!(rc, 0);
+        let err = copy_recursive(&fifo, &root.join("copy"), &ProgressHandle::default())
+            .expect_err("FIFO copy must be rejected");
+        assert!(err.contains("FIFO"));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

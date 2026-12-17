@@ -14,8 +14,24 @@ use iced::{Element, Point, Rectangle, Task, Vector};
 
 use crate::app::{App, DropTarget, Message};
 
-fn zone_id(index: usize) -> Id {
-    Id::from(format!("drop-{index}"))
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for &b in bytes {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
+}
+
+fn zone_id(target: &DropTarget, occurrence: usize) -> Id {
+    match target {
+        DropTarget::Trash => Id::from(format!("drop-trash-{occurrence}")),
+        DropTarget::Bookmark => Id::from(format!("drop-bookmark-{occurrence}")),
+        DropTarget::Directory(path) => {
+            let digest = fnv1a64(path.as_os_str().as_encoded_bytes());
+            Id::from(format!("drop-dir-{digest:016x}-{occurrence}"))
+        }
+    }
 }
 
 /// Makes `area` a place where files can be dropped on `target`.
@@ -24,30 +40,28 @@ pub fn drop_zone<'a>(
     target: DropTarget,
     area: MouseArea<'a, Message>,
 ) -> Element<'a, Message> {
-    let index = {
+    let id = {
         let mut zones = app.drop_zones.borrow_mut();
-        zones.push(target.clone());
-        zones.len() - 1
+        let occurrence = zones.iter().filter(|(_, t)| t == &target).count();
+        let id = zone_id(&target, occurrence);
+        zones.push((id.clone(), target.clone()));
+        id
     };
     container(
         area.on_enter(Message::DragEnter(target.clone()))
             .on_exit(Message::DragExit(target)),
     )
-    .id(zone_id(index))
+    .id(id)
     .into()
 }
 
 /// The drop target drawn under `point` (window coordinates, logical
-/// pixels), if any.
+/// pixels), if any. Returns `None` while a modal or menu covers the view.
 pub fn find(app: &App, point: Point) -> Task<Option<DropTarget>> {
-    let zones = app
-        .drop_zones
-        .borrow()
-        .iter()
-        .cloned()
-        .enumerate()
-        .map(|(index, target)| (zone_id(index), target))
-        .collect();
+    if app.dialog.is_some() || app.context_menu.is_some() || app.view_menu_open {
+        return Task::done(None);
+    }
+    let zones = app.drop_zones.borrow().clone();
     operate(Find {
         point,
         zones,

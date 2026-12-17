@@ -294,11 +294,11 @@ pub fn classify(mime: &str, ext: &str, is_dir: bool) -> FileCategory {
     if mime.starts_with("audio/") {
         return FileCategory::Audio;
     }
-    if is_archive_mime_or_ext(mime, ext) {
-        return FileCategory::Archive;
-    }
     if is_document_mime_or_ext(mime, ext) {
         return FileCategory::Document;
+    }
+    if is_archive_mime_or_ext(mime, ext) {
+        return FileCategory::Archive;
     }
     if mime.starts_with("text/")
         || matches!(
@@ -644,6 +644,10 @@ mod tests {
         assert_eq!(classify("image/png", ".png", false), FileCategory::Image);
         assert_eq!(
             classify("application/pdf", ".pdf", false),
+            FileCategory::Document
+        );
+        assert_eq!(
+            classify("application/epub+zip", ".epub", false),
             FileCategory::Document
         );
         assert_eq!(

@@ -64,8 +64,14 @@ impl PickerFilter {
         self.rules.iter().any(|rule| match rule {
             FilterRule::Glob(pat) => glob_matches(pat, &entry.name),
             FilterRule::Mime(mime) => {
-                if let Some(prefix) = mime.strip_suffix("/*") {
-                    entry.mime.starts_with(&format!("{prefix}/"))
+                if mime == "*/*" {
+                    true
+                } else if let Some(prefix) = mime.strip_suffix("/*") {
+                    entry
+                        .mime
+                        .get(..prefix.len())
+                        .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+                        && entry.mime.as_bytes().get(prefix.len()) == Some(&b'/')
                 } else {
                     entry.mime.eq_ignore_ascii_case(mime)
                 }
@@ -147,7 +153,15 @@ mod tests {
             ],
         };
         assert!(f.matches(&sample_file("a.png", "image/png")));
+        assert!(f.matches(&sample_file("b.png", "IMAGE/PNG")));
         assert!(f.matches(&sample_file("icon.SVG", "application/xml")));
         assert!(!f.matches(&sample_file("doc.pdf", "application/pdf")));
+
+        let any = PickerFilter {
+            label: "Tous".to_owned(),
+            rules: vec![FilterRule::Mime("*/*".to_owned())],
+        };
+        assert!(any.matches(&sample_file("doc.pdf", "application/pdf")));
+        assert!(any.matches(&sample_file("raw.bin", "application/octet-stream")));
     }
 }
