@@ -40,16 +40,7 @@ struct Cli {
 
 fn main() -> iced_layershell::Result {
     let cli = Cli::parse();
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-        tracing_subscriber::EnvFilter::new(
-            "warn,wgpu_hal=error,usvg=error,svgtree=error,layershellev=error,coquille_polkit=info",
-        )
-    });
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_writer(std::io::stderr)
-        .with_ansi(false)
-        .init();
+    coquille_ui::logging::init("coquille_polkit", false);
 
     let mode = match (cli.demo, cli.process) {
         (true, _) => Mode::Demo,

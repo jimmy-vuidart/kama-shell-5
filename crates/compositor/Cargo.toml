@@ -23,7 +23,7 @@ tiny-skia = "0.12"
 image.workspace = true
 toml = "1"
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-subscriber.workspace = true
 xcursor = "0.3"
 coquille-config.workspace = true
 

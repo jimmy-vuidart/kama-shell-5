@@ -29,7 +29,7 @@ coquille-model.workspace = true
 coquille-theme.workspace = true
 tokio.workspace = true
 tracing.workspace = true
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-subscriber.workspace = true
 iced = { version = "0.14", default-features = false, features = ["wgpu", "crisp", "web-colors", "tokio", "advanced"] }
 raw-window-handle = "0.6"
 windows = { version = "0.62", features = [

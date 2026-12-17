@@ -87,7 +87,7 @@ fn main() -> iced_layershell::Result {
     use iced_layershell::settings::{LayerShellSettings, Settings, StartMode};
 
     let cli = Cli::parse();
-    init_logging();
+    coquille_ui::logging::init("coquille_dock", true);
     let options = build_options(cli);
     if let Some(path) = coquille_config::default_path() {
         ui::style::set_font(coquille_config::read_font(&path));
@@ -116,7 +116,7 @@ fn main() -> iced_layershell::Result {
 #[cfg(not(target_os = "linux"))]
 fn main() -> iced::Result {
     let cli = Cli::parse();
-    init_logging();
+    coquille_ui::logging::init("coquille_dock", true);
     let options = build_options(cli);
     if let Some(path) = coquille_config::default_path() {
         ui::style::set_font(coquille_config::read_font(&path));
@@ -130,16 +130,4 @@ fn main() -> iced::Result {
     let result = daemon.run();
     surfaces::cleanup_all();
     result
-}
-
-fn init_logging() {
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-        tracing_subscriber::EnvFilter::new(
-            "warn,wgpu_hal=error,usvg=error,svgtree=error,layershellev=error,coquille_dock=info",
-        )
-    });
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_writer(std::io::stderr)
-        .init();
 }

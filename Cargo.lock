@@ -712,7 +712,6 @@ dependencies = [
  "tokio",
  "toml_edit",
  "tracing",
- "tracing-subscriber",
  "ureq",
  "windows 0.62.2",
  "x11rb",
@@ -739,7 +738,6 @@ dependencies = [
  "smithay-client-toolkit 0.20.0",
  "tokio",
  "tracing",
- "tracing-subscriber",
  "wayland-backend",
  "zbus",
 ]
@@ -794,7 +792,6 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
- "tracing-subscriber",
  "zeroize",
 ]
 
@@ -829,7 +826,6 @@ dependencies = [
  "iced_layershell",
  "tokio",
  "tracing",
- "tracing-subscriber",
  "zbus",
  "zeroize",
 ]
@@ -848,7 +844,6 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]
@@ -870,6 +865,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "zbus",
  "zeroize",
 ]
