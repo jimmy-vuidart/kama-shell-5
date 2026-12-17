@@ -585,26 +585,10 @@ pub struct AudioDeviceCard {
 
 /// One parsed `pactl` audio output, kept independent of `config.toml` so
 /// matching with updated settings never re-parses the raw JSON output.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParsedSink {
-    pub name: String,
-    pub description: String,
-}
+pub use coquille_ui::audio::Sink as ParsedSink;
 
 fn parse_raw_sinks(json: &str, cards_json: &str) -> Vec<ParsedSink> {
-    let mut sinks: Vec<ParsedSink> = serde_json::from_str::<Vec<serde_json::Value>>(json)
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|sink| {
-            let name = sink["name"].as_str()?.to_owned();
-            let described = sink["description"]
-                .as_str()
-                .filter(|text| !text.is_empty() && *text != "(null)");
-            let nick_prop = sink["properties"]["node.nick"].as_str();
-            let description = described.or(nick_prop).unwrap_or(&name).to_owned();
-            Some(ParsedSink { name, description })
-        })
-        .collect();
+    let mut sinks: Vec<ParsedSink> = coquille_ui::audio::parse_sinks(json);
     for idle in coquille_ui::audio::idle_outputs(cards_json) {
         if !sinks.iter().any(|sink| sink.name == idle.sink) {
             sinks.push(ParsedSink {
@@ -669,26 +653,12 @@ pub fn query_audio_sinks() -> PactlSinks {
     }
     #[cfg(not(windows))]
     {
-        let default_sink = std::process::Command::new("pactl")
-            .args(["-f", "json", "info"])
-            .output()
-            .ok()
-            .and_then(|out| {
-                let info: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
-                info["default_sink_name"].as_str().map(str::to_owned)
-            });
-        let json = std::process::Command::new("pactl")
-            .args(["-f", "json", "list", "sinks"])
-            .output()
-            .ok()
-            .and_then(|out| String::from_utf8(out.stdout).ok())
-            .unwrap_or_default();
-        let cards_json = std::process::Command::new("pactl")
-            .args(["-f", "json", "list", "cards"])
-            .output()
-            .ok()
-            .and_then(|out| String::from_utf8(out.stdout).ok())
-            .unwrap_or_default();
+        use coquille_ui::audio::{answer, pactl, parse_default};
+        // Each one off the UI thread, in the C locale, failures as nothing.
+        let ask = |arguments: &[&str]| pactl(arguments).output().ok().and_then(answer);
+        let default_sink = ask(&["-f", "json", "info"]).and_then(|info| parse_default(&info));
+        let json = ask(&["-f", "json", "list", "sinks"]).unwrap_or_default();
+        let cards_json = ask(&["-f", "json", "list", "cards"]).unwrap_or_default();
         PactlSinks {
             sinks: parse_raw_sinks(&json, &cards_json),
             default_sink,

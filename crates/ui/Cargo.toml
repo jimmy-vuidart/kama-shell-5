@@ -9,13 +9,15 @@ publish.workspace = true
 [features]
 default = []
 secrets = ["dep:coquille-config", "dep:zeroize", "dep:zbus"]
+# `pactl` (PipeWire's PulseAudio interface): the dock and the settings.
+audio = ["dep:serde_json"]
 
 [dependencies]
 coquille-config = { workspace = true, optional = true }
 coquille-ipc.workspace = true
 coquille-theme.workspace = true
 iced.workspace = true
-serde_json = "1"
+serde_json = { version = "1", optional = true }
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

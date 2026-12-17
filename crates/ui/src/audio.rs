@@ -4,8 +4,69 @@
 //! sink at all. The dock and the settings screen list them beside the
 //! sinks, under the name the sink will have; choosing one switches the
 //! profile of its card first (`pactl set-card-profile`).
+//!
+//! Also what both read of `pactl` itself: how it is run, the default sink
+//! and the list of sinks.
+
+use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
+
+/// `pactl` with `arguments`, in the C locale (its answers are parsed) and
+/// without its complaints on stderr. Blocking as it is; the dock runs it
+/// through `tokio::process::Command::from`.
+pub fn pactl(arguments: &[&str]) -> Command {
+    let mut command = Command::new("pactl");
+    command
+        .env("LC_ALL", "C")
+        .args(arguments)
+        .stderr(Stdio::null());
+    command
+}
+
+/// What `pactl` printed, when it succeeded.
+pub fn answer(output: Output) -> Option<String> {
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// A sink of `pactl -f json list sinks`, under the name the user knows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sink {
+    pub name: String,
+    /// Its description, else its nickname (`node.nick`), else its name.
+    pub description: String,
+}
+
+/// The sinks of `pactl -f json list sinks`.
+pub fn parse_sinks(json: &str) -> Vec<Sink> {
+    let sinks: Vec<Value> = serde_json::from_str(json).unwrap_or_default();
+    sinks
+        .into_iter()
+        .filter_map(|sink| {
+            let name = sink["name"].as_str()?.to_owned();
+            let description = described(&sink).unwrap_or(&name).to_owned();
+            Some(Sink { name, description })
+        })
+        .collect()
+}
+
+/// How a sink describes itself: its description (`(null)` is none), else
+/// its nickname.
+pub fn described(sink: &Value) -> Option<&str> {
+    sink["description"]
+        .as_str()
+        .filter(|text| !text.is_empty() && *text != "(null)")
+        .or_else(|| sink["properties"]["node.nick"].as_str())
+}
+
+/// The name of the default output in `pactl -f json info`.
+pub fn parse_default(json: &str) -> Option<String> {
+    let info: Value = serde_json::from_str(json).ok()?;
+    info["default_sink_name"].as_str().map(str::to_owned)
+}
 
 /// An output reachable by switching the profile of its card.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,6 +125,38 @@ pub fn idle_outputs(cards_json: &str) -> Vec<IdleOutput> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sinks_are_named_by_description_then_nickname() {
+        let json = r#"[
+          {"name":"a","description":"Haut-parleurs","properties":{"node.nick":"HP"}},
+          {"name":"b","description":"(null)","properties":{"node.nick":"Casque"}},
+          {"name":"c","description":"","properties":{}},
+          {"description":"sans nom"}
+        ]"#;
+        let names: Vec<_> = parse_sinks(json)
+            .into_iter()
+            .map(|sink| (sink.name, sink.description))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("a".to_owned(), "Haut-parleurs".to_owned()),
+                ("b".to_owned(), "Casque".to_owned()),
+                ("c".to_owned(), "c".to_owned()),
+            ]
+        );
+        assert!(parse_sinks("not json").is_empty());
+    }
+
+    #[test]
+    fn the_default_sink_is_read_from_info() {
+        assert_eq!(
+            parse_default(r#"{"default_sink_name":"alsa_output.hdmi"}"#).as_deref(),
+            Some("alsa_output.hdmi")
+        );
+        assert_eq!(parse_default("{}"), None);
+    }
 
     const CARDS: &str = r#"[
       {"name":"alsa_card.pci-0000_01_00.1","active_profile":"output:hdmi-stereo-extra2",

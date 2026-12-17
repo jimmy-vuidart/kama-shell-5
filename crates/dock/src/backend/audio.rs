@@ -82,11 +82,7 @@ pub fn parse_output(json: &str, default: &str) -> Option<(String, f32, bool)> {
     let sink = sinks
         .iter()
         .find(|sink| sink["name"].as_str() == Some(default))?;
-    let described = sink["description"]
-        .as_str()
-        .filter(|text| !text.is_empty() && *text != "(null)");
-    let nick = sink["properties"]["node.nick"].as_str();
-    let name = described.or(nick).unwrap_or(default);
+    let name = coquille_ui::audio::described(sink).unwrap_or(default);
     Some((
         name.to_owned(),
         volume_of(sink),
@@ -94,25 +90,15 @@ pub fn parse_output(json: &str, default: &str) -> Option<(String, f32, bool)> {
     ))
 }
 
-/// The name of the default output in `pactl -f json info`.
-pub fn parse_default(json: &str) -> Option<String> {
-    let info: Value = serde_json::from_str(json).ok()?;
-    info["default_sink_name"].as_str().map(str::to_owned)
-}
+pub use coquille_ui::audio::parse_default;
 
 /// The available output sinks in `pactl -f json list sinks`.
 pub fn parse_sinks(json: &str) -> Vec<AudioSink> {
-    let sinks: Vec<Value> = serde_json::from_str(json).unwrap_or_default();
-    sinks
+    coquille_ui::audio::parse_sinks(json)
         .into_iter()
-        .filter_map(|sink| {
-            let name = sink["name"].as_str()?.to_owned();
-            let described = sink["description"]
-                .as_str()
-                .filter(|text| !text.is_empty() && *text != "(null)");
-            let nick = sink["properties"]["node.nick"].as_str();
-            let description = described.or(nick).unwrap_or(&name).to_owned();
-            Some(AudioSink { name, description })
+        .map(|sink| AudioSink {
+            name: sink.name,
+            description: sink.description,
         })
         .collect()
 }
@@ -136,17 +122,11 @@ fn percent(volume: f32) -> String {
 }
 
 async fn pactl(arguments: &[&str]) -> Option<String> {
-    let output = Command::new("pactl")
-        .env("LC_ALL", "C")
-        .args(arguments)
-        .stderr(Stdio::null())
+    let output = Command::from(coquille_ui::audio::pactl(arguments))
         .output()
         .await
         .ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+    coquille_ui::audio::answer(output)
 }
 
 /// Whether `pactl get-source-mute` says the source is muted.

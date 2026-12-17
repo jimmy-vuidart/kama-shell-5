@@ -1,6 +1,7 @@
 //! What the programs of the shell drawn with iced share, so that they look
 //! and behave alike: colors, font, symbols, and the link to the compositor.
 
+#[cfg(feature = "audio")]
 pub mod audio;
 pub mod compositor;
 pub mod glyph;
