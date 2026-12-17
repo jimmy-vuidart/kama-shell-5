@@ -509,10 +509,24 @@ impl State {
 
     /// Starts interactive region screenshot mode by pre-freezing the screens.
     pub fn start_region_screenshot(&mut self) {
-        if self.is_locked() {
+        if self.is_locked() || self.screenshot_mode.is_some() {
             return;
         }
         self.stop_key_repeat();
+        self.cancel_gesture_silent();
+        self.switcher = None;
+        self.dnd_visual = None;
+        let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+        if let Some(pointer) = self.seat.get_pointer()
+            && pointer.is_grabbed()
+        {
+            pointer.unset_grab(self, serial, smithay::backend::input::InputTime::now());
+        }
+        if let Some(keyboard) = self.seat.get_keyboard()
+            && keyboard.is_grabbed()
+        {
+            keyboard.unset_grab(self);
+        }
         let freeze = crate::screenshot::freeze_screens(self);
         self.screenshot_freeze = Some(freeze);
         self.screenshot_mode = Some(ScreenshotMode::SelectingRegion);

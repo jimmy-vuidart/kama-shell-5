@@ -1,6 +1,8 @@
 //! A client surface drawn through the rounded-corner clip: live, or what it
 //! last showed once its client is gone.
 
+use std::collections::HashMap;
+
 use smithay::backend::renderer::{
     Frame,
     element::{
@@ -56,12 +58,41 @@ pub fn needs_clip(
     radii.iter().any(|radius| *radius > 0.0) || !clip.contains_rect(geometry)
 }
 
+/// Tracks stable element [`Id`]s for clipped surfaces so Smithay re-damages a
+/// surface whenever its clip rectangle or corner radii change without a new
+/// client commit (or when toggling between unclipped and clipped).
+#[derive(Debug, Default)]
+pub struct ClipCache {
+    key: Option<(Rectangle<i32, Physical>, [u32; 4])>,
+    ids: HashMap<Id, Id>,
+}
+
+impl ClipCache {
+    /// Returns a stable `Id` for `inner` under `(clip, radii)`, allocating a
+    /// fresh one whenever the clip parameters change.
+    pub fn id_for(&mut self, inner: &Id, clip: Rectangle<i32, Physical>, radii: [f32; 4]) -> Id {
+        let key = (clip, radii.map(f32::to_bits));
+        if self.key != Some(key) {
+            self.ids.clear();
+            self.key = Some(key);
+        }
+        if self.ids.len() >= 128 && !self.ids.contains_key(inner) {
+            self.ids.clear();
+        }
+        self.ids
+            .entry(inner.clone())
+            .or_insert_with(Id::new)
+            .clone()
+    }
+}
+
 /// Wraps a surface element so that nothing shows outside `clip`, whose
 /// corners are rounded by `radii` (top-left, top-right, bottom-right,
 /// bottom-left). The inner element must draw through the renderer's texture
 /// program, which the clip replaces for it.
 #[derive(Debug)]
 pub struct ClippedSurface<E = WaylandSurfaceRenderElement<GlesRenderer>> {
+    id: Id,
     inner: E,
     program: GlesTexProgram,
     clip: Rectangle<i32, Physical>,
@@ -70,12 +101,14 @@ pub struct ClippedSurface<E = WaylandSurfaceRenderElement<GlesRenderer>> {
 
 impl<E> ClippedSurface<E> {
     pub fn new(
+        id: Id,
         inner: E,
         program: GlesTexProgram,
         clip: Rectangle<i32, Physical>,
         radii: [f32; 4],
     ) -> Self {
         Self {
+            id,
             inner,
             program,
             clip,
@@ -86,7 +119,7 @@ impl<E> ClippedSurface<E> {
 
 impl<E: Element> Element for ClippedSurface<E> {
     fn id(&self) -> &Id {
-        self.inner.id()
+        &self.id
     }
 
     fn current_commit(&self) -> CommitCounter {
@@ -244,5 +277,19 @@ mod tests {
         ));
         // A client drawing past its area (shadows) is cut by the clip.
         assert!(needs_clip(rect(-10, -10, 120, 100), clip, [0.0; 4]));
+    }
+
+    #[test]
+    fn clip_cache_changes_id_only_when_clip_or_radii_change() {
+        let mut cache = ClipCache::default();
+        let inner = Id::new();
+        let clip = rect(0, 0, 100, 80);
+        let first = cache.id_for(&inner, clip, [0.0, 0.0, 12.0, 12.0]);
+        assert_ne!(first, inner);
+        assert_eq!(cache.id_for(&inner, clip, [0.0, 0.0, 12.0, 12.0]), first);
+        let resized = cache.id_for(&inner, rect(0, 0, 120, 80), [0.0, 0.0, 12.0, 12.0]);
+        assert_ne!(resized, first);
+        let rounded = cache.id_for(&inner, rect(0, 0, 120, 80), [12.0; 4]);
+        assert_ne!(rounded, resized);
     }
 }

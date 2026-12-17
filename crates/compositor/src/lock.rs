@@ -304,6 +304,10 @@ impl SessionLockHandler for State {
                 if newly_locked {
                     info!("session locked");
                     self.lock.surfaces.clear();
+                    // Reset cursor immediately so a locker setting its own
+                    // cursor in the same batch is not overwritten by the idle teardown.
+                    self.set_cursor(CursorImageStatus::default_named());
+                    self.refresh_idle_inhibition();
                     // Not from this request handler: ending a pointer grab
                     // from a client request locks the compositor up (see
                     // CLAUDE.md, « Pièges permanents »). Done right after dispatch.
@@ -345,6 +349,7 @@ impl SessionLockHandler for State {
 
         self.redraw_whole();
         self.queue_redraw();
+        self.refresh_idle_inhibition();
         self.sync_keyboard_focus();
         self.refresh_pointer_focus();
     }
@@ -488,9 +493,12 @@ impl State {
             keyboard.set_focus(self, None, serial);
         }
 
-        // Restore a visible default cursor (e.g. if a game hid it or a
-        // screenshot set a crosshair).
-        self.set_cursor(CursorImageStatus::default_named());
+        // If the locker already attached a `LockSurface` in the same dispatch
+        // batch as `lock`, restore keyboard and pointer focus to it immediately.
+        if !self.lock.surfaces.is_empty() {
+            self.sync_keyboard_focus();
+            self.refresh_pointer_focus();
+        }
     }
 
     /// Reaps dead lock owners or dead lock surfaces after client dispatch.

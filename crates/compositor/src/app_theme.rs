@@ -9,12 +9,19 @@
 //! an XDG autostart guard (`NotShowIn=coquille;`) removes it if a crash left it
 //! behind before GNOME or Plasma starts.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use tracing::warn;
 
 use crate::theme::{Rgba, ThemeKind};
+
+/// Maximum time `Drop` waits for an in-flight `gsettings` call before
+/// detaching the worker thread so logout cleanup never hits systemd's kill timeout.
+const DROP_WAIT_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// The variable that picks the platform theme of Qt applications.
 pub const QT_PLATFORM_THEME_VAR: &str = "QT_QPA_PLATFORMTHEME";
@@ -46,6 +53,8 @@ pub struct AppAppearance {
 pub struct AppTheme {
     sender: Option<Sender<AppAppearance>>,
     worker: Option<JoinHandle<()>>,
+    stop: Arc<AtomicBool>,
+    done: Arc<(Mutex<bool>, Condvar)>,
 }
 
 impl AppTheme {
@@ -62,10 +71,29 @@ impl AppTheme {
         }
 
         let (sender, receiver) = channel::<AppAppearance>();
+        let stop = Arc::new(AtomicBool::new(false));
+        let done = Arc::new((Mutex::new(false), Condvar::new()));
+        let worker_stop = Arc::clone(&stop);
+        let worker_done = Arc::clone(&done);
         let spawned = std::thread::Builder::new()
             .name("app-theme".to_owned())
             .spawn(move || {
-                while let Ok(mut appearance) = receiver.recv() {
+                struct DoneGuard(Arc<(Mutex<bool>, Condvar)>);
+                impl Drop for DoneGuard {
+                    fn drop(&mut self) {
+                        let (lock, cvar) = &*self.0;
+                        let mut finished = lock.lock().unwrap_or_else(|e| e.into_inner());
+                        *finished = true;
+                        cvar.notify_all();
+                    }
+                }
+                let _guard = DoneGuard(worker_done);
+                while !worker_stop.load(Ordering::Acquire)
+                    && let Ok(mut appearance) = receiver.recv()
+                {
+                    if worker_stop.load(Ordering::Acquire) {
+                        break;
+                    }
                     // Only the last of quick changes matters.
                     while let Ok(newer) = receiver.try_recv() {
                         appearance = newer;
@@ -75,6 +103,9 @@ impl AppTheme {
                         appearance.accent,
                         appearance.glass_blur,
                     );
+                    if worker_stop.load(Ordering::Acquire) {
+                        break;
+                    }
                     // Title bars draw the icons of this theme, when Reversal
                     // is not there: read here, never on the compositor's
                     // thread.
@@ -86,6 +117,8 @@ impl AppTheme {
                 let this = Self {
                     sender: Some(sender),
                     worker: Some(worker),
+                    stop,
+                    done,
                 };
                 this.tell(initial);
                 Some(this)
@@ -106,14 +139,38 @@ impl AppTheme {
 
 impl Drop for AppTheme {
     fn drop(&mut self) {
-        // Close the channel first and wait for any in-flight write to finish
-        // before removing the import block.
+        // Close the channel first and wait briefly for any in-flight write to
+        // finish before removing the import block, without blocking logout on
+        // a stalled `gsettings` D-Bus call.
+        self.stop.store(true, Ordering::Release);
         self.sender.take();
         if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
+            let (lock, cvar) = &*self.done;
+            let deadline = Instant::now() + DROP_WAIT_TIMEOUT;
+            let mut finished = lock.lock().unwrap_or_else(|e| e.into_inner());
+            while !*finished {
+                let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                    break;
+                };
+                let (guard, result) = cvar
+                    .wait_timeout(finished, remaining)
+                    .unwrap_or_else(|e| e.into_inner());
+                finished = guard;
+                if result.timed_out() {
+                    break;
+                }
+            }
+            let exited = *finished;
+            drop(finished);
+            if exited {
+                let _ = worker.join();
+            } else {
+                warn!("app-theme worker still busy on exit; detaching to finish cleanup");
+            }
         }
         if let Err(error) = coquille_apps::deactivate_gtk4_theme() {
             warn!(%error, "cannot clean up GTK4 theme on exit");
         }
+        coquille_apps::forget_gold_gtk_theme();
     }
 }

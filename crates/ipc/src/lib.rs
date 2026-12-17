@@ -250,6 +250,8 @@ pub enum Command {
         paths: Vec<PathBuf>,
         #[serde(default)]
         copy: bool,
+        #[serde(default)]
+        is_dir: bool,
     },
     /// Forces US QWERTY on the keyboard (`on`), or gives the usual layout
     /// back. Not saved: a restart gives the usual layout.
@@ -456,6 +458,7 @@ mod tests {
             Command::StartFileDrag {
                 paths: vec![PathBuf::from("/home/jimmy/notes.md")],
                 copy: false,
+                is_dir: false,
             },
             Command::SetQwerty { on: true },
         ];

@@ -125,9 +125,9 @@ pub fn start_target_args() -> &'static [&'static str] {
     &["--user", "--no-block", "start", SESSION_TARGET]
 }
 
-/// Arguments for `systemctl` when stopping the session target on exit.
+/// Arguments for `systemctl` when stopping the session target asynchronously on exit.
 pub fn stop_target_args() -> &'static [&'static str] {
-    &["--user", "stop", SESSION_TARGET]
+    &["--user", "--no-block", "stop", SESSION_TARGET]
 }
 
 /// Arguments for `systemctl` when clearing exported session variables on exit.
@@ -398,7 +398,7 @@ mod tests {
         );
         assert_eq!(
             stop_target_args(),
-            &["--user", "stop", "coquille-session.target"]
+            &["--user", "--no-block", "stop", "coquille-session.target"]
         );
 
         let vars = minimal_env().cleanup_env_vars();

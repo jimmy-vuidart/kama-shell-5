@@ -109,14 +109,6 @@ pub fn reserved(screen: Size, free: Rect) -> Insets {
     }
 }
 
-/// The launcher of the dock, or the password asked by polkit, is open on
-/// this screen.
-fn comes_over_game(output: &smithay::output::Output) -> bool {
-    let map = layer_map_for_output(output);
-    map.layers()
-        .any(|layer| OVER_GAME.contains(&layer.namespace()))
-}
-
 /// Every layer, topmost first.
 pub const ALL_LAYERS: [Layer; 4] = [Layer::Overlay, Layer::Top, Layer::Bottom, Layer::Background];
 
@@ -179,12 +171,16 @@ impl State {
                 let Some(info) = self.shell.screen(screen.id) else {
                     continue;
                 };
-                if self.is_anchored(screen.id) && (elsewhere || !comes_over_game(&screen.output)) {
+                let anchored = self.is_anchored(screen.id);
+                if anchored && elsewhere {
                     continue;
                 }
                 let corner = Point::from((info.rect.x, info.rect.y));
                 let map = layer_map_for_output(&screen.output);
                 for surface in map.layers_on(layer).rev() {
+                    if anchored && !OVER_GAME.contains(&surface.namespace()) {
+                        continue;
+                    }
                     let Some(geometry) = map.layer_geometry(surface) else {
                         continue;
                     };

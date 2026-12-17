@@ -140,6 +140,12 @@ impl State {
             })
             .collect();
         let corners = origins(&placed);
+        let role_pairs: Vec<(OutputId, OutputRole)> =
+            new_roles.iter().map(|(id, role, _)| (*id, *role)).collect();
+        if let Err(error) = self.shell.desk.set_output_roles(&role_pairs) {
+            warn!(%error, "cannot reassign screen roles");
+            return;
+        }
         let screens: Vec<ScreenInfo> = new_roles
             .iter()
             .zip(corners)
@@ -167,13 +173,6 @@ impl State {
                 }
             })
             .collect();
-
-        let role_pairs: Vec<(OutputId, OutputRole)> =
-            screens.iter().map(|s| (s.id, s.role)).collect();
-        if let Err(error) = self.shell.desk.set_output_roles(&role_pairs) {
-            warn!(%error, "cannot reassign screen roles");
-            return;
-        }
         let ids: Vec<OutputId> = screens.iter().map(|s| s.id).collect();
         let moved_outputs: Vec<OutputId> = screens
             .iter()
@@ -338,6 +337,7 @@ impl State {
                 locks.caps_lock = before.caps_lock;
                 keyboard.set_modifier_state(locks);
                 keyboard.advertise_modifier_state(self);
+                self.backend.update_led_state(keyboard.led_state());
                 info!(
                     layout = wanted.layout,
                     variant = wanted.variant,

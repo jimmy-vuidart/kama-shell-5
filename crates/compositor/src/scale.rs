@@ -4,11 +4,11 @@
 //! the others.
 
 use coquille_model::{OutputId, Scale};
-use smithay::desktop::{PopupManager, layer_map_for_output};
+use smithay::desktop::{PopupManager, find_popup_root_surface, layer_map_for_output};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::Transform;
 use smithay::wayland::compositor::{
-    TraversalAction, send_surface_state, with_surface_tree_downward,
+    TraversalAction, get_parent, send_surface_state, with_surface_tree_downward,
 };
 use smithay::wayland::fractional_scale::{FractionalScaleHandler, with_fractional_scale};
 use smithay::wayland::seat::WaylandFocus;
@@ -40,23 +40,37 @@ fn tell_tree(surface: &WlSurface, scale: Scale) {
 }
 
 impl State {
-    /// The screen a surface shows on: its window's, its panel's, else the
-    /// pointer's (where a new window opens).
+    /// The screen a surface shows on: its window's, its panel's (walking
+    /// subsurfaces and popups to the root), else the pointer's (where a new
+    /// window opens).
     fn screen_of_surface(&self, surface: &WlSurface) -> Option<OutputId> {
-        if let Some(output) = self.lock_surface_output(surface) {
+        let mut root = surface.clone();
+        for _ in 0..64 {
+            if let Some(parent) = get_parent(&root) {
+                root = parent;
+            } else if let Some(popup) = self.popups.find_popup(&root)
+                && let Ok(parent) = find_popup_root_surface(&popup)
+                && parent != root
+            {
+                root = parent;
+            } else {
+                break;
+            }
+        }
+        if let Some(output) = self.lock_surface_output(&root) {
             return Some(output);
         }
         let window = self
             .shell
             .windows
             .iter()
-            .find(|managed| managed.window.wl_surface().as_deref() == Some(surface));
+            .find(|managed| managed.window.wl_surface().as_deref() == Some(&root));
         if let Some(managed) = window {
             return Some(managed.geometry.output);
         }
         let panel = self.outputs.iter().find(|screen| {
             layer_map_for_output(&screen.output)
-                .layer_for_surface(surface, smithay::desktop::WindowSurfaceType::ALL)
+                .layer_for_surface(&root, smithay::desktop::WindowSurfaceType::ALL)
                 .is_some()
         });
         if let Some(screen) = panel {

@@ -1749,9 +1749,11 @@ impl App {
         if !drag.active || drag.paths.is_empty() {
             return;
         }
+        let is_dir = drag.has_dir && drag.paths.len() == 1;
         let _ = link.send(Command::StartFileDrag {
             paths: drag.paths,
             copy: self.modifiers.control(),
+            is_dir,
         });
     }
 

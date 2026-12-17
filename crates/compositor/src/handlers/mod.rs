@@ -222,9 +222,10 @@ impl WaylandDndGrabHandler for State {
             source.cancel();
             return;
         };
-        self.dnd_visual = icon.map(crate::dnd::DragVisual::Surface);
         let grab = DnDGrab::new_pointer(&self.display_handle, start_data, source, seat);
         pointer.set_grab(self, grab, serial, Focus::Keep);
+        // Assign after `set_grab` so cancelling any previous grab does not wipe it.
+        self.dnd_visual = icon.map(crate::dnd::DragVisual::Surface);
         self.queue_redraw();
     }
 }

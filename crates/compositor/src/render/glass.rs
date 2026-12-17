@@ -422,6 +422,7 @@ impl Element for GlassElement {
 struct SharedGl {
     fbo: u32,
     vbo: u32,
+    gles3: bool,
 }
 
 /// A texture of a blur, larger than what it holds.
@@ -530,10 +531,32 @@ fn shared_gl(frame: &mut GlesFrame<'_, '_>) -> Result<SharedGl, GlesError> {
             ffi::STATIC_DRAW,
         );
         gl.BindBuffer(ffi::ARRAY_BUFFER, previous as u32);
-        SharedGl { fbo, vbo }
+        // `glBlitFramebuffer`, `READ/DRAW_FRAMEBUFFER` and `VertexAttribDivisor`
+        // require GLES 3.0+. On GLES 2.0, `MAJOR_VERSION` returns `INVALID_ENUM`
+        // and leaves `major == 0`.
+        let mut major = 0;
+        if gl.BlitFramebuffer.is_loaded() {
+            gl.GetIntegerv(ffi::MAJOR_VERSION, &mut major);
+            drain_gl_errors(gl);
+        }
+        SharedGl {
+            fbo,
+            vbo,
+            gles3: major >= 3,
+        }
     })?;
     frame.egl_context().user_data().insert_if_missing(|| shared);
     Ok(shared)
+}
+
+/// Clears pending GL errors, bounded so a lost context cannot spin forever.
+#[allow(unsafe_code)]
+unsafe fn drain_gl_errors(gl: &ffi::Gles2) {
+    for _ in 0..32 {
+        if unsafe { gl.GetError() } == ffi::NO_ERROR {
+            break;
+        }
+    }
 }
 
 /// The framebuffer the frame draws into, and its size, as the GL context
@@ -543,7 +566,7 @@ fn shared_gl(frame: &mut GlesFrame<'_, '_>) -> Result<SharedGl, GlesError> {
 #[allow(unsafe_code)]
 fn current_target(frame: &mut GlesFrame<'_, '_>) -> Result<(u32, Size<i32, Physical>), GlesError> {
     frame.with_context(|gl| unsafe {
-        while gl.GetError() != ffi::NO_ERROR {}
+        drain_gl_errors(gl);
         let mut fbo = 0;
         gl.GetIntegerv(ffi::DRAW_FRAMEBUFFER_BINDING, &mut fbo);
         let mut viewport = [0; 4];
@@ -560,7 +583,9 @@ fn check_errors(frame: &mut GlesFrame<'_, '_>, cache: &mut BlurCache, what: &str
     let error = frame
         .with_context(|gl| unsafe {
             let first = gl.GetError();
-            while gl.GetError() != ffi::NO_ERROR {}
+            if first != ffi::NO_ERROR {
+                drain_gl_errors(gl);
+            }
             first
         })
         .unwrap_or(ffi::NO_ERROR);
@@ -587,6 +612,13 @@ impl GlassElement {
     ) -> Result<(), GlesError> {
         cache.ready = false;
         let shared = shared_gl(frame)?;
+        if !shared.gles3 {
+            if !cache.reported {
+                warn!("glass: OpenGL ES 3.0+ is unavailable, showing no blur");
+                cache.reported = true;
+            }
+            return Ok(());
+        }
         let (target_fbo, target) = current_target(frame)?;
         let Some(region) = window_rect(frame.projection(), target, dst) else {
             return Ok(());
@@ -659,6 +691,24 @@ impl GlassElement {
             );
 
             // 2. Down to the smallest level, then back up into `source`.
+            // Smithay leaves `VertexAttribDivisor(_, 1)` set for instanced draws
+            // on VAO 0; reset it for our fullscreen quad and restore afterwards.
+            let mut down_divisor = 0;
+            let mut up_divisor = 0;
+            if gl.VertexAttribDivisor.is_loaded() {
+                gl.GetVertexAttribiv(
+                    down_program.a_position,
+                    ffi::VERTEX_ATTRIB_ARRAY_DIVISOR,
+                    &mut down_divisor,
+                );
+                gl.GetVertexAttribiv(
+                    up_program.a_position,
+                    ffi::VERTEX_ATTRIB_ARRAY_DIVISOR,
+                    &mut up_divisor,
+                );
+                gl.VertexAttribDivisor(down_program.a_position, 0);
+                gl.VertexAttribDivisor(up_program.a_position, 0);
+            }
             gl.BindFramebuffer(ffi::FRAMEBUFFER, shared.fbo);
             gl.BindBuffer(ffi::ARRAY_BUFFER, shared.vbo);
             let run =
@@ -716,6 +766,10 @@ impl GlassElement {
             }
 
             // Leave nothing attached: the textures may be freed at any time.
+            if gl.VertexAttribDivisor.is_loaded() {
+                gl.VertexAttribDivisor(down_program.a_position, down_divisor as u32);
+                gl.VertexAttribDivisor(up_program.a_position, up_divisor as u32);
+            }
             gl.FramebufferTexture2D(
                 ffi::FRAMEBUFFER,
                 ffi::COLOR_ATTACHMENT0,

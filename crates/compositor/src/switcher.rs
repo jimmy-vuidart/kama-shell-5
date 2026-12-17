@@ -177,6 +177,7 @@ impl State {
             screen_width: screen.rect.w,
             theme: self.theme.kind,
             accent: self.theme.accent,
+            font: self.painter.font(),
             scale: screen.scale,
         };
         if switcher.spec.as_ref() != Some(&spec) {

@@ -66,7 +66,7 @@ fn compile_shader(gl: &ffi::Gles2, stage: u32, source: &str) -> Result<u32, Gles
         if status == 0 {
             let mut len = 0;
             gl.GetShaderiv(shader, ffi::INFO_LOG_LENGTH, &mut len);
-            let mut buffer = vec![0u8; len as usize];
+            let mut buffer = vec![0u8; len.max(0) as usize];
             gl.GetShaderInfoLog(
                 shader,
                 len,
@@ -95,6 +95,7 @@ fn link_blur_program(
         let program = gl.CreateProgram();
         gl.AttachShader(program, vert_shader);
         gl.AttachShader(program, frag_shader);
+        gl.BindAttribLocation(program, 0, c"position".as_ptr());
         gl.LinkProgram(program);
 
         let mut status = 0;
@@ -102,7 +103,7 @@ fn link_blur_program(
         if status == 0 {
             let mut len = 0;
             gl.GetProgramiv(program, ffi::INFO_LOG_LENGTH, &mut len);
-            let mut buffer = vec![0u8; len as usize];
+            let mut buffer = vec![0u8; len.max(0) as usize];
             gl.GetProgramInfoLog(
                 program,
                 len,
@@ -118,19 +119,17 @@ fn link_blur_program(
 
         gl.DeleteShader(frag_shader);
 
-        let c_tex = std::ffi::CString::new("tex").unwrap();
-        let c_halfpixel = std::ffi::CString::new("halfpixel").unwrap();
-        let c_offset = std::ffi::CString::new("offset").unwrap();
-        let c_pos = std::ffi::CString::new("position").unwrap();
-        let c_uv_scale = std::ffi::CString::new("uv_scale").unwrap();
-        let c_uv_max = std::ffi::CString::new("uv_max").unwrap();
-
-        let u_tex = gl.GetUniformLocation(program, c_tex.as_ptr());
-        let u_halfpixel = gl.GetUniformLocation(program, c_halfpixel.as_ptr());
-        let u_offset = gl.GetUniformLocation(program, c_offset.as_ptr());
-        let a_position = gl.GetAttribLocation(program, c_pos.as_ptr()) as u32;
-        let u_uv_scale = gl.GetUniformLocation(program, c_uv_scale.as_ptr());
-        let u_uv_max = gl.GetUniformLocation(program, c_uv_max.as_ptr());
+        let u_tex = gl.GetUniformLocation(program, c"tex".as_ptr());
+        let u_halfpixel = gl.GetUniformLocation(program, c"halfpixel".as_ptr());
+        let u_offset = gl.GetUniformLocation(program, c"offset".as_ptr());
+        let pos_loc = gl.GetAttribLocation(program, c"position".as_ptr());
+        let Ok(a_position) = u32::try_from(pos_loc) else {
+            gl.DeleteProgram(program);
+            tracing::error!(pos_loc, "blur program missing position attribute");
+            return Err(GlesError::ShaderCompileError);
+        };
+        let u_uv_scale = gl.GetUniformLocation(program, c"uv_scale".as_ptr());
+        let u_uv_max = gl.GetUniformLocation(program, c"uv_max".as_ptr());
 
         Ok(BlurProgram {
             program,

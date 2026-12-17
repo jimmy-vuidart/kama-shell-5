@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 
 use coquille_model::{Scale, Size};
 use smithay::backend::allocator::Fourcc;
@@ -28,6 +28,9 @@ use crate::state::State;
 
 const ACTION_COPY: u8 = 0;
 const ACTION_MOVE: u8 = 1;
+/// Maximum concurrent helper threads streaming DnD MIME payloads to clients.
+const MAX_DND_SENDS: usize = 8;
+static ACTIVE_DND_SENDS: AtomicUsize = AtomicUsize::new(0);
 
 /// Visual feedback attached to the pointer during an active Wayland DnD grab.
 pub enum DragVisual {
@@ -43,7 +46,7 @@ pub enum DragVisual {
 }
 
 impl DragVisual {
-    pub fn from_files(paths: &[PathBuf], copy: bool) -> Self {
+    pub fn from_files(paths: &[PathBuf], copy: bool, is_dir: bool) -> Self {
         let count = paths.len();
         let title = if count == 1 {
             paths[0]
@@ -59,7 +62,7 @@ impl DragVisual {
         } else {
             "Déposer dans une application".to_owned()
         };
-        let is_dir = count == 1 && paths[0].is_dir();
+        let is_dir = count == 1 && is_dir;
         Self::FileBadge {
             title,
             subtitle,
@@ -150,14 +153,48 @@ impl Source for FileDragSource {
             );
             return;
         };
+        // Atomically claim a send slot so stalled target clients cannot spawn
+        // unbounded helper threads.
+        let claimed = loop {
+            let current = ACTIVE_DND_SENDS.load(Ordering::Acquire);
+            if current >= MAX_DND_SENDS {
+                break false;
+            }
+            if ACTIVE_DND_SENDS
+                .compare_exchange_weak(current, current + 1, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                break true;
+            }
+        };
+        if !claimed {
+            warn!(
+                limit = MAX_DND_SENDS,
+                "dropping file drag MIME request: too many active transfers"
+            );
+            return;
+        }
+        struct SendSlot;
+        impl Drop for SendSlot {
+            fn drop(&mut self) {
+                ACTIVE_DND_SENDS.fetch_sub(1, Ordering::Release);
+            }
+        }
+        let slot = SendSlot;
         // Write on a helper thread so a slow target client can never stall the
         // compositor's event loop.
-        std::thread::spawn(move || {
-            let mut file = std::fs::File::from(fd);
-            if let Err(error) = file.write_all(&bytes) {
-                debug!(%error, "file drag target closed pipe before reading all bytes");
-            }
-        });
+        if let Err(error) = std::thread::Builder::new()
+            .name("dnd-send".to_owned())
+            .spawn(move || {
+                let _slot = slot;
+                let mut file = std::fs::File::from(fd);
+                if let Err(error) = file.write_all(&bytes) {
+                    debug!(%error, "file drag target closed pipe before reading all bytes");
+                }
+            })
+        {
+            warn!(%error, "cannot spawn file drag transfer thread");
+        }
     }
 
     fn drop_performed(&self) {
@@ -178,7 +215,7 @@ impl Source for FileDragSource {
 impl State {
     /// Hands an ongoing pointer press off to a native Wayland `DnDGrab`
     /// offering `paths` to any Wayland window the user drops them on.
-    pub fn start_file_drag(&mut self, paths: Vec<PathBuf>, copy: bool) {
+    pub fn start_file_drag(&mut self, paths: Vec<PathBuf>, copy: bool, is_dir: bool) {
         if self.is_locked() || paths.is_empty() {
             return;
         }
@@ -194,12 +231,14 @@ impl State {
             count = paths.len(),
             copy, "starting inter-app Wayland file drag"
         );
-        self.dnd_visual = Some(DragVisual::from_files(&paths, copy));
+        let visual = DragVisual::from_files(&paths, copy, is_dir);
         let source = FileDragSource::new(paths, copy);
         let grab =
             DnDGrab::new_pointer(&self.display_handle, start_data, source, self.seat.clone());
         let serial = SERIAL_COUNTER.next_serial();
         pointer.set_grab(self, grab, serial, Focus::Keep);
+        // Set after `set_grab` so cancelling any prior grab does not wipe it.
+        self.dnd_visual = Some(visual);
 
         let icon = if copy {
             CursorIcon::Copy
@@ -347,7 +386,7 @@ mod tests {
 
     #[test]
     fn drag_visual_summarizes_single_and_multiple_files() {
-        let single = DragVisual::from_files(&[PathBuf::from("/tmp/rapport.pdf")], false);
+        let single = DragVisual::from_files(&[PathBuf::from("/tmp/rapport.pdf")], false, false);
         match single {
             DragVisual::FileBadge {
                 title, subtitle, ..
@@ -360,6 +399,7 @@ mod tests {
 
         let multi = DragVisual::from_files(
             &[PathBuf::from("/tmp/a.png"), PathBuf::from("/tmp/b.png")],
+            true,
             true,
         );
         match multi {

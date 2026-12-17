@@ -42,6 +42,7 @@ pub struct TitlebarSpec {
     pub hovered: Option<TitlebarButton>,
     pub theme: ThemeKind,
     pub accent: Rgba,
+    pub font: UiFont,
     pub corner_radius: i32,
     /// The scale of its screen: painted that many times larger.
     pub scale: Scale,
@@ -59,6 +60,7 @@ pub struct SwitcherSpec {
     pub screen_width: i32,
     pub theme: ThemeKind,
     pub accent: Rgba,
+    pub font: UiFont,
     /// The scale of its screen: painted that many times larger.
     pub scale: Scale,
 }
@@ -100,6 +102,8 @@ pub fn switcher_selection(cell: Rect, accent: Rgba) -> [(Rect, Rgba, i32); 2] {
 pub struct Painter {
     fonts: FontSystem,
     glyphs: SwashCache,
+    /// The configured UI font family choice.
+    font: UiFont,
     /// The family titles are written in; `None` while it is not installed.
     family: Option<&'static str>,
     icons: IconCache,
@@ -121,6 +125,7 @@ impl Painter {
         let mut painter = Self {
             fonts: FontSystem::new(),
             glyphs: SwashCache::new(),
+            font: UiFont::default(),
             family: None,
             icons: IconCache::default(),
             fitted: std::collections::HashMap::new(),
@@ -129,9 +134,15 @@ impl Painter {
         painter
     }
 
+    /// The currently configured UI font.
+    pub fn font(&self) -> UiFont {
+        self.font
+    }
+
     /// Writes titles in another font, or in the system sans-serif when it
     /// is not installed.
     pub fn set_font(&mut self, font: UiFont) {
+        self.font = font;
         let wanted = font.family();
         let installed = self
             .fonts
@@ -1022,6 +1033,7 @@ mod tests {
             screen_width: 3440,
             theme: ThemeKind::Light,
             accent: Theme::new(ThemeKind::Light).accent,
+            font: UiFont::default(),
             scale,
         }
     }

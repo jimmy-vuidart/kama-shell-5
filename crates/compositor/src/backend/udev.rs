@@ -1443,8 +1443,8 @@ impl State {
             let Backend::Udev(udev) = &mut self.backend else {
                 return;
             };
-            if !udev.active {
-                debug!("deferring connector scan while session is paused");
+            if !udev.active || !udev.outputs_powered {
+                debug!("deferring connector scan while session is paused or outputs are off");
                 return;
             }
             match udev.scanner.scan_connectors(udev.manager.device()) {
@@ -1586,7 +1586,7 @@ impl State {
             let Backend::Udev(udev) = &mut self.backend else {
                 return;
             };
-            if !udev.active {
+            if !udev.active || !udev.outputs_powered {
                 return;
             }
             let Some(screen) = udev.screens.get_mut(index) else {

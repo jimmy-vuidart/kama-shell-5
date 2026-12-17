@@ -189,7 +189,10 @@ impl State {
                 self.pointer_button(button, button_state, event.time());
             }
             InputEvent::PointerAxis { event, .. } => {
-                if self.handle_idle_other() || self.splash.is_some() {
+                if self.handle_idle_other()
+                    || self.splash.is_some()
+                    || self.screenshot_mode.is_some()
+                {
                     return;
                 }
                 self.on_axis::<I>(event);

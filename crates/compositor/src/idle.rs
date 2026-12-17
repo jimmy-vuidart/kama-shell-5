@@ -78,7 +78,6 @@ impl IdleTracker {
         }
     }
 
-    #[cfg(test)]
     pub fn is_asleep(&self) -> bool {
         self.asleep
     }
@@ -442,6 +441,11 @@ impl State {
     /// True when any screen is anchored by a fullscreen game or any live
     /// inhibiting surface is currently visible on screen.
     fn compute_idle_inhibited(&self) -> bool {
+        // Hidden desktop windows/games must never inhibit idle or wake screens
+        // while locked or already powered off (DPMS off).
+        if self.is_locked() || self.idle.tracker.is_asleep() {
+            return false;
+        }
         if self
             .outputs
             .iter()

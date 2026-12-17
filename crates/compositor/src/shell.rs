@@ -308,6 +308,7 @@ impl Shell {
                     .map(|(_, button)| button),
                 theme: theme.kind,
                 accent: theme.accent,
+                font: painter.font(),
                 corner_radius,
                 scale: scales
                     .iter()
@@ -833,7 +834,12 @@ impl State {
         let geometry = managed.geometry;
         let drawn = managed.window.geometry().size;
         let (frame, client) = (geometry.frame, geometry.client);
-        if !geometry.floating || geometry.anchored || drawn.w <= 0 || drawn.h <= 0 {
+        if !geometry.floating
+            || geometry.anchored
+            || managed.user_sized
+            || drawn.w <= 0
+            || drawn.h <= 0
+        {
             return;
         }
         // While the user drags an edge, the frame follows the pointer; the

@@ -30,7 +30,7 @@ use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::shell::wlr_layer::Layer;
 use tracing::warn;
 
-use super::clipped::{ClippedSurface, inscribed, needs_clip};
+use super::clipped::{ClipCache, ClippedSurface, inscribed, needs_clip};
 use super::glass::{Blur, GlassCache, GlassElement, LiquidLight, Mask};
 use super::per_view::PerView;
 use super::shaders::Shaders;
@@ -157,6 +157,7 @@ pub struct Chrome {
     pub glass: PerView<GlassCache>,
     pub titlebar_glass: PerView<GlassCache>,
     pub shadow: PerView<ShadowCache>,
+    clip: PerView<ClipCache>,
     /// What the client showed at the last frame it stood still.
     pub snapshot: Vec<Piece>,
     /// The client draws its own shadow (X11 frame extents, client-side
@@ -440,13 +441,16 @@ fn window_elements(
 
         if decorated {
             let output_scale = smithay::utils::Scale::from(scale);
+            let clip_cache = chrome.clip.get(view);
             windows.extend(surfaces.into_iter().map(|inner| {
                 // Square corners and nothing outside: the clip would change
                 // nothing, and costs a shader of its own.
                 if !needs_clip(inner.geometry(output_scale), client_rect, radii) {
                     return SceneElement::Surface(inner);
                 }
+                let id = clip_cache.id_for(inner.id(), client_rect, radii);
                 SceneElement::Clipped(ClippedSurface::new(
+                    id,
                     inner,
                     shaders.clip.clone(),
                     client_rect,
@@ -463,8 +467,11 @@ fn window_elements(
         let corner = (f64::from(client.x), f64::from(client.y));
         let elements = frozen(renderer, &chrome.snapshot, &look, corner, scale);
         if decorated {
+            let clip_cache = chrome.clip.get(view);
             windows.extend(elements.into_iter().map(|inner| {
+                let id = clip_cache.id_for(inner.id(), client_rect, radii);
                 SceneElement::FrozenClipped(ClippedSurface::new(
+                    id,
                     inner,
                     shaders.clip.clone(),
                     client_rect,

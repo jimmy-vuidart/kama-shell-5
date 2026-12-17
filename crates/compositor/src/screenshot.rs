@@ -83,6 +83,9 @@ fn save_and_copy(state: &State, pixmap: &tiny_skia::Pixmap) -> anyhow::Result<Pa
 
 /// Renders a screen offscreen into a pixmap, excluding the launcher and cursor.
 pub fn capture_output(state: &mut State, output_id: OutputId) -> anyhow::Result<tiny_skia::Pixmap> {
+    if state.is_locked() {
+        anyhow::bail!("cannot capture screen while session is locked");
+    }
     let screen_info = *state.shell.screen(output_id).context("screen not found")?;
     // As many pixels as the screen has, not as many as it has logical ones.
     let pixels = screen_info.scale.physical(screen_info.rect.size());

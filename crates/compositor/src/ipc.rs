@@ -10,9 +10,10 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 
 use coquille_ipc::{
-    Command, Event, LineBuffer, Screen, Snapshot, ThemeName, Window, decode, encode, socket_path,
+    Command, Event, GlassShape, LineBuffer, Screen, Snapshot, ThemeName, Window, decode, encode,
+    socket_path,
 };
-use coquille_model::{AppKey, WindowId};
+use coquille_model::{AppKey, OutputRole, WindowId};
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{Interest, Mode, PostAction};
 use tracing::{debug, info, warn};
@@ -43,6 +44,19 @@ struct Client {
 /// Past this much unsent, a program is considered stuck and hung up on: it
 /// comes back and gets the whole state again.
 const OUTBOX_CAP: usize = 8 * 1024 * 1024;
+/// Maximum simultaneous shell IPC clients.
+const MAX_IPC_CLIENTS: usize = 64;
+/// Maximum incoming connections accepted per event-loop turn.
+const MAX_ACCEPT_PER_TURN: usize = 16;
+/// Maximum 4 KiB read chunks consumed per client per event-loop turn.
+const MAX_READ_CHUNKS_PER_TURN: usize = 64;
+/// Bounds on `Command::SetGlass` payload stored in `State::liquid`.
+const MAX_GLASS_NAMESPACES: usize = 32;
+const MAX_GLASS_NS_LEN: usize = 128;
+const MAX_GLASS_SHAPES: usize = 64;
+const MAX_GLASS_DIM: i32 = 16_384;
+/// Maximum bytes of an invalid IPC line logged in a warning.
+const MAX_LOG_LINE_BYTES: usize = 256;
 
 /// What happened when the outbox tried to empty itself.
 #[derive(Debug, PartialEq, Eq)]
@@ -194,7 +208,7 @@ impl State {
         let watched = self
             .loop_handle
             .insert_source(source, |_, listener, state| {
-                loop {
+                for _ in 0..MAX_ACCEPT_PER_TURN {
                     match listener.accept() {
                         Ok((stream, _)) => state.ipc_accept(stream),
                         Err(error) if error.kind() == ErrorKind::WouldBlock => break,
@@ -224,6 +238,13 @@ impl State {
         let Some(ipc) = self.ipc.as_mut() else {
             return;
         };
+        if ipc.clients.len() >= MAX_IPC_CLIENTS {
+            warn!(
+                limit = MAX_IPC_CLIENTS,
+                "rejecting shell IPC client: too many connected clients"
+            );
+            return;
+        }
         let id = ipc.next_client;
         ipc.next_client += 1;
         let reader = stream
@@ -240,10 +261,15 @@ impl State {
             .insert_source(source, move |_, reader, state| {
                 let mut reader: &UnixStream = reader;
                 let mut chunk = [0_u8; 4096];
-                loop {
+                let mut reads = 0;
+                while reads < MAX_READ_CHUNKS_PER_TURN {
                     match reader.read(&mut chunk) {
-                        Ok(0) => break,
+                        Ok(0) => {
+                            state.ipc_gone(id);
+                            return Ok(PostAction::Remove);
+                        }
                         Ok(count) => {
+                            reads += 1;
                             for line in lines.push(&chunk[..count]) {
                                 state.ipc_command(&line);
                             }
@@ -252,11 +278,13 @@ impl State {
                             return Ok(PostAction::Continue);
                         }
                         Err(error) if error.kind() == ErrorKind::Interrupted => {}
-                        Err(_) => break,
+                        Err(_) => {
+                            state.ipc_gone(id);
+                            return Ok(PostAction::Remove);
+                        }
                     }
                 }
-                state.ipc_gone(id);
-                Ok(PostAction::Remove)
+                Ok(PostAction::Continue)
             });
         if watched.is_err() {
             return;
@@ -405,7 +433,8 @@ impl State {
         let command = match decode::<Command>(line) {
             Ok(command) => command,
             Err(error) => {
-                warn!(%error, line, "the shell sent something that is not a command");
+                let preview = preview_line(line);
+                warn!(%error, line = preview, "the shell sent something that is not a command");
                 return;
             }
         };
@@ -413,20 +442,7 @@ impl State {
         if self.is_locked() {
             match command {
                 Command::Lock => self.trigger_lock(),
-                Command::ReloadConfig => self.reload_config(),
                 Command::SetTheme { theme } => self.set_theme(theme.into()),
-                Command::SetGlass {
-                    namespace,
-                    screen,
-                    shapes,
-                } => {
-                    let key = (namespace, screen);
-                    if shapes.is_empty() {
-                        self.liquid.remove(&key);
-                    } else {
-                        self.liquid.insert(key, shapes);
-                    }
-                }
                 _ => {
                     debug!(?command, "ignoring shell command while session is locked");
                 }
@@ -475,14 +491,7 @@ impl State {
                 namespace,
                 screen,
                 shapes,
-            } => {
-                let key = (namespace, screen);
-                if shapes.is_empty() {
-                    self.liquid.remove(&key);
-                } else {
-                    self.liquid.insert(key, shapes);
-                }
-            }
+            } => self.set_glass(namespace, screen, shapes),
             Command::MoveToScreen { window, screen } => {
                 let wanted = self
                     .shell
@@ -509,8 +518,42 @@ impl State {
                     self.apply_arrangement();
                 }
             }
-            Command::StartFileDrag { paths, copy } => self.start_file_drag(paths, copy),
+            Command::StartFileDrag {
+                paths,
+                copy,
+                is_dir,
+            } => self.start_file_drag(paths, copy, is_dir),
             Command::SetQwerty { on } => self.set_qwerty(on),
+        }
+    }
+
+    /// Stores bounded liquid-glass shapes for `(namespace, screen)`, or clears
+    /// the entry when `shapes` is empty.
+    fn set_glass(&mut self, namespace: String, screen: OutputRole, shapes: Vec<GlassShape>) {
+        if namespace.is_empty() || namespace.len() > MAX_GLASS_NS_LEN {
+            warn!(
+                len = namespace.len(),
+                "ignoring SetGlass with invalid namespace length"
+            );
+            return;
+        }
+        let key = (namespace, screen);
+        if shapes.is_empty() {
+            self.liquid.remove(&key);
+            return;
+        }
+        if !self.liquid.contains_key(&key) && self.liquid.len() >= MAX_GLASS_NAMESPACES {
+            warn!(
+                limit = MAX_GLASS_NAMESPACES,
+                "ignoring SetGlass: too many glass entries"
+            );
+            return;
+        }
+        let bounded = sanitize_glass_shapes(shapes);
+        if bounded.is_empty() {
+            self.liquid.remove(&key);
+        } else {
+            self.liquid.insert(key, bounded);
         }
     }
 
@@ -596,6 +639,32 @@ impl State {
     }
 }
 
+fn preview_line(line: &str) -> &str {
+    if line.len() <= MAX_LOG_LINE_BYTES {
+        return line;
+    }
+    let mut end = MAX_LOG_LINE_BYTES;
+    while end > 0 && !line.is_char_boundary(end) {
+        end -= 1;
+    }
+    &line[..end]
+}
+
+fn sanitize_glass_shapes(shapes: Vec<GlassShape>) -> Vec<GlassShape> {
+    shapes
+        .into_iter()
+        .filter(|shape| shape.width > 0 && shape.height > 0)
+        .take(MAX_GLASS_SHAPES)
+        .map(|shape| GlassShape {
+            x: shape.x.clamp(-MAX_GLASS_DIM, MAX_GLASS_DIM),
+            y: shape.y.clamp(-MAX_GLASS_DIM, MAX_GLASS_DIM),
+            width: shape.width.min(MAX_GLASS_DIM),
+            height: shape.height.min(MAX_GLASS_DIM),
+            radius: shape.radius.clamp(0, MAX_GLASS_DIM),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -679,5 +748,42 @@ mod tests {
         socket.error = Some(ErrorKind::BrokenPipe);
         outbox.push(b"line\n").unwrap();
         assert!(outbox.flush(&mut socket).is_err());
+    }
+
+    #[test]
+    fn preview_line_truncates_on_utf8_boundary() {
+        let long = "é".repeat(200);
+        let preview = preview_line(&long);
+        assert!(preview.len() <= MAX_LOG_LINE_BYTES);
+        assert!(preview.chars().all(|c| c == 'é'));
+    }
+
+    #[test]
+    fn sanitize_glass_shapes_caps_count_and_dimensions() {
+        let mut shapes: Vec<GlassShape> = (0..100)
+            .map(|_| GlassShape {
+                x: 99_999,
+                y: -99_999,
+                width: 50_000,
+                height: 100,
+                radius: -5,
+            })
+            .collect();
+        shapes.insert(
+            0,
+            GlassShape {
+                x: 0,
+                y: 0,
+                width: 0,
+                height: 10,
+                radius: 0,
+            },
+        );
+        let cleaned = sanitize_glass_shapes(shapes);
+        assert_eq!(cleaned.len(), MAX_GLASS_SHAPES);
+        assert_eq!(cleaned[0].x, MAX_GLASS_DIM);
+        assert_eq!(cleaned[0].y, -MAX_GLASS_DIM);
+        assert_eq!(cleaned[0].width, MAX_GLASS_DIM);
+        assert_eq!(cleaned[0].radius, 0);
     }
 }
