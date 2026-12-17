@@ -70,35 +70,35 @@ fn runtime_dir_with(_env: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> 
 
 #[cfg(not(windows))]
 fn runtime_dir_with(env: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
-    env("XDG_RUNTIME_DIR")
+    unix_abs_env(&env, "XDG_RUNTIME_DIR")
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+fn unix_abs_env(env: &impl Fn(&str) -> Option<OsString>, key: &str) -> Option<PathBuf> {
+    env(key)
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
 }
 
 #[cfg_attr(windows, allow(dead_code))]
 fn unix_config_dir_with(env: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
-    let base = env("XDG_CONFIG_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| Some(PathBuf::from(env("HOME")?).join(".config")))?;
+    let base = unix_abs_env(&env, "XDG_CONFIG_HOME")
+        .or_else(|| Some(unix_abs_env(&env, "HOME")?.join(".config")))?;
     Some(base.join("coquille"))
 }
 
 #[cfg_attr(windows, allow(dead_code))]
 fn unix_state_dir_with(env: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
-    let base = env("XDG_STATE_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| Some(PathBuf::from(env("HOME")?).join(".local/state")))?;
+    let base = unix_abs_env(&env, "XDG_STATE_HOME")
+        .or_else(|| Some(unix_abs_env(&env, "HOME")?.join(".local/state")))?;
     Some(base.join("coquille"))
 }
 
 #[cfg_attr(windows, allow(dead_code))]
 fn unix_data_dir_with(env: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
-    let base = env("XDG_DATA_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| Some(PathBuf::from(env("HOME")?).join(".local/share")))?;
+    let base = unix_abs_env(&env, "XDG_DATA_HOME")
+        .or_else(|| Some(unix_abs_env(&env, "HOME")?.join(".local/share")))?;
     Some(base.join("coquille"))
 }
 
@@ -109,7 +109,7 @@ fn windows_config_dir_with(env: impl Fn(&str) -> Option<OsString>) -> Option<Pat
         .map(PathBuf::from)
         .or_else(|| {
             Some(
-                PathBuf::from(env("USERPROFILE")?)
+                PathBuf::from(env("USERPROFILE").filter(|v| !v.is_empty())?)
                     .join("AppData")
                     .join("Roaming"),
             )
@@ -124,7 +124,7 @@ fn windows_local_dir_with(env: impl Fn(&str) -> Option<OsString>) -> Option<Path
         .map(PathBuf::from)
         .or_else(|| {
             Some(
-                PathBuf::from(env("USERPROFILE")?)
+                PathBuf::from(env("USERPROFILE").filter(|v| !v.is_empty())?)
                     .join("AppData")
                     .join("Local"),
             )
@@ -227,5 +227,24 @@ mod tests {
                     .join("coquille")
             )
         );
+    }
+
+    #[test]
+    fn empty_and_relative_env_vars_are_ignored() {
+        let relative = fake_env(&[("XDG_CONFIG_HOME", "relative/cfg"), ("HOME", "")]);
+        assert_eq!(unix_config_dir_with(&relative), None);
+
+        let relative_with_home = fake_env(&[("XDG_CONFIG_HOME", "rel"), ("HOME", "/home/alice")]);
+        assert_eq!(
+            unix_config_dir_with(&relative_with_home),
+            Some(
+                PathBuf::from("/home/alice")
+                    .join(".config")
+                    .join("coquille")
+            )
+        );
+
+        let empty_win = fake_env(&[("APPDATA", ""), ("USERPROFILE", "")]);
+        assert_eq!(windows_config_dir_with(&empty_win), None);
     }
 }

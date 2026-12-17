@@ -10,14 +10,15 @@
 use std::collections::HashMap;
 use std::io::Write;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tracing::{debug, error, info, warn};
 use zbus::message::Header;
-use zbus::names::{OwnedUniqueName, UniqueName};
+use zbus::names::{BusName, OwnedUniqueName, UniqueName};
 use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{self, ObjectPath, OwnedObjectPath, OwnedValue, Value};
 use zbus::{Connection, fdo, interface};
+use zeroize::Zeroizing;
 
 use crate::store::{Attributes, ItemRef, Keyring, NewItem, StoreError};
 use crate::transport::{Transport, TransportError, random};
@@ -26,6 +27,8 @@ use crate::vault::Vault;
 pub const BUS_NAME: &str = "org.freedesktop.secrets";
 const ROOT: &str = "/org/freedesktop/secrets";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
+const PORTAL_OWNER_NAME: &str = "org.freedesktop.portal.Desktop";
+const PORTAL_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const COLLECTION_LABEL: &str = "org.freedesktop.Secret.Collection.Label";
 const ITEM_LABEL: &str = "org.freedesktop.Secret.Item.Label";
 const ITEM_ATTRIBUTES: &str = "org.freedesktop.Secret.Item.Attributes";
@@ -127,30 +130,52 @@ impl Shared {
 }
 
 impl Keeper {
-    /// Writes the keyring. A failure is reported to the client: what it
-    /// stored would not be there in the next session.
-    fn save(&self) -> Result<(), SecretError> {
-        self.vault.save(&self.keyring.saved()).map_err(|error| {
-            error!(%error, "cannot write the keyring");
-            SecretError::fdo(fdo::Error::Failed(format!(
-                "cannot write the keyring: {error}"
-            )))
-        })
+    /// Applies a mutation to a cloned keyring and commits it only after
+    /// persisting to disk (skipping disk I/O for ephemeral `session`-only
+    /// changes). A save failure leaves the in-memory state untouched.
+    fn mutate<R>(
+        &mut self,
+        f: impl FnOnce(&mut Keyring) -> Result<R, SecretError>,
+    ) -> Result<R, SecretError> {
+        let before = self.keyring.saved();
+        let mut next = self.keyring.clone();
+        let result = f(&mut next)?;
+        let after = next.saved();
+        if after != before {
+            self.vault.save(&after).map_err(|error| {
+                error!(%error, "cannot write the keyring");
+                SecretError::fdo(fdo::Error::Failed(format!(
+                    "cannot write the keyring: {error}"
+                )))
+            })?;
+        }
+        self.keyring = next;
+        Ok(result)
     }
 
-    fn transport(&self, session: &ObjectPath<'_>) -> Result<&Transport, SecretError> {
+    fn transport(
+        &self,
+        session: &ObjectPath<'_>,
+        caller: Option<&UniqueName<'_>>,
+    ) -> Result<&Transport, SecretError> {
         session_id(session)
             .and_then(|id| self.sessions.get(&id))
-            .map(|session| &session.transport)
+            .filter(|entry| entry.owner.as_deref() == caller)
+            .map(|entry| &entry.transport)
             .ok_or_else(|| SecretError::NoSession(session.to_string()))
     }
 
-    fn secret_of(&self, item: &ItemRef, session: &ObjectPath<'_>) -> Result<Secret, SecretError> {
+    fn secret_of(
+        &self,
+        item: &ItemRef,
+        session: &ObjectPath<'_>,
+        caller: Option<&UniqueName<'_>>,
+    ) -> Result<Secret, SecretError> {
         let found = self
             .keyring
             .item(item)
             .ok_or_else(|| SecretError::NoSuchObject(item_path(item).to_string()))?;
-        let (parameters, value) = self.transport(session)?.encrypt(&found.secret)?;
+        let (parameters, value) = self.transport(session, caller)?.encrypt(&found.secret)?;
         Ok((
             session.to_owned().into(),
             parameters,
@@ -159,9 +184,15 @@ impl Keeper {
         ))
     }
 
-    fn open(&self, secret: &Secret) -> Result<(Vec<u8>, String), SecretError> {
+    fn open(
+        &self,
+        secret: &Secret,
+        caller: Option<&UniqueName<'_>>,
+    ) -> Result<(Vec<u8>, String), SecretError> {
         let (session, parameters, value, content_type) = secret;
-        let plain = self.transport(session)?.decrypt(parameters, value)?;
+        let plain = self
+            .transport(session, caller)?
+            .decrypt(parameters, value)?;
         Ok((plain, content_type.clone()))
     }
 }
@@ -408,8 +439,7 @@ impl ServiceObject {
     ) -> Result<(OwnedObjectPath, OwnedObjectPath), SecretError> {
         let label: String = property(&properties, COLLECTION_LABEL).unwrap_or_default();
         let (name, created) = self.shared.with(|keeper| {
-            let made = keeper.keyring.create_collection(&label, alias, now());
-            keeper.save().map(|()| made)
+            keeper.mutate(|keyring| Ok(keyring.create_collection(&label, alias, now())))
         })?;
         if created {
             info!(name, "collection created");
@@ -451,15 +481,17 @@ impl ServiceObject {
         &self,
         items: Vec<OwnedObjectPath>,
         session: OwnedObjectPath,
+        #[zbus(header)] header: Header<'_>,
     ) -> Result<HashMap<OwnedObjectPath, Secret>, SecretError> {
+        let caller = header.sender();
         self.shared.with(|keeper| {
-            keeper.transport(&session)?;
+            keeper.transport(&session, caller)?;
             let mut secrets = HashMap::new();
             for path in items {
                 let Some(item) = parse_item(&keeper.keyring, &path) else {
                     continue;
                 };
-                if let Ok(secret) = keeper.secret_of(&item, &session) {
+                if let Ok(secret) = keeper.secret_of(&item, &session, caller) {
                     secrets.insert(path, secret);
                 }
             }
@@ -481,16 +513,18 @@ impl ServiceObject {
     ) -> Result<(), SecretError> {
         let removing = collection.as_str() == "/";
         self.shared.with(|keeper| {
-            let target = if removing {
-                None
-            } else {
-                Some(
-                    parse_collection(&keeper.keyring, &collection)
-                        .ok_or_else(|| SecretError::NoSuchObject(collection.to_string()))?,
-                )
-            };
-            keeper.keyring.set_alias(name, target.as_deref())?;
-            keeper.save()
+            keeper.mutate(|keyring| {
+                let target = if removing {
+                    None
+                } else {
+                    Some(
+                        parse_collection(keyring, &collection)
+                            .ok_or_else(|| SecretError::NoSuchObject(collection.to_string()))?,
+                    )
+                };
+                keyring.set_alias(name, target.as_deref())?;
+                Ok(())
+            })
         })?;
         match (removing, alias_path(name)) {
             (true, Some(path)) => remove::<CollectionObject>(connection, &path).await,
@@ -572,27 +606,24 @@ impl CollectionObject {
         #[zbus(connection)] connection: &Connection,
     ) -> Result<OwnedObjectPath, SecretError> {
         let (name, items, aliases) = self.shared.with(|keeper| {
-            let name = self.name(&keeper.keyring)?;
-            let before: Vec<String> = keeper
-                .keyring
-                .aliases()
-                .map(|(a, _)| a.to_owned())
-                .collect();
-            let removed = keeper.keyring.delete_collection(&name)?;
-            keeper.save()?;
-            let gone: Vec<String> = before
-                .into_iter()
-                .filter(|alias| keeper.keyring.alias(alias).is_none())
-                .collect();
-            let items: Vec<ItemRef> = removed
-                .items
-                .keys()
-                .map(|id| ItemRef {
-                    collection: name.clone(),
-                    id: *id,
-                })
-                .collect();
-            Ok::<_, SecretError>((name, items, gone))
+            keeper.mutate(|keyring| {
+                let name = self.name(keyring)?;
+                let before: Vec<String> = keyring.aliases().map(|(a, _)| a.to_owned()).collect();
+                let removed = keyring.delete_collection(&name)?;
+                let gone: Vec<String> = before
+                    .into_iter()
+                    .filter(|alias| keyring.alias(alias).is_none())
+                    .collect();
+                let items: Vec<ItemRef> = removed
+                    .items
+                    .keys()
+                    .map(|id| ItemRef {
+                        collection: name.clone(),
+                        id: *id,
+                    })
+                    .collect();
+                Ok((name, items, gone))
+            })
         })?;
         info!(name, "collection deleted");
         for item in &items {
@@ -633,6 +664,7 @@ impl CollectionObject {
         properties: HashMap<String, OwnedValue>,
         secret: Secret,
         replace: bool,
+        #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] connection: &Connection,
     ) -> Result<(OwnedObjectPath, OwnedObjectPath), SecretError> {
         let label: String = property(&properties, ITEM_LABEL).unwrap_or_default();
@@ -645,18 +677,19 @@ impl CollectionObject {
                 .entry(crate::store::SCHEMA_ATTRIBUTE.to_owned())
                 .or_insert(item_type);
         }
+        let caller = header.sender();
         let stored = self.shared.with(|keeper| {
-            let name = self.name(&keeper.keyring)?;
-            let (secret, content_type) = keeper.open(&secret)?;
+            let (secret, content_type) = keeper.open(&secret, caller)?;
             let new = NewItem {
                 label,
                 attributes: to_attributes(attributes),
                 secret,
                 content_type,
             };
-            let stored = keeper.keyring.create_item(&name, new, replace, now())?;
-            keeper.save()?;
-            Ok::<_, SecretError>(stored)
+            keeper.mutate(|keyring| {
+                let name = self.name(keyring)?;
+                Ok(keyring.create_item(&name, new, replace, now())?)
+            })
         })?;
         debug!(item = %item_path(&stored.item), replaced = stored.replaced, "item stored");
         if !stored.replaced {
@@ -695,9 +728,11 @@ impl CollectionObject {
     async fn set_label(&self, label: String) -> fdo::Result<()> {
         self.shared
             .with(|keeper| {
-                let name = self.name(&keeper.keyring)?;
-                keeper.keyring.set_collection_label(&name, &label, now())?;
-                keeper.save()
+                keeper.mutate(|keyring| {
+                    let name = self.name(keyring)?;
+                    keyring.set_collection_label(&name, &label, now())?;
+                    Ok(())
+                })
             })
             .map_err(|error| fdo::Error::Failed(error.to_string()))
     }
@@ -747,8 +782,10 @@ impl ItemObject {
 
     fn change(&self, change: impl FnOnce(&mut crate::store::Item)) -> Result<(), SecretError> {
         self.shared.with(|keeper| {
-            keeper.keyring.update_item(&self.item, now(), change)?;
-            keeper.save()
+            keeper.mutate(|keyring| {
+                keyring.update_item(&self.item, now(), change)?;
+                Ok(())
+            })
         })
     }
 }
@@ -760,8 +797,10 @@ impl ItemObject {
         #[zbus(connection)] connection: &Connection,
     ) -> Result<OwnedObjectPath, SecretError> {
         self.shared.with(|keeper| {
-            keeper.keyring.delete_item(&self.item, now())?;
-            keeper.save()
+            keeper.mutate(|keyring| {
+                keyring.delete_item(&self.item, now())?;
+                Ok(())
+            })
         })?;
         let path = item_path(&self.item);
         debug!(item = %path, "item deleted");
@@ -774,21 +813,33 @@ impl ItemObject {
     }
 
     /// One structure out, not its four fields: hence the tuple around it.
-    async fn get_secret(&self, session: OwnedObjectPath) -> Result<(Secret,), SecretError> {
+    async fn get_secret(
+        &self,
+        session: OwnedObjectPath,
+        #[zbus(header)] header: Header<'_>,
+    ) -> Result<(Secret,), SecretError> {
+        let caller = header.sender();
         self.shared
-            .with(|keeper| keeper.secret_of(&self.item, &session))
+            .with(|keeper| keeper.secret_of(&self.item, &session, caller))
             .map(|secret| (secret,))
     }
 
     async fn set_secret(
         &self,
         secret: Secret,
+        #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] connection: &Connection,
     ) -> Result<(), SecretError> {
-        let (plain, content_type) = self.shared.with(|keeper| keeper.open(&secret))?;
-        self.change(|item| {
-            item.secret = plain;
-            item.content_type = content_type;
+        let caller = header.sender();
+        self.shared.with(|keeper| {
+            let (plain, content_type) = keeper.open(&secret, caller)?;
+            keeper.mutate(|keyring| {
+                keyring.update_item(&self.item, now(), |item| {
+                    item.secret = plain;
+                    item.content_type = content_type;
+                })?;
+                Ok(())
+            })
         })?;
         announce_item(connection, &self.item, false).await;
         Ok(())
@@ -861,11 +912,30 @@ struct SessionObject {
 
 #[interface(name = "org.freedesktop.Secret.Session")]
 impl SessionObject {
-    async fn close(&self, #[zbus(connection)] connection: &Connection) {
-        self.shared.with(|keeper| keeper.sessions.remove(&self.id));
+    async fn close(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] connection: &Connection,
+    ) -> Result<(), SecretError> {
+        let caller = header.sender();
+        let removed = self.shared.with(|keeper| {
+            let owned = keeper
+                .sessions
+                .get(&self.id)
+                .is_some_and(|entry| entry.owner.as_deref() == caller);
+            if owned {
+                keeper.sessions.remove(&self.id).is_some()
+            } else {
+                false
+            }
+        });
+        if !removed {
+            return Err(SecretError::NoSession(session_path(self.id).to_string()));
+        }
         let path = session_path(self.id);
         let connection = connection.clone();
         tokio::spawn(async move { remove::<SessionObject>(&connection, &path).await });
+        Ok(())
     }
 }
 
@@ -883,6 +953,7 @@ impl PortalObject {
         app_id: &str,
         fd: zvariant::OwnedFd,
         _options: HashMap<String, OwnedValue>,
+        #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] connection: &Connection,
     ) -> (u32, HashMap<String, OwnedValue>) {
         const SUCCESS: u32 = 0;
@@ -891,37 +962,69 @@ impl PortalObject {
             warn!("the portal asked a secret for an application without identity");
             return (FAILED, HashMap::new());
         }
+        // Only the desktop portal daemon may supply an arbitrary `app_id`.
+        let caller_is_portal = async {
+            let sender = header.sender()?;
+            let dbus = fdo::DBusProxy::new(connection).await.ok()?;
+            let name = BusName::try_from(PORTAL_OWNER_NAME).ok()?;
+            let owner = dbus.get_name_owner(name).await.ok()?;
+            Some(owner.as_str() == sender.as_str())
+        }
+        .await
+        .unwrap_or(false);
+        if !caller_is_portal {
+            warn!(app_id, sender = ?header.sender(), "refusing portal secret request from non-portal caller");
+            return (FAILED, HashMap::new());
+        }
         let made = self.shared.with(|keeper| {
-            let fresh = || {
-                let mut secret = vec![0; PORTAL_SECRET];
-                random(&mut secret).map(|()| secret)
-            };
-            let fresh = match fresh() {
-                Ok(secret) => secret,
-                Err(error) => {
-                    error!(%error, "cannot make a secret for an application");
-                    return None;
-                }
-            };
-            let (secret, created) = keeper.keyring.portal_secret(app_id, || fresh, now());
-            if created.is_some() && keeper.save().is_err() {
+            let mut fresh = vec![0; PORTAL_SECRET];
+            if let Err(error) = random(&mut fresh) {
+                error!(%error, "cannot make a secret for an application");
                 return None;
             }
-            Some((secret, created))
+            let mut fresh = Some(fresh);
+            keeper
+                .mutate(|keyring| {
+                    let result = keyring.portal_secret(
+                        app_id,
+                        || {
+                            fresh
+                                .take()
+                                .expect("portal_secret calls generator at most once")
+                        },
+                        now(),
+                    );
+                    Ok(result)
+                })
+                .ok()
         });
         let Some((secret, created)) = made else {
             return (FAILED, HashMap::new());
         };
+        let secret = Zeroizing::new(secret);
         if let Some(item) = created {
             info!(app_id, "a secret was made for a sandboxed application");
             add_item(connection, &self.shared, item.clone()).await;
             announce_item(connection, &item, true).await;
         }
         let mut file = std::fs::File::from(std::os::fd::OwnedFd::from(fd));
-        match file.write_all(&secret) {
-            Ok(()) => (SUCCESS, HashMap::new()),
-            Err(error) => {
+        let write = tokio::time::timeout(
+            PORTAL_WRITE_TIMEOUT,
+            tokio::task::spawn_blocking(move || file.write_all(&secret)),
+        )
+        .await;
+        match write {
+            Ok(Ok(Ok(()))) => (SUCCESS, HashMap::new()),
+            Ok(Ok(Err(error))) => {
                 warn!(%error, app_id, "cannot hand its secret to an application");
+                (FAILED, HashMap::new())
+            }
+            Ok(Err(error)) => {
+                warn!(%error, app_id, "secret transfer task failed");
+                (FAILED, HashMap::new())
+            }
+            Err(_) => {
+                warn!(app_id, "timed out writing secret to portal descriptor");
                 (FAILED, HashMap::new())
             }
         }

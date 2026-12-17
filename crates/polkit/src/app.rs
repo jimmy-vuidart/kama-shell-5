@@ -56,6 +56,7 @@ pub struct Prompt {
     /// The link to the compositor, which says the theme.
     link: Option<UnboundedSender<Command>>,
     dialog: Option<Dialog>,
+    generation: u64,
     surface: Option<window::Id>,
     password: Password,
 }
@@ -72,6 +73,7 @@ impl Prompt {
             agent: None,
             link: None,
             dialog: None,
+            generation: 0,
             surface: None,
             password: Password::default(),
         };
@@ -104,6 +106,15 @@ impl Prompt {
             Message::Window(id, window::Event::Opened { .. }) if Some(id) == self.surface => {
                 operation::focus(FIELD)
             }
+            Message::Window(id, window::Event::Closed) if Some(id) == self.surface => {
+                self.surface = None;
+                self.password = Password::default();
+                if self.dialog.is_some() {
+                    self.open()
+                } else {
+                    Task::none()
+                }
+            }
             Message::Window(..) => Task::none(),
             Message::Key(keyboard::Event::KeyPressed {
                 key: keyboard::Key::Named(keyboard::key::Named::Escape),
@@ -117,17 +128,30 @@ impl Prompt {
             Message::Submit => {
                 if self.dialog.as_ref().is_some_and(|dialog| !dialog.busy()) {
                     let password = std::mem::take(&mut self.password);
-                    self.tell(Action::Answer(password));
+                    self.tell(Action::Answer {
+                        generation: self.generation,
+                        password,
+                    });
                 }
                 Task::none()
             }
             Message::Cancel => {
-                self.tell(Action::Dismiss);
+                self.password = Password::default();
+                if self.dialog.is_some() {
+                    self.tell(Action::Dismiss {
+                        generation: self.generation,
+                    });
+                }
                 Task::none()
             }
             Message::Choose(user) => {
                 self.password = Password::default();
-                self.tell(Action::Choose(user));
+                if self.dialog.is_some() {
+                    self.tell(Action::Choose {
+                        generation: self.generation,
+                        user,
+                    });
+                }
                 operation::focus(FIELD)
             }
             _ => Task::none(),
@@ -140,7 +164,11 @@ impl Prompt {
                 self.agent = Some(agent);
                 Task::none()
             }
-            Update::Show(dialog) => {
+            Update::Show(generation, dialog) => {
+                if generation != self.generation {
+                    self.generation = generation;
+                    self.password = Password::default();
+                }
                 let was_busy = self.dialog.as_ref().is_some_and(Dialog::busy);
                 let busy = dialog.busy();
                 self.dialog = Some(dialog);

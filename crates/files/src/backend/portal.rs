@@ -8,8 +8,11 @@
 //! the D-Bus service.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::io::Write;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use tokio::sync::{Mutex, oneshot};
@@ -187,30 +190,76 @@ impl FileChooserPortal {
     }
 }
 
+static PICKER_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Returns whether `name` is a single safe path segment (no separators, `.`,
+/// `..`, root/prefix, or null bytes).
+pub fn is_single_filename(name: &str) -> bool {
+    if name.is_empty() || name.contains('\0') {
+        return false;
+    }
+    let mut components = Path::new(name).components();
+    matches!(components.next(), Some(Component::Normal(_))) && components.next().is_none()
+}
+
+/// Returns a private (`0700`) directory for exchanging picker request/response
+/// JSON files, preferring `$XDG_RUNTIME_DIR`.
+fn private_picker_dir() -> std::io::Result<PathBuf> {
+    let base = coquille_config::paths::runtime_dir().unwrap_or_else(std::env::temp_dir);
+    let dir = base.join(format!("coquille-files-picker-{}", std::process::id()));
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)?;
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+    Ok(dir)
+}
+
+fn create_private_file(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?;
+    file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    if !contents.is_empty() {
+        file.write_all(contents)?;
+    }
+    Ok(())
+}
+
 async fn spawn_picker_process(
     request: &PickerRequest,
     cancel_rx: oneshot::Receiver<()>,
 ) -> PickerResponse {
     let exe = resolve_picker_exe();
 
+    let Ok(dir) = private_picker_dir() else {
+        return PickerResponse::cancelled();
+    };
     let nonce = format!(
-        "{}-{}",
+        "{}-{}-{}",
         std::process::id(),
+        PICKER_SEQ.fetch_add(1, Ordering::Relaxed),
         chrono::Local::now().timestamp_nanos_opt().unwrap_or(0)
     );
-    let tmp = std::env::temp_dir();
-    let req_file = tmp.join(format!("coquille-pick-req-{nonce}.json"));
-    let res_file = tmp.join(format!("coquille-pick-res-{nonce}.json"));
+    let req_file = dir.join(format!("req-{nonce}.json"));
+    let res_file = dir.join(format!("res-{nonce}.json"));
 
     let Ok(json) = serde_json::to_string(request) else {
         return PickerResponse::cancelled();
     };
-    if std::fs::write(&req_file, json).is_err() {
+    if create_private_file(&req_file, json.as_bytes()).is_err() {
+        return PickerResponse::cancelled();
+    }
+    if create_private_file(&res_file, &[]).is_err() {
+        let _ = std::fs::remove_file(&req_file);
         return PickerResponse::cancelled();
     }
 
     let mut cmd = tokio::process::Command::new(&exe);
-    cmd.arg("--pick-request")
+    cmd.kill_on_drop(true)
+        .arg("--pick-request")
         .arg(&req_file)
         .arg("--pick-response")
         .arg(&res_file);
@@ -232,6 +281,7 @@ async fn spawn_picker_process(
         Err(error) => {
             warn!(exe = %exe.display(), %error, "failed to spawn picker UI");
             let _ = std::fs::remove_file(&req_file);
+            let _ = std::fs::remove_file(&res_file);
             return PickerResponse::cancelled();
         }
     };
@@ -323,12 +373,13 @@ fn build_request(
     };
 
     let initial_dir = opt_byte_path(options, "current_folder");
-    let initial_name = opt_str(options, "current_name");
+    let initial_name = opt_str(options, "current_name").filter(|name| is_single_filename(name));
     let filters = opt_filters(options);
     let active_filter = if filters.is_empty() { None } else { Some(0) };
     let save_files = opt_byte_paths(options, "files")
         .into_iter()
         .map(|p| p.to_string_lossy().into_owned())
+        .filter(|name| is_single_filename(name))
         .collect();
 
     PickerRequest {
@@ -476,5 +527,14 @@ mod tests {
         let uris: Vec<String> = Vec::try_from(map.get("uris").unwrap().clone()).unwrap();
         assert_eq!(uris, vec!["file:///home/jimmy/ma%20photo.png"]);
         assert!(map.contains_key("current_filter"));
+    }
+
+    #[test]
+    fn single_filename_rejects_traversal_and_separators() {
+        assert!(is_single_filename("rapport.pdf"));
+        assert!(is_single_filename(".gitignore"));
+        for bad in ["", ".", "..", "../etc", "a/b", "/abs", "a\0b"] {
+            assert!(!is_single_filename(bad), "{bad:?} should be rejected");
+        }
     }
 }

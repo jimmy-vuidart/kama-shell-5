@@ -587,10 +587,10 @@ impl State {
         };
         if let Some(toplevel) = managed.window.toplevel() {
             toplevel.send_close();
-        } else if let Some(window) = managed.window.x11_surface() {
-            if let Err(error) = window.close() {
-                warn!(%error, "cannot close an X11 window");
-            }
+        } else if let Some(window) = managed.window.x11_surface()
+            && let Err(error) = window.close()
+        {
+            warn!(%error, "cannot close an X11 window");
         }
     }
 
@@ -670,10 +670,10 @@ impl State {
                     managed.window.output_leave(&screen.output);
                 }
             }
-            if let Some(window) = managed.window.x11_surface() {
-                if send_now {
-                    configure_x11(window, managed);
-                }
+            if let Some(window) = managed.window.x11_surface()
+                && send_now
+            {
+                configure_x11(window, managed);
             }
             let Some(toplevel) = managed.window.toplevel() else {
                 continue;
@@ -762,10 +762,10 @@ impl State {
             if let Some(window) = managed.window.x11_surface() {
                 configure_x11(window, managed);
             }
-            if let Some(toplevel) = managed.window.toplevel() {
-                if toplevel.is_initial_configure_sent() {
-                    toplevel.send_pending_configure();
-                }
+            if let Some(toplevel) = managed.window.toplevel()
+                && toplevel.is_initial_configure_sent()
+            {
+                toplevel.send_pending_configure();
             }
         }
     }
@@ -905,10 +905,9 @@ impl State {
         // X11 has a stacking order of its own, which must agree on who is in
         // front.
         if let (Some(window), Some(xwm)) = (wanted.as_ref().and_then(KeyFocus::x11), &mut self.xwm)
+            && let Err(error) = xwm.raise_window(window)
         {
-            if let Err(error) = xwm.raise_window(window) {
-                debug!(%error, "cannot raise an X11 window");
-            }
+            debug!(%error, "cannot raise an X11 window");
         }
         keyboard.set_focus(self, wanted, SERIAL_COUNTER.next_serial());
     }
@@ -992,10 +991,10 @@ fn configure_x11(window: &X11Surface, managed: &ManagedWindow) {
         (shadows.left, shadows.right, shadows.top, shadows.bottom),
     );
     let rect = crate::render::scene::rectangle(rect);
-    if window.last_configure() != rect {
-        if let Err(error) = window.configure(rect) {
-            debug!(%error, "cannot configure an X11 window");
-        }
+    if window.last_configure() != rect
+        && let Err(error) = window.configure(rect)
+    {
+        debug!(%error, "cannot configure an X11 window");
     }
 }
 

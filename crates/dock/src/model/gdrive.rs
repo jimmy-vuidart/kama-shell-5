@@ -315,6 +315,39 @@ pub fn remote_name(source: &str) -> String {
     source.split(':').next().unwrap_or("").trim().to_owned()
 }
 
+/// Returns whether `host_port` is strictly a loopback authority
+/// (`127.0.0.1`, `localhost`, or `[::1]`) with an optional valid `u16` port,
+/// rejecting userinfo (`@`), paths, queries, fragments, whitespace, and control bytes.
+pub(crate) fn is_strict_loopback_authority(host_port: &str) -> bool {
+    if host_port.is_empty()
+        || host_port
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '@' | '/' | '?' | '#'))
+    {
+        return false;
+    }
+    let (host, port_part) = if let Some(bracketed) = host_port.strip_prefix('[') {
+        let Some((host, after)) = bracketed.split_once(']') else {
+            return false;
+        };
+        if after.is_empty() {
+            (host, None)
+        } else if let Some(port) = after.strip_prefix(':') {
+            (host, Some(port))
+        } else {
+            return false;
+        }
+    } else if let Some((host, port)) = host_port.split_once(':') {
+        (host, Some(port))
+    } else {
+        (host_port, None)
+    };
+    if !matches!(host, "127.0.0.1" | "localhost" | "::1") {
+        return false;
+    }
+    port_part.is_none_or(|port| !port.is_empty() && port.parse::<u16>().is_ok())
+}
+
 /// Normalizes an rclone `--rc-addr` value into an HTTP URL, accepting only
 /// loopback hosts (`127.0.0.1`, `localhost`, `[::1]`).
 pub fn normalize_loopback_rc_url(raw: &str) -> Option<String> {
@@ -336,16 +369,7 @@ pub fn normalize_loopback_rc_url(raw: &str) -> Option<String> {
     } else {
         without_scheme.to_owned()
     };
-    let host = if let Some(bracketed) = host_port.strip_prefix('[') {
-        bracketed.split(']').next().unwrap_or("")
-    } else {
-        host_port.split(':').next().unwrap_or("")
-    };
-    if matches!(host, "127.0.0.1" | "localhost" | "::1") {
-        Some(format!("{scheme}://{host_port}"))
-    } else {
-        None
-    }
+    is_strict_loopback_authority(&host_port).then(|| format!("{scheme}://{host_port}"))
 }
 
 fn looks_like_google_drive(source: &str, target: &str, gvfs_name: Option<&str>) -> bool {

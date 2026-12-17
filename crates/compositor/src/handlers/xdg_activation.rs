@@ -21,6 +21,15 @@ impl XdgActivationHandler for State {
         &mut self.xdg_activation_state
     }
 
+    fn token_created(&mut self, _token: XdgActivationToken, _data: XdgActivationTokenData) -> bool {
+        if self.greeter {
+            return false;
+        }
+        self.xdg_activation_state
+            .retain_tokens(|_, data| data.timestamp.elapsed() <= FRESH);
+        true
+    }
+
     /// The window shows, minimized or not, and takes the focus, unless a
     /// game is being played (the model decides).
     fn request_activation(
@@ -31,8 +40,8 @@ impl XdgActivationHandler for State {
     ) {
         // A token is used once.
         self.xdg_activation_state.remove_token(&token);
-        if self.is_locked() {
-            debug!("activation asked while session is locked: ignored");
+        if self.greeter || self.is_locked() {
+            debug!("activation asked while session is locked or in greeter: ignored");
             return;
         }
         if token_data.timestamp.elapsed() > FRESH {

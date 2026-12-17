@@ -178,10 +178,10 @@ fn cached(
     scale: f64,
     paint: impl FnOnce(&mut Pixmap, f32),
 ) -> Option<MemoryRenderBuffer> {
-    if let Some((painted, buffer)) = slot {
-        if *painted == key {
-            return Some(buffer.clone());
-        }
+    if let Some((painted, buffer)) = slot
+        && *painted == key
+    {
+        return Some(buffer.clone());
     }
     let pixels = Scale::new(scale).physical(area.size());
     let mut pixmap = Pixmap::new(pixels.w.max(1) as u32, pixels.h.max(1) as u32)?;

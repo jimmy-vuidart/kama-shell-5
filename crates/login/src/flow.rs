@@ -88,6 +88,10 @@ impl Flow {
         if self.phase != Phase::Idle || self.asked != Asked::Nothing {
             return Vec::new();
         }
+        if password.bytes().any(|b| matches!(b, b'\n' | b'\r' | b'\0')) {
+            self.note = Some(Note::Error("Mot de passe invalide".to_owned()));
+            return Vec::new();
+        }
         self.phase = Phase::Checking;
         self.password = Some(password);
         self.session = session;
@@ -115,6 +119,7 @@ impl Flow {
                 },
             ) => self.question(auth_message_type, auth_message),
             (Asked::Create | Asked::Answer, Response::Success) => {
+                self.password = None;
                 self.phase = Phase::Starting;
                 self.asked = Asked::Start;
                 let (cmd, env) = self.session.clone();
@@ -158,13 +163,16 @@ impl Flow {
 
     fn question(&mut self, kind: AuthMessageType, message: String) -> Vec<Effect> {
         let response = match kind {
-            AuthMessageType::Secret | AuthMessageType::Visible => match self.password.take() {
-                Some(password) => Some(password.to_string()),
+            AuthMessageType::Secret => match self.password.take() {
+                Some(password) => Some(password.into()),
                 // A second question (a code, a token): not handled here.
                 None => {
                     return self.fail(format!("Question non prise en charge : {}", message.trim()));
                 }
             },
+            AuthMessageType::Visible => {
+                return self.fail(format!("Question non prise en charge : {}", message.trim()));
+            }
             AuthMessageType::Info | AuthMessageType::Error => {
                 self.said.push(message);
                 None

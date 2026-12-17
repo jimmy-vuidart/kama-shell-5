@@ -1406,6 +1406,10 @@ impl App {
                         self.show_toast("Veuillez saisir un nom de fichier.");
                         return Task::none();
                     }
+                    if !crate::backend::portal::is_single_filename(name) {
+                        self.show_toast("Nom de fichier invalide.");
+                        return Task::none();
+                    }
                     let Some(dir) = self.tabs.active().location.as_dir() else {
                         return Task::none();
                     };
@@ -1415,12 +1419,18 @@ impl App {
                     let Some(dir) = self.tabs.active().location.as_dir() else {
                         return Task::none();
                     };
-                    picker
+                    let paths: Vec<PathBuf> = picker
                         .request
                         .save_files
                         .iter()
+                        .filter(|n| crate::backend::portal::is_single_filename(n))
                         .map(|n| dir.join(n))
-                        .collect()
+                        .collect();
+                    if paths.is_empty() && !picker.request.save_files.is_empty() {
+                        self.show_toast("Noms de fichiers invalides.");
+                        return Task::none();
+                    }
+                    paths
                 }
                 PickerMode::OpenFile | PickerMode::OpenMultiple => {
                     let files: Vec<PathBuf> = self

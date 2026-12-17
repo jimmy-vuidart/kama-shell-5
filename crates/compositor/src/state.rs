@@ -283,8 +283,11 @@ impl State {
         let shm_state = ShmState::new::<Self>(dh, renderer.shm_formats());
         let output_manager_state = OutputManagerState::new_with_xdg_output::<Self>(dh);
         let data_device_state = DataDeviceState::new::<Self>(dh);
-        let wlr_data_control_state = WlrDataControlState::new::<Self, _>(dh, None, |_| true);
-        let ext_data_control_state = ExtDataControlState::new::<Self, _>(dh, None, |_| true);
+        let allow_session_globals = !options.greeter;
+        let wlr_data_control_state =
+            WlrDataControlState::new::<Self, _>(dh, None, move |_| allow_session_globals);
+        let ext_data_control_state =
+            ExtDataControlState::new::<Self, _>(dh, None, move |_| allow_session_globals);
         let cursor_shape_state = CursorShapeManagerState::new::<Self>(dh);
         // Only XWayland may use it, to pair X11 windows with their surfaces.
         let xwayland_shell_state = XWaylandShellState::new::<Self>(dh);
@@ -304,7 +307,8 @@ impl State {
         // (`zwp_idle_inhibit_manager_v1`) for video players and screen lockers.
         let idle_notifier_state = IdleNotifierState::new(dh, loop_handle.clone());
         let idle_inhibit_state = IdleInhibitManagerState::new::<Self>(dh);
-        let session_lock_state = SessionLockManagerState::new::<Self, _>(dh, |_| true);
+        let session_lock_state =
+            SessionLockManagerState::new::<Self, _>(dh, move |_| allow_session_globals);
         let (dmabuf_state, dmabuf_global) = init_dmabuf(dh, renderer);
 
         let mut seat_state = SeatState::new();
@@ -325,12 +329,12 @@ impl State {
             200,
             25,
         )?;
-        if options.numlock {
-            if let Some(keyboard) = seat.get_keyboard() {
-                let mut locks = keyboard.modifier_state();
-                locks.num_lock = true;
-                keyboard.set_modifier_state(locks);
-            }
+        if options.numlock
+            && let Some(keyboard) = seat.get_keyboard()
+        {
+            let mut locks = keyboard.modifier_state();
+            locks.num_lock = true;
+            keyboard.set_modifier_state(locks);
         }
         seat.add_pointer();
 
@@ -682,12 +686,23 @@ impl State {
         else {
             return;
         };
-        let Some(user) = std::env::var_os("USER") else {
+        let Some(user) = std::env::var_os("USER").and_then(|u| u.into_string().ok()) else {
             return;
         };
-        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        if !coquille_config::login::is_valid_user(&user) {
+            warn!(user, "ignoring invalid USER when sharing appearance");
+            return;
+        }
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => {
+                warn!(%error, path = %path.display(), "cannot read configuration to share appearance");
+                return;
+            }
+        };
         let root = std::path::Path::new(coquille_config::login::LOGIN_DIR);
-        match coquille_config::login::write_appearance(root, &user.to_string_lossy(), &text) {
+        match coquille_config::login::write_appearance(root, &user, &text) {
             Ok(true) => info!("appearance left to the login screen"),
             Ok(false) => {}
             Err(error) => warn!(%error, "cannot leave the appearance to the login screen"),

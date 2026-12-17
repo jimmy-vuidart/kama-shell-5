@@ -12,7 +12,9 @@ mod store;
 mod transport;
 mod vault;
 
-use std::path::PathBuf;
+use std::fs::{File, OpenOptions, TryLockError};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use clap::Parser;
@@ -41,9 +43,40 @@ struct Cli {
 
 fn default_state_dir() -> Option<PathBuf> {
     let base = std::env::var_os("XDG_STATE_HOME")
+        .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/state")))?;
+        .filter(|p| p.is_absolute())
+        .or_else(|| {
+            Some(
+                std::env::var_os("HOME")
+                    .filter(|v| !v.is_empty())
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_absolute())?
+                    .join(".local/state"),
+            )
+        })?;
     Some(base.join("coquille"))
+}
+
+fn acquire_instance_lock(directory: &Path) -> anyhow::Result<File> {
+    vault::create_private_dir(directory)?;
+    let lock_path = directory.join("keyring.lock");
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(&lock_path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(TryLockError::WouldBlock) => {
+            anyhow::bail!(
+                "another coquille-keyring instance already owns {}",
+                directory.display()
+            )
+        }
+        Err(TryLockError::Error(error)) => Err(error.into()),
+    }
 }
 
 fn main() -> anyhow::Result<()> {
@@ -60,6 +93,8 @@ fn main() -> anyhow::Result<()> {
         .state_dir
         .or_else(default_state_dir)
         .ok_or_else(|| anyhow::anyhow!("no directory for the keyring: HOME is not set"))?;
+    // Prevent two coquille-keyring instances from racing on `keyring.bin` or `keyring.key`.
+    let _instance_lock = acquire_instance_lock(&directory)?;
     let source = match cli.key_file {
         Some(file) => KeySource::File(file),
         None => KeySource::Sealed,

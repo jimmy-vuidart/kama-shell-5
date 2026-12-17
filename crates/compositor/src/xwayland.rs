@@ -199,10 +199,10 @@ impl State {
         let scale = self.x11_scale;
         self.client_compositor_state(&client)
             .set_client_scale(scale.get());
-        if scale > Scale::ONE {
-            if let Some(number) = self.xdisplay {
-                tell_x11_resolution(display_name(number), scale);
-            }
+        if scale > Scale::ONE
+            && let Some(number) = self.xdisplay
+        {
+            tell_x11_resolution(display_name(number), scale);
         }
         let started = X11Wm::start_wm(
             self.loop_handle.clone(),
@@ -388,10 +388,10 @@ impl XwmHandler for State {
 
     fn unmapped_window(&mut self, _xwm: XwmId, window: X11Surface) {
         self.forget_x11(&window);
-        if !window.is_override_redirect() {
-            if let Err(error) = window.set_mapped(false) {
-                debug!(%error, "cannot hide an X11 window");
-            }
+        if !window.is_override_redirect()
+            && let Err(error) = window.set_mapped(false)
+        {
+            debug!(%error, "cannot hide an X11 window");
         }
     }
 

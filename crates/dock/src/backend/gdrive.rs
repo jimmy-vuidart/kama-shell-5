@@ -265,6 +265,8 @@ fn build_agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_global(Some(RC_TIMEOUT))
         .http_status_as_error(false)
+        .max_redirects(0)
+        .proxy(None)
         .build()
         .into()
 }
@@ -368,6 +370,15 @@ fn fetch_rc_snapshot(agent: &ureq::Agent, base_url: &str) -> Option<RcSnapshot> 
 
 #[cfg(target_os = "linux")]
 fn count_dirty_vfs_meta(cache_dir: Option<PathBuf>, remote: &str) -> u64 {
+    if remote.is_empty()
+        || remote.starts_with('/')
+        || remote.contains('/')
+        || remote.contains('\\')
+        || remote.contains('\0')
+        || remote.contains("..")
+    {
+        return 0;
+    }
     let base = cache_dir.or_else(default_rclone_cache_dir);
     let Some(base) = base else {
         return 0;

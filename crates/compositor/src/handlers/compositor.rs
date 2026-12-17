@@ -107,12 +107,11 @@ impl CompositorHandler for State {
         self.commit_lock_surface(surface);
 
         self.popups.commit(surface);
-        if let Some(PopupKind::Xdg(popup)) = self.popups.find_popup(surface) {
-            if !popup.is_initial_configure_sent() {
-                if let Err(error) = popup.send_configure() {
-                    warn!(%error, "cannot configure a popup");
-                }
-            }
+        if let Some(PopupKind::Xdg(popup)) = self.popups.find_popup(surface)
+            && !popup.is_initial_configure_sent()
+            && let Err(error) = popup.send_configure()
+        {
+            warn!(%error, "cannot configure a popup");
         }
 
         self.queue_redraw_for(surface);
@@ -137,14 +136,14 @@ impl State {
             root = parent;
         }
         // The pointer's own image.
-        if let CursorImageStatus::Surface(cursor) = &self.cursor_status {
-            if *cursor == root {
-                match self.pointer_screen() {
-                    Some(screen) => self.queue_redraw_on(screen.id),
-                    None => self.queue_redraw(),
-                }
-                return;
+        if let CursorImageStatus::Surface(cursor) = &self.cursor_status
+            && *cursor == root
+        {
+            match self.pointer_screen() {
+                Some(screen) => self.queue_redraw_on(screen.id),
+                None => self.queue_redraw(),
             }
+            return;
         }
         // While locked, only lock surfaces (and the cursor above) are visible;
         // hidden desktop windows and panels do not trigger redraws.

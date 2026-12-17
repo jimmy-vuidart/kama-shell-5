@@ -1,8 +1,11 @@
 //! Changing one setting of the file without touching the rest of it.
 
+use std::fs::{File, OpenOptions};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use toml_edit::{DocumentMut, Item, Table, Value};
+use toml_edit::{DocumentMut, Item, Key, Table, Value};
 
 /// Where the configuration is, unless a path is given.
 pub fn default_path() -> Option<PathBuf> {
@@ -124,7 +127,8 @@ fn switched_on(text: &str, path: &[&str], new: &Value) -> Option<String> {
         }
     }
     let (index, suggested_title) = found?;
-    lines[index] = format!("{key} = {}", new.to_string().trim());
+    let formatted_key = Key::new(*key);
+    lines[index] = format!("{formatted_key} = {}", new.to_string().trim());
     if let Some(index) = suggested_title {
         lines[index] = suggestion(&lines[index])?.to_owned();
     }
@@ -141,7 +145,8 @@ fn means_the_same(one: &str, other: &str) -> bool {
     let meaning = |text: &str| {
         let document = text.parse::<DocumentMut>().ok()?;
         let mut settings = Vec::new();
-        flatten(document.as_item(), String::new(), &mut settings);
+        let mut path = Vec::new();
+        flatten(document.as_item(), &mut path, &mut settings);
         settings.sort();
         Some(settings)
     };
@@ -149,47 +154,173 @@ fn means_the_same(one: &str, other: &str) -> bool {
     one.is_some() && one == other
 }
 
-/// Every setting under `item`, with its full name and its value as written.
-fn flatten(item: &Item, name: String, settings: &mut Vec<(String, String)>) {
+/// Every setting under `item`, with its path segments and its value as written.
+fn flatten(item: &Item, path: &mut Vec<String>, settings: &mut Vec<(Vec<String>, String)>) {
     match item {
         Item::Table(table) => {
             for (key, inside) in table.iter() {
-                flatten(inside, format!("{name}.{key}"), settings);
+                path.push(key.to_owned());
+                flatten(inside, path, settings);
+                path.pop();
             }
         }
         Item::ArrayOfTables(tables) => {
             for (index, table) in tables.iter().enumerate() {
+                path.push(format!("#{index}"));
                 for (key, inside) in table.iter() {
-                    flatten(inside, format!("{name}.{index}.{key}"), settings);
+                    path.push(key.to_owned());
+                    flatten(inside, path, settings);
+                    path.pop();
                 }
+                path.pop();
             }
         }
         Item::Value(value) => {
             let mut value = value.clone();
             value.decor_mut().clear();
-            settings.push((name, value.to_string()));
+            settings.push((path.clone(), value.to_string()));
         }
         Item::None => {}
     }
 }
 
+/// Counter keeping sibling temporary file names unique across concurrent writes.
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Resolves a symlink target when `follow_symlink` is true (including a broken
+/// symlink), so dotfiles linked from another directory stay linked.
+fn resolve_target(path: &Path, follow_symlink: bool) -> io::Result<PathBuf> {
+    if !follow_symlink {
+        return Ok(path.to_path_buf());
+    }
+    let mut current = path.to_path_buf();
+    for _ in 0..16 {
+        match std::fs::symlink_metadata(&current) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                let link = std::fs::read_link(&current)?;
+                current = if link.is_absolute() {
+                    link
+                } else {
+                    current.parent().unwrap_or_else(|| Path::new("")).join(link)
+                };
+            }
+            Ok(_) => return Ok(current),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(current),
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "too many levels of symbolic links",
+    ))
+}
+
+/// Creates a parent directory when `path` is not a bare file name.
+fn ensure_parent(path: &Path) -> io::Result<&Path> {
+    let parent = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if parent != Path::new(".") {
+        std::fs::create_dir_all(parent)?;
+    }
+    Ok(parent)
+}
+
+/// Opens and exclusively locks a sibling `.lock` file next to `target`.
+fn lock_sibling(target: &Path, mode: u32) -> io::Result<File> {
+    ensure_parent(target)?;
+    let mut lock_name = target.as_os_str().to_owned();
+    lock_name.push(".lock");
+    let lock_path = PathBuf::from(lock_name);
+    let mut options = OpenOptions::new();
+    options.create(true).truncate(false).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(mode);
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+    let file = options.open(&lock_path)?;
+    file.lock()?;
+    Ok(file)
+}
+
+/// Atomically writes `bytes` to `path` via a unique sibling temporary file,
+/// applying Unix permissions `mode` before renaming and syncing file contents
+/// and the parent directory.
+pub fn write_atomic(path: &Path, bytes: &[u8], mode: u32, follow_symlink: bool) -> io::Result<()> {
+    let target = resolve_target(path, follow_symlink)?;
+    let parent = ensure_parent(&target)?;
+    let base_name = target
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("file");
+    let pid = std::process::id();
+
+    let (temporary, mut file) = loop {
+        let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let candidate = parent.join(format!(".{base_name}.{pid}.{seq}.tmp"));
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(mode);
+        }
+        match options.open(&candidate) {
+            Ok(file) => break (candidate, file),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    };
+
+    let write_result = (|| -> io::Result<()> {
+        file.write_all(bytes)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            // Apply explicitly so the process umask never widens or alters `mode`.
+            file.set_permissions(std::fs::Permissions::from_mode(mode))?;
+        }
+        #[cfg(not(unix))]
+        let _ = mode;
+        file.sync_all()?;
+        Ok(())
+    })();
+    drop(file);
+    if let Err(error) = write_result {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error);
+    }
+    if let Err(error) = std::fs::rename(&temporary, &target) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error);
+    }
+    if let Ok(dir) = File::open(parent) {
+        let _ = dir.sync_all();
+    }
+    Ok(())
+}
+
 /// Rewrites the file through `change`, which gets its text and returns the
-/// new one. A file that cannot be read as TOML is not touched.
-pub fn update(path: &Path, change: impl Fn(&str) -> Option<String>) -> std::io::Result<()> {
-    let text = std::fs::read_to_string(path).unwrap_or_default();
+/// new one. A file that cannot be read or is not valid TOML is not touched.
+pub fn update(path: &Path, change: impl Fn(&str) -> Option<String>) -> io::Result<()> {
+    let target = resolve_target(path, true)?;
+    let _guard = lock_sibling(&target, 0o600)?;
+    let text = match std::fs::read_to_string(&target) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(error),
+    };
     let Some(changed) = change(&text) else {
-        return Err(std::io::Error::other("the configuration is not valid TOML"));
+        return Err(io::Error::other("the configuration is not valid TOML"));
     };
     if changed == text {
         return Ok(());
     }
-    if let Some(directory) = path.parent() {
-        std::fs::create_dir_all(directory)?;
-    }
-    // Written next to the file, then moved over it: never half a file.
-    let temporary = path.with_extension("toml.tmp");
-    std::fs::write(&temporary, changed)?;
-    std::fs::rename(&temporary, path)
+    write_atomic(&target, changed.as_bytes(), 0o600, false)
 }
 
 #[cfg(test)]
@@ -377,6 +508,34 @@ favorites = ["firefox", "discord"]
         std::fs::write(&path, "theme = \n").unwrap();
         assert!(update(&path, |text| with_value(text, &["theme"], "light".into())).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "theme = \n");
+
+        // Invalid UTF-8 (a non-NotFound read error) is never treated as empty.
+        let raw = [0xff_u8, 0xfe, b'\n'];
+        std::fs::write(&path, raw).unwrap();
+        assert!(update(&path, |text| with_value(text, &["theme"], "light".into())).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), raw);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(&path, "theme = \"dark\"\n").unwrap();
+            let link = directory.join("linked.toml");
+            std::os::unix::fs::symlink(&path, &link).unwrap();
+            update(&link, |text| with_value(text, &["theme"], "gold".into())).unwrap();
+            assert!(
+                std::fs::symlink_metadata(&link)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
+            );
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                "theme = \"gold\"\n"
+            );
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+
         let _ = std::fs::remove_dir_all(directory);
     }
 }

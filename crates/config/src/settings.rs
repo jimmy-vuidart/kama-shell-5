@@ -3,6 +3,7 @@
 //! back.
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use coquille_ipc::ThemeName;
 use coquille_model::{OutputRole, Scale};
@@ -196,7 +197,7 @@ impl WallpaperDefinition {
 }
 
 /// What the file says. `None` is a setting left to its default.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 pub struct Settings {
     pub theme: Option<ThemeName>,
     /// `#rrggbb`.
@@ -242,6 +243,64 @@ pub struct Settings {
     pub tasks_token: Option<String>,
     /// API token for Kama-Foundry project tickets (`[spatial] foundry_token`).
     pub foundry_token: Option<String>,
+}
+
+fn redacted(secret: &Option<String>) -> &'static str {
+    if secret.is_some() {
+        "Some(\"[redacted]\")"
+    } else {
+        "None"
+    }
+}
+
+impl fmt::Debug for Settings {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Settings")
+            .field("theme", &self.theme)
+            .field("accent", &self.accent)
+            .field("font", &self.font)
+            .field("terminal", &self.terminal)
+            .field("xwayland", &self.xwayland)
+            .field("outputs", &self.outputs)
+            .field("keyboard_layout", &self.keyboard_layout)
+            .field("keyboard_variant", &self.keyboard_variant)
+            .field("direct_scanout", &self.direct_scanout)
+            .field("vrr", &self.vrr)
+            .field("idle_screen_off_secs", &self.idle_screen_off_secs)
+            .field("idle_wake_on_motion", &self.idle_wake_on_motion)
+            .field("animations", &self.animations)
+            .field("docks", &self.docks)
+            .field("scales", &self.scales)
+            .field("dock_icon_size", &self.dock_icon_size)
+            .field("mouse_accel_speed", &self.mouse_accel_speed)
+            .field("mouse_accel_profile", &self.mouse_accel_profile)
+            .field("mouse_natural_scroll", &self.mouse_natural_scroll)
+            .field("mouse_left_handed", &self.mouse_left_handed)
+            .field("touchpad_tap", &self.touchpad_tap)
+            .field("touchpad_tap_drag", &self.touchpad_tap_drag)
+            .field(
+                "touchpad_disable_while_typing",
+                &self.touchpad_disable_while_typing,
+            )
+            .field("touchpad_natural_scroll", &self.touchpad_natural_scroll)
+            .field("touchpad_accel_speed", &self.touchpad_accel_speed)
+            .field("touchpad_click", &self.touchpad_click)
+            .field("wallpaper_path", &self.wallpaper_path)
+            .field("wallpapers", &self.wallpapers)
+            .field("wallpaper_mode", &self.wallpaper_mode)
+            .field("wallpaper_definition", &self.wallpaper_definition)
+            .field("audio_hidden", &self.audio_hidden)
+            .field("audio_nicks", &self.audio_nicks)
+            .field(
+                "tasks_token",
+                &format_args!("{}", redacted(&self.tasks_token)),
+            )
+            .field(
+                "foundry_token",
+                &format_args!("{}", redacted(&self.foundry_token)),
+            )
+            .finish()
+    }
 }
 
 impl Settings {
@@ -478,7 +537,7 @@ pub(crate) fn is_color(text: &str) -> bool {
 }
 
 /// Something the user changed on the settings screen.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum Change {
     Theme(ThemeName),
     /// `None` goes back to the accent of the theme.
@@ -529,6 +588,63 @@ pub enum Change {
     },
     TasksToken(Option<String>),
     FoundryToken(Option<String>),
+}
+
+impl fmt::Debug for Change {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Theme(v) => f.debug_tuple("Theme").field(v).finish(),
+            Self::Accent(v) => f.debug_tuple("Accent").field(v).finish(),
+            Self::Font(v) => f.debug_tuple("Font").field(v).finish(),
+            Self::Terminal(v) => f.debug_tuple("Terminal").field(v).finish(),
+            Self::Xwayland(v) => f.debug_tuple("Xwayland").field(v).finish(),
+            Self::Outputs(v) => f.debug_tuple("Outputs").field(v).finish(),
+            Self::Keyboard { layout, variant } => f
+                .debug_struct("Keyboard")
+                .field("layout", layout)
+                .field("variant", variant)
+                .finish(),
+            Self::DirectScanout(v) => f.debug_tuple("DirectScanout").field(v).finish(),
+            Self::Vrr(v) => f.debug_tuple("Vrr").field(v).finish(),
+            Self::IdleScreenOff(v) => f.debug_tuple("IdleScreenOff").field(v).finish(),
+            Self::IdleWakeOnMotion(v) => f.debug_tuple("IdleWakeOnMotion").field(v).finish(),
+            Self::Animations(v) => f.debug_tuple("Animations").field(v).finish(),
+            Self::Dock(r, p) => f.debug_tuple("Dock").field(r).field(p).finish(),
+            Self::Scale(r, s) => f.debug_tuple("Scale").field(r).field(s).finish(),
+            Self::DockIconSize(v) => f.debug_tuple("DockIconSize").field(v).finish(),
+            Self::MouseAccelSpeed(v) => f.debug_tuple("MouseAccelSpeed").field(v).finish(),
+            Self::MouseAccelProfile(v) => f.debug_tuple("MouseAccelProfile").field(v).finish(),
+            Self::MouseNaturalScroll(v) => f.debug_tuple("MouseNaturalScroll").field(v).finish(),
+            Self::MouseLeftHanded(v) => f.debug_tuple("MouseLeftHanded").field(v).finish(),
+            Self::TouchpadTap(v) => f.debug_tuple("TouchpadTap").field(v).finish(),
+            Self::TouchpadTapDrag(v) => f.debug_tuple("TouchpadTapDrag").field(v).finish(),
+            Self::TouchpadDisableWhileTyping(v) => f
+                .debug_tuple("TouchpadDisableWhileTyping")
+                .field(v)
+                .finish(),
+            Self::TouchpadNaturalScroll(v) => {
+                f.debug_tuple("TouchpadNaturalScroll").field(v).finish()
+            }
+            Self::TouchpadAccelSpeed(v) => f.debug_tuple("TouchpadAccelSpeed").field(v).finish(),
+            Self::TouchpadClick(v) => f.debug_tuple("TouchpadClick").field(v).finish(),
+            Self::WallpaperPath(v) => f.debug_tuple("WallpaperPath").field(v).finish(),
+            Self::Wallpaper(r, p) => f.debug_tuple("Wallpaper").field(r).field(p).finish(),
+            Self::WallpaperMode(v) => f.debug_tuple("WallpaperMode").field(v).finish(),
+            Self::WallpaperDefinition(v) => f.debug_tuple("WallpaperDefinition").field(v).finish(),
+            Self::AudioNick { device, nick } => f
+                .debug_struct("AudioNick")
+                .field("device", device)
+                .field("nick", nick)
+                .finish(),
+            Self::AudioVisibility { device, visible } => f
+                .debug_struct("AudioVisibility")
+                .field("device", device)
+                .field("visible", visible)
+                .finish(),
+            Self::TasksToken(v) => write!(f, "TasksToken({})", redacted(v)),
+            Self::FoundryToken(v) => write!(f, "FoundryToken({})", redacted(v)),
+        }
+    }
 }
 
 /// The file with a change made. `None` when the file is not valid TOML: it
@@ -1087,6 +1203,20 @@ mod tests {
         let settings = Settings::parse(&changed);
         assert_eq!(settings.dock_icon_size, Some(28));
         assert_eq!(settings.dock_icon_size(), 28);
+    }
+
+    #[test]
+    fn tokens_are_redacted_from_debug() {
+        let parsed = Settings::parse(
+            "[spatial]\ntasks_token = \"secret_a\"\nfoundry_token = \"secret_b\"\n",
+        );
+        let dbg = format!("{parsed:?}");
+        assert!(!dbg.contains("secret_a"));
+        assert!(!dbg.contains("secret_b"));
+        assert!(!format!("{:?}", Change::TasksToken(Some("secret_a".into()))).contains("secret_a"));
+        assert!(
+            !format!("{:?}", Change::FoundryToken(Some("secret_b".into()))).contains("secret_b")
+        );
     }
 
     #[test]

@@ -131,7 +131,7 @@ fn main() -> iced::Result {
     let result = application.run();
     // If closed via window button without explicit confirmation, write a cancelled response.
     if let Some(res_path) = response_fallback
-        && !res_path.exists()
+        && !res_path.metadata().is_ok_and(|meta| meta.len() > 0)
         && let Ok(json) = serde_json::to_string(&PickerResponse::cancelled())
     {
         let _ = std::fs::write(res_path, json);

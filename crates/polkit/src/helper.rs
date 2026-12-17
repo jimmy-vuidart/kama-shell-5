@@ -122,6 +122,16 @@ impl Conversation {
     }
 }
 
+fn reject_line_breaks(value: &str) -> io::Result<()> {
+    if value.bytes().any(|b| matches!(b, b'\n' | b'\r' | b'\0')) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "control byte in polkit helper protocol field",
+        ));
+    }
+    Ok(())
+}
+
 /// A real conversation. `true` once it said `SUCCESS` or `FAILURE`.
 async fn converse(
     user: &str,
@@ -130,6 +140,8 @@ async fn converse(
     said: &UnboundedSender<(u64, Said)>,
     answers: UnboundedReceiver<Password>,
 ) -> io::Result<bool> {
+    reject_line_breaks(user)?;
+    reject_line_breaks(cookie)?;
     if Path::new(SOCKET).exists() {
         let stream = UnixStream::connect(SOCKET).await?;
         debug!(
@@ -141,6 +153,7 @@ async fn converse(
         talk(cookie, attempt, said, answers, reader, writer).await
     } else {
         let mut child = Command::new(SETUID)
+            .arg("--")
             .arg(user)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -184,6 +197,7 @@ async fn talk(
                 }
             }
             Some(password) = answers.recv() => {
+                reject_line_breaks(password.as_str())?;
                 let mut answer = Zeroizing::new(Vec::with_capacity(password.as_str().len() + 1));
                 answer.extend_from_slice(password.as_str().as_bytes());
                 answer.push(b'\n');

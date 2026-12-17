@@ -20,7 +20,9 @@ use crate::helper::{Conversation, Password, Said};
 pub enum Update {
     /// What the user does goes through this.
     Ready(UnboundedSender<Action>),
-    Show(Dialog),
+    /// The dialog to display, tagged with a monotonic request generation so
+    /// delayed UI actions from a previous request are discarded.
+    Show(u64, Dialog),
     Hide,
     /// The agent cannot work (no polkit, another agent in the session), or
     /// the trial request ended: the program stops.
@@ -30,9 +32,9 @@ pub enum Update {
 /// What the user does in the dialog.
 #[derive(Debug, Clone)]
 pub enum Action {
-    Answer(Password),
-    Choose(usize),
-    Dismiss,
+    Answer { generation: u64, password: Password },
+    Choose { generation: u64, user: usize },
+    Dismiss { generation: u64 },
 }
 
 /// How the agent works.
@@ -75,6 +77,8 @@ fn run(mode: Mode) -> impl Stream<Item = Update> {
         let mut conversation: Option<Conversation> = None;
         let mut typed: Option<Password> = None;
         let mut shown: Option<Dialog> = None;
+        let mut shown_cookie: Option<String> = None;
+        let mut generation: u64 = 0;
         loop {
             let effects = tokio::select! {
                 Some(message) = from_bus.recv() => match message {
@@ -88,14 +92,25 @@ fn run(mode: Mode) -> impl Stream<Item = Update> {
                     Said::Line(line) => agent.helper(attempt, line),
                     Said::Gone => agent.helper_gone(attempt),
                 },
-                Some(action) = done.recv() => match action {
-                    Action::Answer(password) => {
-                        typed = Some(password);
-                        agent.answer()
+                Some(action) = done.recv() => {
+                    let action_gen = match &action {
+                        Action::Answer { generation, .. }
+                        | Action::Choose { generation, .. }
+                        | Action::Dismiss { generation } => *generation,
+                    };
+                    if shown.is_none() || action_gen != generation {
+                        Vec::new()
+                    } else {
+                        match action {
+                            Action::Answer { password, .. } => {
+                                typed = Some(password);
+                                agent.answer()
+                            }
+                            Action::Choose { user, .. } => agent.choose(user),
+                            Action::Dismiss { .. } => agent.dismiss(),
+                        }
                     }
-                    Action::Choose(user) => agent.choose(user),
-                    Action::Dismiss => agent.dismiss(),
-                },
+                }
                 ended = &mut bus, if on_bus => {
                     match ended {
                         Ok(Ok(())) => error!("the system bus hung up"),
@@ -140,13 +155,19 @@ fn run(mode: Mode) -> impl Stream<Item = Update> {
             }
 
             let now = agent.dialog();
+            let now_cookie = agent.shown_cookie().map(str::to_owned);
+            if now_cookie != shown_cookie {
+                generation = generation.wrapping_add(1);
+                shown_cookie = now_cookie;
+                typed = None;
+            }
             if now.is_none() {
                 // Nothing is asked any more: what was typed goes.
                 typed = None;
             }
             if now != shown {
                 let update = match &now {
-                    Some(dialog) => Update::Show(dialog.clone()),
+                    Some(dialog) => Update::Show(generation, dialog.clone()),
                     None => Update::Hide,
                 };
                 let _ = output.send(update).await;

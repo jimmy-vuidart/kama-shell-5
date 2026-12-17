@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroize;
 
 pub type Attributes = BTreeMap<String, String>;
 
@@ -33,6 +34,12 @@ pub struct Item {
     pub content_type: String,
     pub created: u64,
     pub modified: u64,
+}
+
+impl Drop for Item {
+    fn drop(&mut self) {
+        self.secret.zeroize();
+    }
 }
 
 /// Never shows the secret, so that it cannot reach a log by accident.

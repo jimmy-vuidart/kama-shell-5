@@ -85,10 +85,10 @@ impl ShapeCache {
         scale: f64,
         alpha: f32,
     ) -> PixelShaderElement {
-        if let Some((cached, element)) = &self.0 {
-            if *cached == (shape, scale, alpha) {
-                return element.clone();
-            }
+        if let Some((cached, element)) = &self.0
+            && *cached == (shape, scale, alpha)
+        {
+            return element.clone();
         }
         let element = shape_element(program, shape, scale, alpha);
         self.0 = Some(((shape, scale, alpha), element.clone()));
@@ -938,18 +938,19 @@ fn panel_elements(
         }
         // The panels of the shell come in once they have something to show.
         let mut state = is_coquille.then(|| motion.motions.entry(surface.clone()).or_default());
-        if let Some(state) = state.as_deref_mut() {
-            if !state.seen && !place.is_empty() {
-                state.seen = true;
-                state.entry = motion
-                    .pace
-                    .tween(now, PANEL, Curve::Settle)
-                    .filter(|_| panel.arrival != Arrival::Own)
-                    .map(|tween| Entry {
-                        tween,
-                        slide: panel.arrival.offset(place),
-                    });
-            }
+        if let Some(state) = state.as_deref_mut()
+            && !state.seen
+            && !place.is_empty()
+        {
+            state.seen = true;
+            state.entry = motion
+                .pace
+                .tween(now, PANEL, Curve::Settle)
+                .filter(|_| panel.arrival != Arrival::Own)
+                .map(|tween| Entry {
+                    tween,
+                    slide: panel.arrival.offset(place),
+                });
         }
         let look = state
             .as_deref()

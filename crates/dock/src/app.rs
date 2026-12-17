@@ -667,10 +667,10 @@ impl Dock {
     /// Finds an entry for a context menu: on the bar it opened from, else
     /// made up for an application of the grid of a launcher.
     fn entry_for_menu(&self, parent: window::Id, key: &str) -> Option<Entry> {
-        if let Some(bar) = self.bar(parent) {
-            if let Some(entry) = bar.entries.iter().find(|entry| entry.identity.key == key) {
-                return Some(entry.clone());
-            }
+        if let Some(bar) = self.bar(parent)
+            && let Some(entry) = bar.entries.iter().find(|entry| entry.identity.key == key)
+        {
+            return Some(entry.clone());
         }
         let identity = self.identify(key);
         let windows: Vec<_> = self
@@ -754,10 +754,10 @@ impl Dock {
             bar.hover_entry = None;
             bar.hover_tray = None;
         }
-        if let Some(drag) = self.drag.take() {
-            if drag.moved {
-                self.save_favorites();
-            }
+        if let Some(drag) = self.drag.take()
+            && drag.moved
+        {
+            self.save_favorites();
         }
     }
 
@@ -1003,20 +1003,20 @@ impl Dock {
 
     fn toggle_popover(&mut self, screen: OutputRole, kind: PopoverKind) -> Task<Message> {
         let close_menus = self.close_menu().chain(self.close_tray_menu());
-        if let Some(popover) = &mut self.popover {
-            if popover.screen == screen {
-                if popover.kind == kind {
-                    return close_menus.chain(self.close_popover());
-                }
-                popover.kind = kind;
-                popover.mixer = false;
-                popover.confirm = None;
-                popover.screenshot_prompt = false;
-                popover.note = None;
-                popover.month = crate::model::calendar::month_start(self.now.date_naive());
-                self.request(Request::Levels(false));
-                return close_menus.chain(self.sync_toasts());
+        if let Some(popover) = &mut self.popover
+            && popover.screen == screen
+        {
+            if popover.kind == kind {
+                return close_menus.chain(self.close_popover());
             }
+            popover.kind = kind;
+            popover.mixer = false;
+            popover.confirm = None;
+            popover.screenshot_prompt = false;
+            popover.note = None;
+            popover.month = crate::model::calendar::month_start(self.now.date_naive());
+            self.request(Request::Levels(false));
+            return close_menus.chain(self.sync_toasts());
         }
         let close_prev = self.close_popover();
         let side = self.bar_on(screen).map_or(Side::Left, |bar| bar.side);
@@ -2008,14 +2008,14 @@ impl Dock {
             });
         }
         for (&(namespace, screen), shapes) in &glass {
-            if self.glass_told.get(&(namespace, screen)) != Some(shapes) {
-                if let Some(link) = &self.link {
-                    let _ = link.send(Command::SetGlass {
-                        namespace: namespace.to_owned(),
-                        screen,
-                        shapes: shapes.clone(),
-                    });
-                }
+            if self.glass_told.get(&(namespace, screen)) != Some(shapes)
+                && let Some(link) = &self.link
+            {
+                let _ = link.send(Command::SetGlass {
+                    namespace: namespace.to_owned(),
+                    screen,
+                    shapes: shapes.clone(),
+                });
             }
         }
         self.glass_told = glass;
@@ -2100,10 +2100,8 @@ impl Dock {
                     return self.input_region(bar).chain(pending_open);
                 }
                 let launcher = self.launcher.as_ref().is_some_and(|open| open.id == id);
-                if launcher {
-                    if let Some(open) = self.launcher.take() {
-                        self.forget_launcher_pointer(open.screen);
-                    }
+                if launcher && let Some(open) = self.launcher.take() {
+                    self.forget_launcher_pointer(open.screen);
                 }
                 let popover = self
                     .popover
@@ -2132,13 +2130,14 @@ impl Dock {
                 };
                 bar.hover_entry = index;
                 let pinned = bar.pinned();
-                if let (Some(drag), Some(to)) = (self.drag.as_mut(), index) {
-                    if to < pinned && to != drag.at {
-                        bar::reorder(&mut self.config.favorites, drag.at, to);
-                        drag.at = to;
-                        drag.moved = true;
-                        self.rebuild_entries();
-                    }
+                if let (Some(drag), Some(to)) = (self.drag.as_mut(), index)
+                    && to < pinned
+                    && to != drag.at
+                {
+                    bar::reorder(&mut self.config.favorites, drag.at, to);
+                    drag.at = to;
+                    drag.moved = true;
+                    self.rebuild_entries();
                 }
                 Task::none()
             }
@@ -2962,11 +2961,10 @@ impl Dock {
                     .windows
                     .iter()
                     .find(|w| w.active && !w.minimized)
+                    && Some(focused.id) != prev_focused
                 {
-                    if Some(focused.id) != prev_focused {
-                        let names = self.identify(&focused.app).names;
-                        self.notify.mark_app_read(&names);
-                    }
+                    let names = self.identify(&focused.app).names;
+                    self.notify.mark_app_read(&names);
                 }
                 // The screens are known: each gets its bar.
                 let stale = self.drop_stale_bars();
@@ -3198,10 +3196,10 @@ impl Dock {
                 return ui::menu::view(self, entry);
             }
         }
-        if let Some((_, _, address)) = self.tray_menu.as_ref().filter(|(menu, ..)| *menu == id) {
-            if let Some(item) = self.tray.iter().find(|item| item.address == *address) {
-                return ui::tray_menu::view(self, item);
-            }
+        if let Some((_, _, address)) = self.tray_menu.as_ref().filter(|(menu, ..)| *menu == id)
+            && let Some(item) = self.tray.iter().find(|item| item.address == *address)
+        {
+            return ui::tray_menu::view(self, item);
         }
         if let Some(popover) = self.popover.as_ref().filter(|popover| popover.id == id) {
             return ui::popover::view(self, popover, palette);

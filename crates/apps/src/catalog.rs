@@ -47,11 +47,11 @@ pub fn parse_entry(id: &str, text: &str, languages: &[String]) -> Option<App> {
             .and_then(|line| line.strip_suffix(']'))
         {
             group = Some(name);
-        } else if let Some(group) = group.filter(|_| !line.starts_with('#')) {
-            if let Some((key, value)) = line.split_once('=') {
-                let fields = groups.entry(group).or_default();
-                fields.entry(key.trim()).or_insert_with(|| value.trim());
-            }
+        } else if let Some(group) = group.filter(|_| !line.starts_with('#'))
+            && let Some((key, value)) = line.split_once('=')
+        {
+            let fields = groups.entry(group).or_default();
+            fields.entry(key.trim()).or_insert_with(|| value.trim());
         }
     }
     let entry = groups.get("Desktop Entry")?;

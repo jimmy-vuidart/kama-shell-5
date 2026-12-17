@@ -97,7 +97,8 @@ impl IdleTracker {
         if self.asleep || self.inhibited {
             return None;
         }
-        self.timeout.map(|timeout| self.last_activity + timeout)
+        self.timeout
+            .and_then(|timeout| self.last_activity.checked_add(timeout))
     }
 
     /// Records a user input event at `now`.

@@ -49,7 +49,7 @@ pub enum Power {
 }
 
 #[to_layer_message(multi)]
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub enum Message {
     Service(Update),
     Window(window::Id, window::Event),
@@ -60,6 +60,23 @@ pub enum Message {
     ToggleSessions,
     Choose(usize),
     Power(Power),
+}
+
+impl std::fmt::Debug for Message {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Service(update) => f.debug_tuple("Service").field(update).finish(),
+            Self::Window(id, event) => f.debug_tuple("Window").field(id).field(event).finish(),
+            Self::Key(_) => f.write_str("Key(\"[redacted]\")"),
+            Self::Tick => f.write_str("Tick"),
+            Self::Typed(_) => f.write_str("Typed(\"[redacted]\")"),
+            Self::Submit => f.write_str("Submit"),
+            Self::ToggleSessions => f.write_str("ToggleSessions"),
+            Self::Choose(index) => f.debug_tuple("Choose").field(index).finish(),
+            Self::Power(power) => f.debug_tuple("Power").field(power).finish(),
+            _ => f.write_str("LayerShell(..)"),
+        }
+    }
 }
 
 pub struct Login {

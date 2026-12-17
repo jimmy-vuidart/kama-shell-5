@@ -61,6 +61,14 @@ impl Backend {
         }
     }
 
+    /// Resets per-output lock presentation tracking after unlocking.
+    pub fn clear_lock_frames(&mut self) {
+        match self {
+            Self::Winit(winit) => winit.locked_frame_shown = false,
+            Self::Udev(udev) => udev.clear_lock_frames(),
+        }
+    }
+
     /// Powers every connected output off (`false`, DPMS off) or back on
     /// (`true`, DPMS on). Nested mode has no physical displays to switch.
     pub fn set_outputs_power(&mut self, on: bool) {

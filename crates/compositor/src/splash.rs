@@ -224,10 +224,10 @@ impl Scallop {
                 .last()
                 .map_or(0.0, |last| last.along + (x - last.x).hypot(y - last.y));
             outline.push(OutlinePoint { x, y, along });
-            if let (Some(last), Some(lobe)) = (last_lobe, lobe) {
-                if last != lobe {
-                    cusps.push((x, y, angle));
-                }
+            if let (Some(last), Some(lobe)) = (last_lobe, lobe)
+                && last != lobe
+            {
+                cusps.push((x, y, angle));
             }
             if lobe.is_some() {
                 last_lobe = lobe;

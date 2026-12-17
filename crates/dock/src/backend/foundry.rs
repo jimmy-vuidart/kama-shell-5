@@ -97,19 +97,28 @@ fn get_json(agent: &ureq::Agent, url: &str, token: &str) -> Result<String, Found
         .map_err(|error| FoundryError::Failed(error.to_string()))
 }
 
+fn agent() -> &'static ureq::Agent {
+    static AGENT: std::sync::LazyLock<ureq::Agent> = std::sync::LazyLock::new(|| {
+        ureq::Agent::config_builder()
+            .timeout_global(Some(REQUEST_TIMEOUT))
+            .http_status_as_error(false)
+            .https_only(true)
+            .max_redirects(0)
+            .build()
+            .into()
+    });
+    &AGENT
+}
+
 /// Fetches active tickets (and project display names) from Kama-Foundry using
 /// `token` as a Bearer token.
 pub fn fetch(token: &str) -> Result<Vec<ProjectTask>, FoundryError> {
-    let config = ureq::Agent::config_builder()
-        .timeout_global(Some(REQUEST_TIMEOUT))
-        .http_status_as_error(false)
-        .build();
-    let agent: ureq::Agent = config.into();
+    let agent = agent();
 
     let tickets_url = format!("{API_BASE}/tickets?status={ACTIVE_STATUSES}&limit={TICKETS_LIMIT}");
-    let tickets_json = get_json(&agent, &tickets_url, token)?;
+    let tickets_json = get_json(agent, &tickets_url, token)?;
 
-    let project_names = get_json(&agent, &format!("{API_BASE}/projects"), token)
+    let project_names = get_json(agent, &format!("{API_BASE}/projects"), token)
         .ok()
         .and_then(|json| parse_projects(&json).ok())
         .unwrap_or_default();

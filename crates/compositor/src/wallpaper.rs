@@ -153,10 +153,10 @@ pub fn resolve_wallpaper_path(
 
 /// Expands leading `~` to the user's home directory.
 fn expand_path(path_str: &str) -> PathBuf {
-    if let Some(stripped) = path_str.strip_prefix("~/") {
-        if let Some(home) = std::env::var_os("HOME") {
-            return PathBuf::from(home).join(stripped);
-        }
+    if let Some(stripped) = path_str.strip_prefix("~/")
+        && let Some(home) = std::env::var_os("HOME")
+    {
+        return PathBuf::from(home).join(stripped);
     }
     PathBuf::from(path_str)
 }
@@ -263,18 +263,18 @@ fn wallpaper_search_dirs() -> Vec<PathBuf> {
     }
 
     // 3. Relative to executable
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(bin_dir) = exe.parent() {
-            // target/debug/coquille -> ../../assets/wallpapers
-            let dev = bin_dir.join("../../assets/wallpapers");
-            if dev.is_dir() && !dirs.contains(&dev) {
-                dirs.push(dev);
-            }
-            // ~/.local/bin/coquille -> ../share/coquille/wallpapers
-            let installed = bin_dir.join("../share/coquille/wallpapers");
-            if installed.is_dir() && !dirs.contains(&installed) {
-                dirs.push(installed);
-            }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(bin_dir) = exe.parent()
+    {
+        // target/debug/coquille -> ../../assets/wallpapers
+        let dev = bin_dir.join("../../assets/wallpapers");
+        if dev.is_dir() && !dirs.contains(&dev) {
+            dirs.push(dev);
+        }
+        // ~/.local/bin/coquille -> ../share/coquille/wallpapers
+        let installed = bin_dir.join("../share/coquille/wallpapers");
+        if installed.is_dir() && !dirs.contains(&installed) {
+            dirs.push(installed);
         }
     }
 
@@ -341,7 +341,7 @@ fn load_image(path: &Path) -> Option<Pixmap> {
     let mut raw = rgba.into_raw();
 
     // Premultiply alpha
-    for chunk in raw.chunks_exact_mut(4) {
+    for chunk in raw.as_chunks_mut::<4>().0 {
         let a = chunk[3] as u32;
         if a < 255 {
             chunk[0] = ((chunk[0] as u32 * a + 127) / 255) as u8;

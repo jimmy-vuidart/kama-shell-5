@@ -5,6 +5,8 @@
 //! system and the session one of those installed; the command written is
 //! the one of that session, never one passed on the command line.
 
+use std::fs::OpenOptions;
+use std::path::Path;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
@@ -62,6 +64,16 @@ fn run(cli: Cli) -> Result<(), String> {
         }
         Action::Off => None,
     };
+    let lock_path = format!("{GREETD_CONFIG}.lock");
+    let lock_file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&lock_path)
+        .map_err(|e| format!("{lock_path} illisible : {e}"))?;
+    lock_file
+        .lock()
+        .map_err(|e| format!("verrou {lock_path} impossible : {e}"))?;
     let text = std::fs::read_to_string(GREETD_CONFIG)
         .map_err(|e| format!("{GREETD_CONFIG} illisible : {e}"))?;
     let Some(changed) = autologin::write(&text, wanted.as_ref()) else {
@@ -71,7 +83,6 @@ fn run(cli: Cli) -> Result<(), String> {
         return Ok(());
     }
     // Written next to the file, then moved over it: never half a file.
-    let temporary = format!("{GREETD_CONFIG}.coquille.tmp");
-    std::fs::write(&temporary, changed).map_err(|e| e.to_string())?;
-    std::fs::rename(&temporary, GREETD_CONFIG).map_err(|e| e.to_string())
+    coquille_config::write_atomic(Path::new(GREETD_CONFIG), changed.as_bytes(), 0o644, true)
+        .map_err(|e| e.to_string())
 }

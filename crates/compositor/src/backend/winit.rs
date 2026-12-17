@@ -73,6 +73,9 @@ pub struct Winit {
     pub window_is_current: bool,
     /// Debug: save the next frame there, then quit.
     pub screenshot: Option<PathBuf>,
+    /// Whether a locked frame has been presented on the host window since the
+    /// last unlocked frame.
+    pub locked_frame_shown: bool,
 }
 
 /// Opens the host window and prepares the renderer. In full screen, the
@@ -99,6 +102,7 @@ pub fn init(
         damage_tracker: None,
         window_is_current: false,
         screenshot: None,
+        locked_frame_shown: false,
     };
     Ok((winit, events))
 }
@@ -307,7 +311,7 @@ impl State {
             return;
         };
 
-        let damage = match winit.backend.bind() {
+        let (damage, render_ok) = match winit.backend.bind() {
             Ok((renderer, mut framebuffer)) => {
                 let canvas = scale.logical(ModelSize::new(size.w, size.h));
                 let view = Rect::new(0, 0, canvas.w, canvas.h);
@@ -365,28 +369,35 @@ impl State {
                                 Err(error) => warn!(%error, "cannot save the screenshot"),
                             }
                         }
-                        damage
+                        (damage, true)
                     }
                     Err(error) => {
                         warn!(%error, "cannot render");
-                        None
+                        (None, false)
                     }
                 }
             }
             Err(error) => {
                 warn!(%error, "cannot bind the host window");
-                None
+                (None, false)
             }
         };
         // Reading the frame back leaves the window not current; the
         // compositor quits right after a screenshot, so nothing is shown.
-        if let Some(damage) = damage.filter(|_| screenshot.is_none()) {
-            if let Err(error) = winit.backend.submit(Some(&damage)) {
-                warn!(%error, "cannot present the frame");
-            }
+        let mut presented_ok = render_ok && screenshot.is_none();
+        if let Some(damage) = damage.filter(|_| screenshot.is_none())
+            && let Err(error) = winit.backend.submit(Some(&damage))
+        {
+            warn!(%error, "cannot present the frame");
+            presented_ok = false;
+        }
+        if locked && presented_ok {
+            winit.locked_frame_shown = true;
+        } else if !locked {
+            winit.locked_frame_shown = false;
         }
 
-        if locked {
+        if locked && presented_ok {
             self.lock_frame_presented(None);
         }
         self.send_frame_callbacks(None);

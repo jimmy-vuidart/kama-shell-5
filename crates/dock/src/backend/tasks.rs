@@ -53,15 +53,22 @@ struct ApiTask {
     priority: bool,
 }
 
+fn agent() -> &'static ureq::Agent {
+    static AGENT: std::sync::LazyLock<ureq::Agent> = std::sync::LazyLock::new(|| {
+        ureq::Agent::config_builder()
+            .timeout_global(Some(REQUEST_TIMEOUT))
+            .http_status_as_error(false)
+            .https_only(true)
+            .max_redirects(0)
+            .build()
+            .into()
+    });
+    &AGENT
+}
+
 /// Fetches daily tasks from [`TASKS_ENDPOINT`] using `token` in `X-API-Key`.
 pub fn fetch(token: &str) -> Result<Vec<DailyTask>, TasksError> {
-    let config = ureq::Agent::config_builder()
-        .timeout_global(Some(REQUEST_TIMEOUT))
-        .http_status_as_error(false)
-        .build();
-    let agent: ureq::Agent = config.into();
-
-    let mut response = agent
+    let mut response = agent()
         .get(TASKS_ENDPOINT)
         .header("X-API-Key", token)
         .call()

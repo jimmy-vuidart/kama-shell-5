@@ -384,15 +384,15 @@ fn pixel_size(screen: &coquille_ipc::Screen) -> (i32, i32) {
 impl ScreenCard {
     /// `HDMI-A-1 · 1920 × 1080`, and its scale when it is not 100 %.
     pub fn detail(&self) -> String {
-        if !self.plugged {
-            if let Some(connector) = &self.connector {
-                return match &self.actual {
-                    Some((actual, (width, height))) => format!(
-                        "{connector} · non branché (actuellement {actual} · {width} × {height})"
-                    ),
-                    None => format!("{connector} · non branché"),
-                };
-            }
+        if !self.plugged
+            && let Some(connector) = &self.connector
+        {
+            return match &self.actual {
+                Some((actual, (width, height))) => format!(
+                    "{connector} · non branché (actuellement {actual} · {width} × {height})"
+                ),
+                None => format!("{connector} · non branché"),
+            };
         }
         let scale = self.scale.filter(|scale| *scale != Scale::ONE);
         let size = self.size.map(|(width, height)| match scale {

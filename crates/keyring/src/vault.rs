@@ -6,15 +6,17 @@
 //! What cannot be read is never overwritten: a keyring whose key is lost or
 //! wrong refuses to start rather than start empty.
 
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
 use tracing::info;
+use zeroize::Zeroizing;
 
 use crate::store::Saved;
 use crate::transport::random;
@@ -69,7 +71,7 @@ impl Vault {
             KeySource::Sealed => sealed_key(directory, &path)?,
             KeySource::File(file) => raw_key(&file)?,
         };
-        let cipher = Aes256Gcm::new_from_slice(&key).expect("the key has 32 bytes");
+        let cipher = Aes256Gcm::new_from_slice(key.as_slice()).expect("the key has 32 bytes");
         Ok(Self { path, cipher })
     }
 
@@ -90,10 +92,11 @@ impl Vault {
             msg: sealed,
             aad: MAGIC,
         };
-        let plain = self
-            .cipher
-            .decrypt(&nonce, payload)
-            .map_err(|_| VaultError::WrongKey(self.path.clone()))?;
+        let plain = Zeroizing::new(
+            self.cipher
+                .decrypt(&nonce, payload)
+                .map_err(|_| VaultError::WrongKey(self.path.clone()))?,
+        );
         serde_json::from_slice(&plain)
             .map(Some)
             .map_err(|error| VaultError::Content(self.path.clone(), error))
@@ -102,11 +105,12 @@ impl Vault {
     /// Writes the keyring, replacing the file in one step so that a crash in
     /// the middle cannot leave half of it.
     pub fn save(&self, saved: &Saved) -> Result<(), VaultError> {
-        let plain = serde_json::to_vec(saved).expect("the keyring is always serializable");
+        let plain =
+            Zeroizing::new(serde_json::to_vec(saved).expect("the keyring is always serializable"));
         let mut nonce = [0; NONCE];
         random(&mut nonce).map_err(|error| VaultError::Random(error.to_string()))?;
         let payload = Payload {
-            msg: &plain,
+            msg: plain.as_slice(),
             aad: MAGIC,
         };
         let sealed = self
@@ -121,49 +125,57 @@ impl Vault {
 }
 
 /// Unseals the key, or makes and seals one when there is no keyring yet.
-fn sealed_key(directory: &Path, secrets: &Path) -> Result<[u8; KEY], VaultError> {
+fn sealed_key(directory: &Path, secrets: &Path) -> Result<Zeroizing<[u8; KEY]>, VaultError> {
     let sealed = directory.join(SEALED_KEY);
     if sealed.exists() {
-        let output = run(
+        let output = Zeroizing::new(run(
             Command::new("systemd-creds")
                 .args(["decrypt", "--user", &format!("--name={CREDENTIAL}")])
                 .arg(&sealed)
                 .arg("-"),
             None,
-        )?;
-        return output
+        )?);
+        let key: [u8; KEY] = output
+            .as_slice()
             .try_into()
-            .map_err(|_| VaultError::Credential("the unsealed key has not 32 bytes".to_owned()));
+            .map_err(|_| VaultError::Credential("the unsealed key has not 32 bytes".to_owned()))?;
+        return Ok(Zeroizing::new(key));
     }
     if secrets.exists() {
         return Err(VaultError::KeyLost(secrets.to_owned(), sealed));
     }
-    let mut key = [0; KEY];
-    random(&mut key).map_err(|error| VaultError::Random(error.to_string()))?;
-    let draft = sealed.with_extension("key.tmp");
-    run(
-        Command::new("systemd-creds")
-            .args(["encrypt", "--user", &format!("--name={CREDENTIAL}"), "-"])
-            .arg(&draft),
-        Some(&key),
+    let mut key = Zeroizing::new([0; KEY]);
+    random(key.as_mut()).map_err(|error| VaultError::Random(error.to_string()))?;
+    // Encrypt to stdout and write via `write_private` (`create_new`, 0600) so
+    // there is never a window with default permissions on disk.
+    let encrypted = run(
+        Command::new("systemd-creds").args([
+            "encrypt",
+            "--user",
+            &format!("--name={CREDENTIAL}"),
+            "-",
+            "-",
+        ]),
+        Some(key.as_slice()),
     )?;
-    // Sealed or not, it is nobody else's business.
-    std::fs::set_permissions(&draft, std::fs::Permissions::from_mode(0o600))
-        .and_then(|()| std::fs::rename(&draft, &sealed))
-        .map_err(|error| VaultError::Io(sealed.clone(), error))?;
+    write_private(&sealed, &encrypted)?;
     info!(path = %sealed.display(), "a new key was made and sealed for the keyring");
     Ok(key)
 }
 
-fn raw_key(file: &Path) -> Result<[u8; KEY], VaultError> {
+fn raw_key(file: &Path) -> Result<Zeroizing<[u8; KEY]>, VaultError> {
     match std::fs::read(file) {
-        Ok(bytes) => bytes
-            .try_into()
-            .map_err(|_| VaultError::Credential(format!("{} has not 32 bytes", file.display()))),
+        Ok(bytes) => {
+            let bytes = Zeroizing::new(bytes);
+            let key: [u8; KEY] = bytes.as_slice().try_into().map_err(|_| {
+                VaultError::Credential(format!("{} has not 32 bytes", file.display()))
+            })?;
+            Ok(Zeroizing::new(key))
+        }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            let mut key = [0; KEY];
-            random(&mut key).map_err(|error| VaultError::Random(error.to_string()))?;
-            write_private(file, &key)?;
+            let mut key = Zeroizing::new([0; KEY]);
+            random(key.as_mut()).map_err(|error| VaultError::Random(error.to_string()))?;
+            write_private(file, key.as_slice())?;
             Ok(key)
         }
         Err(error) => Err(VaultError::Io(file.to_owned(), error)),
@@ -183,10 +195,16 @@ fn run(command: &mut Command, input: Option<&[u8]>) -> Result<Vec<u8>, VaultErro
         .stderr(Stdio::piped())
         .spawn()
         .map_err(failed)?;
-    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
-        stdin.write_all(input).map_err(failed)?;
-    }
+    let write_err = if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+        stdin.write_all(input).err()
+    } else {
+        None
+    };
+    // Always reap the child even if writing to its stdin failed.
     let output = child.wait_with_output().map_err(failed)?;
+    if let Some(error) = write_err {
+        return Err(failed(error));
+    }
     if !output.status.success() {
         let said = String::from_utf8_lossy(&output.stderr);
         return Err(VaultError::Credential(format!(
@@ -198,31 +216,62 @@ fn run(command: &mut Command, input: Option<&[u8]>) -> Result<Vec<u8>, VaultErro
     Ok(output.stdout)
 }
 
-fn create_private_dir(directory: &Path) -> Result<(), VaultError> {
+pub(crate) fn create_private_dir(directory: &Path) -> Result<(), VaultError> {
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(directory)
+        .map_err(|error| VaultError::Io(directory.to_owned(), error))?;
+    std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700))
         .map_err(|error| VaultError::Io(directory.to_owned(), error))
 }
 
-/// Writes a file only its owner can read, through a draft renamed at the
-/// end.
+static DRAFT_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Writes a file only its owner can read, through a unique draft renamed at the
+/// end and synced with its parent directory.
 fn write_private(path: &Path, bytes: &[u8]) -> Result<(), VaultError> {
     let failed = |error| VaultError::Io(path.to_owned(), error);
-    let mut draft = path.as_os_str().to_owned();
-    draft.push(".tmp");
-    let draft = PathBuf::from(draft);
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&draft)
-        .map_err(failed)?;
-    file.write_all(bytes).map_err(failed)?;
-    file.sync_all().map_err(failed)?;
-    std::fs::rename(&draft, path).map_err(failed)
+    let parent = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let base = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("keyring");
+    let pid = std::process::id();
+    let (draft, mut file) = loop {
+        let seq = DRAFT_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let candidate = parent.join(format!(".{base}.{pid}.{seq}.tmp"));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&candidate)
+        {
+            Ok(file) => break (candidate, file),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(failed(error)),
+        }
+    };
+    let result = file
+        .write_all(bytes)
+        .and_then(|()| file.set_permissions(std::fs::Permissions::from_mode(0o600)))
+        .and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(error) = result {
+        let _ = std::fs::remove_file(&draft);
+        return Err(failed(error));
+    }
+    if let Err(error) = std::fs::rename(&draft, path) {
+        let _ = std::fs::remove_file(&draft);
+        return Err(failed(error));
+    }
+    if let Ok(dir) = File::open(parent) {
+        let _ = dir.sync_all();
+    }
+    Ok(())
 }
 
 #[cfg(test)]

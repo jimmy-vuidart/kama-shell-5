@@ -272,31 +272,32 @@ pub fn save_frozen_region(
 
     let mut copied_any = false;
     for screen in &freeze.screens {
-        if let Some(inter) = screen.rect.intersection(global_rect) {
-            if inter.w > 0 && inter.h > 0 {
-                // A screen of another scale is copied pixel for pixel, not
-                // resized: only a selection over two screens can have one.
-                let own = |length: i32| (f64::from(length) * screen.scale.get()).round() as u32;
-                let src_x = own(inter.x - screen.rect.x);
-                let src_y = own(inter.y - screen.rect.y);
-                let dst_x = pixels(inter.x - global_rect.x);
-                let dst_y = pixels(inter.y - global_rect.y);
-                let copy_w = own(inter.w)
-                    .min(screen.pixmap.width().saturating_sub(src_x))
-                    .min(w.saturating_sub(dst_x));
-                let copy_h = own(inter.h)
-                    .min(screen.pixmap.height().saturating_sub(src_y))
-                    .min(h.saturating_sub(dst_y));
-                if copy_w > 0 && copy_h > 0 {
-                    copy_rect(
-                        &screen.pixmap,
-                        &mut cropped,
-                        (src_x, src_y),
-                        (dst_x, dst_y),
-                        (copy_w, copy_h),
-                    );
-                    copied_any = true;
-                }
+        if let Some(inter) = screen.rect.intersection(global_rect)
+            && inter.w > 0
+            && inter.h > 0
+        {
+            // A screen of another scale is copied pixel for pixel, not
+            // resized: only a selection over two screens can have one.
+            let own = |length: i32| (f64::from(length) * screen.scale.get()).round() as u32;
+            let src_x = own(inter.x - screen.rect.x);
+            let src_y = own(inter.y - screen.rect.y);
+            let dst_x = pixels(inter.x - global_rect.x);
+            let dst_y = pixels(inter.y - global_rect.y);
+            let copy_w = own(inter.w)
+                .min(screen.pixmap.width().saturating_sub(src_x))
+                .min(w.saturating_sub(dst_x));
+            let copy_h = own(inter.h)
+                .min(screen.pixmap.height().saturating_sub(src_y))
+                .min(h.saturating_sub(dst_y));
+            if copy_w > 0 && copy_h > 0 {
+                copy_rect(
+                    &screen.pixmap,
+                    &mut cropped,
+                    (src_x, src_y),
+                    (dst_x, dst_y),
+                    (copy_w, copy_h),
+                );
+                copied_any = true;
             }
         }
     }

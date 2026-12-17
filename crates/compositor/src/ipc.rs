@@ -122,11 +122,11 @@ impl Ipc {
             .retain_mut(|client| match client.send(Some(line.as_bytes())) {
                 Ok(Flushed::All) => true,
                 Ok(Flushed::Pending) => {
-                    if !client.watching_write {
-                        if let Ok(stream) = client.stream.try_clone() {
-                            client.watching_write = true;
-                            to_watch.push((client.id, stream));
-                        }
+                    if !client.watching_write
+                        && let Ok(stream) = client.stream.try_clone()
+                    {
+                        client.watching_write = true;
+                        to_watch.push((client.id, stream));
                     }
                     true
                 }
@@ -530,11 +530,9 @@ impl State {
                 .windows
                 .iter()
                 .any(|w| w.geometry.output == target.id && w.geometry.visible);
-            if !has_visible {
-                if let Some(home) = self.home_panel_on(target.role) {
-                    self.panel_focus = Some(home);
-                    self.sync_keyboard_focus();
-                }
+            if !has_visible && let Some(home) = self.home_panel_on(target.role) {
+                self.panel_focus = Some(home);
+                self.sync_keyboard_focus();
             }
         }
         self.ipc_broadcast(&Event::ToggleLauncher { screen });

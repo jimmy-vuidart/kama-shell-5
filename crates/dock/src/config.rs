@@ -15,7 +15,7 @@ use crate::model::Side;
 
 /// What the dock reads from the configuration. Anything else in the file
 /// belongs to the compositor and is ignored here.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Config {
     pub theme: Option<ThemeName>,
     /// `#rrggbb`.
@@ -37,6 +37,37 @@ pub struct Config {
     pub tasks_token: Option<String>,
     /// API token for Kama-Foundry project tickets (`[spatial] foundry_token`).
     pub foundry_token: Option<String>,
+}
+
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let redact = |v: &Option<String>| {
+            if v.is_some() {
+                "Some(\"[redacted]\")"
+            } else {
+                "None"
+            }
+        };
+        f.debug_struct("Config")
+            .field("theme", &self.theme)
+            .field("accent", &self.accent)
+            .field("font", &self.font)
+            .field("favorites", &self.favorites)
+            .field("places", &self.places)
+            .field("icon_size", &self.icon_size)
+            .field("audio_hidden", &self.audio_hidden)
+            .field("audio_nicks", &self.audio_nicks)
+            .field("animations", &self.animations)
+            .field(
+                "tasks_token",
+                &format_args!("{}", redact(&self.tasks_token)),
+            )
+            .field(
+                "foundry_token",
+                &format_args!("{}", redact(&self.foundry_token)),
+            )
+            .finish()
+    }
 }
 
 impl Config {

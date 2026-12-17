@@ -120,7 +120,9 @@ pub fn parse_sinks(json: &str) -> Vec<AudioSink> {
 /// endian), from 0 to 1.
 pub fn peak(samples: &[u8]) -> f32 {
     let loudest = samples
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|sample| i16::from_le_bytes([sample[0], sample[1]]).unsigned_abs())
         .max()
         .unwrap_or(0);
@@ -386,10 +388,10 @@ fn service() -> impl FutureStream<Item = Update> {
                         listeners.retain(|id, _| ids.contains(id));
                         levels.retain(|id, _| ids.contains(id));
                         for id in ids.into_iter().filter(|_| listening) {
-                            if let Entry::Vacant(place) = listeners.entry(id) {
-                                if let Some(child) = listen(id, level_sender.clone()) {
-                                    place.insert(child);
-                                }
+                            if let Entry::Vacant(place) = listeners.entry(id)
+                                && let Some(child) = listen(id, level_sender.clone())
+                            {
+                                place.insert(child);
                             }
                         }
                         if audio != state {

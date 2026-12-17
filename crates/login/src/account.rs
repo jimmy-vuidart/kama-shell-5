@@ -96,6 +96,9 @@ fn last_session_file(root: &Path, user: &str) -> PathBuf {
 
 /// The last session `user` chose here, if any.
 pub fn last_session(root: &Path, user: &str) -> Option<String> {
+    if !coquille_config::login::is_valid_user(user) {
+        return None;
+    }
     let text = std::fs::read_to_string(last_session_file(root, user)).ok()?;
     let id = text.trim();
     (!id.is_empty()).then(|| id.to_owned())
@@ -103,11 +106,14 @@ pub fn last_session(root: &Path, user: &str) -> Option<String> {
 
 /// Remembers the session `user` just logged into.
 pub fn remember_session(root: &Path, user: &str, id: &str) -> std::io::Result<()> {
-    let path = last_session_file(root, user);
-    if let Some(directory) = path.parent() {
-        std::fs::create_dir_all(directory)?;
+    if !coquille_config::login::is_valid_user(user) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "invalid user name",
+        ));
     }
-    std::fs::write(path, format!("{id}\n"))
+    let path = last_session_file(root, user);
+    coquille_config::write_atomic(&path, format!("{id}\n").as_bytes(), 0o644, false)
 }
 
 #[cfg(test)]

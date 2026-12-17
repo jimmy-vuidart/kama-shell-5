@@ -1,6 +1,6 @@
 //! FreeDesktop Trash specification (`.trashinfo` parsing and generation).
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use chrono::{DateTime, Local, NaiveDateTime, TimeZone};
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
@@ -41,10 +41,21 @@ pub fn parse_trashinfo(content: &str) -> Option<TrashInfo> {
     }
 
     let decoded = percent_decode_str(path_raw?).decode_utf8_lossy();
+    if decoded.is_empty() || decoded.contains('\0') {
+        return None;
+    }
     let original_path = PathBuf::from(decoded.as_ref());
+    if !original_path.is_absolute()
+        || original_path == Path::new("/")
+        || original_path
+            .components()
+            .any(|c| matches!(c, Component::ParentDir))
+    {
+        return None;
+    }
     let deletion_date = date_raw
         .and_then(|s| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S").ok())
-        .and_then(|ndt| Local.from_local_datetime(&ndt).single());
+        .and_then(|ndt| Local.from_local_datetime(&ndt).earliest());
 
     Some(TrashInfo {
         original_path,
@@ -92,6 +103,24 @@ mod tests {
         let parsed = parse_trashinfo(&text).expect("valid trashinfo");
         assert_eq!(parsed.original_path, orig);
         assert!(parsed.deletion_date.is_some());
+    }
+
+    #[test]
+    fn trashinfo_rejects_unsafe_paths() {
+        for bad in [
+            "",
+            "relative/file",
+            "/",
+            "/home/jimmy/../etc/passwd",
+            "/home/jimmy/file%00.txt",
+        ] {
+            let content = format!("[Trash Info]\nPath={bad}\n");
+            assert_eq!(
+                parse_trashinfo(&content),
+                None,
+                "{bad:?} should be rejected"
+            );
+        }
     }
 
     #[test]

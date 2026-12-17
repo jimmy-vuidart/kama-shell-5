@@ -10,7 +10,7 @@ pub mod login;
 pub mod paths;
 mod settings;
 
-pub use edit::{default_path, update, with_value, without};
+pub use edit::{default_path, update, with_value, without, write_atomic};
 pub use settings::{
     Change, DockPlace, MouseAccelProfile, PerScreen, Settings, TouchpadClick, UiFont,
     WallpaperDefinition, WallpaperMode, apply, assign, docks_for, read_font,

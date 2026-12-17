@@ -37,8 +37,29 @@ pub fn launch_command(command: &str) -> std::io::Result<()> {
     }
 }
 
+/// Returns whether `url` uses an allowed external URL scheme without control
+/// characters or whitespace (`http://`, `https://`, plus `ms-settings:` on Windows).
+fn is_allowed_url(url: &str) -> bool {
+    if url.is_empty()
+        || url.starts_with('-')
+        || url.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return false;
+    }
+    let allowed = url.starts_with("http://") || url.starts_with("https://");
+    #[cfg(windows)]
+    let allowed = allowed || url.starts_with("ms-settings:");
+    allowed
+}
+
 /// Opens a URL with the system default browser (`xdg-open` on Unix, `ShellExecuteW` on Windows).
 pub fn open_url(url: &str) -> std::io::Result<()> {
+    if !is_allowed_url(url) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "unsupported URL scheme",
+        ));
+    }
     #[cfg(windows)]
     {
         windows_apps::shell_open(url)
@@ -47,5 +68,26 @@ pub fn open_url(url: &str) -> std::io::Result<()> {
     {
         std::process::Command::new("xdg-open").arg(url).spawn()?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_allowed_url;
+
+    #[test]
+    fn allowed_url_accepts_http_and_rejects_dangerous_schemes() {
+        assert!(is_allowed_url("https://home.vuidart.com/tasks"));
+        assert!(is_allowed_url("http://127.0.0.1:8384"));
+        for bad in [
+            "",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "-option",
+            "https://example.com/a b",
+            "https://example.com/\n",
+        ] {
+            assert!(!is_allowed_url(bad), "{bad:?} should be rejected");
+        }
     }
 }

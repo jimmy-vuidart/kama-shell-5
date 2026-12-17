@@ -1005,11 +1005,11 @@ impl RenderElement<GlesRenderer> for GlassElement {
             Ok(false) => Ok(()),
             Err(error) => Err(error),
         };
-        if let Err(error) = result {
-            if !blur.reported {
-                warn!(?error, "glass: cannot draw");
-                blur.reported = true;
-            }
+        if let Err(error) = result
+            && !blur.reported
+        {
+            warn!(?error, "glass: cannot draw");
+            blur.reported = true;
         }
         Ok(())
     }

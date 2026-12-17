@@ -637,7 +637,7 @@ fn to_rgba(
         return None;
     }
     let mut pixels = Vec::with_capacity(count * 4);
-    for chunk in data.chunks_exact(4).take(count) {
+    for chunk in data.as_chunks::<4>().0.iter().take(count) {
         let [b, g, r, a] = match order {
             ImageOrder::LSB_FIRST => [chunk[0], chunk[1], chunk[2], chunk[3]],
             _ => [chunk[3], chunk[2], chunk[1], chunk[0]],
@@ -650,7 +650,7 @@ fn to_rgba(
         };
         pixels.extend_from_slice(&[straight(r), straight(g), straight(b), a]);
     }
-    let blank = pixels.chunks_exact(4).all(|pixel| pixel[3] == 0);
+    let blank = pixels.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0);
     (!blank).then_some(TrayPixmap {
         width,
         height,
@@ -716,7 +716,14 @@ mod tests {
     fn the_border_wine_draws_around_an_icon_is_trimmed() {
         let trimmed = trim(framed(20, 2, 18));
         assert_eq!((trimmed.width, trimmed.height), (16, 16));
-        assert!(trimmed.pixels.chunks_exact(4).all(|pixel| pixel[3] == 255));
+        assert!(
+            trimmed
+                .pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|pixel| pixel[3] == 255)
+        );
     }
 
     #[test]

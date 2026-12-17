@@ -126,6 +126,11 @@ struct Screen {
     fed: Option<WlSurface>,
     /// The cursor plane may be used: given up after it made a frame fail.
     cursor_plane: bool,
+    /// The frame currently queued in KMS was rendered while locked.
+    pending_lock_frame: bool,
+    /// A locked frame has already been presented (or confirmed unchanged) since
+    /// the last unlocked frame.
+    locked_frame_shown: bool,
 }
 
 impl Screen {
@@ -674,6 +679,8 @@ fn light(
         feedback,
         fed: None,
         cursor_plane: true,
+        pending_lock_frame: false,
+        locked_frame_shown: false,
         id: info.id,
         name: found.name.clone(),
         connector: connector.handle(),
@@ -702,6 +709,14 @@ impl Udev {
     /// nothing gained since the next owner sets them up again.
     pub fn leave_screens(&mut self) {
         self.manager.pause();
+    }
+
+    /// Resets per-screen lock presentation tracking after unlocking.
+    pub fn clear_lock_frames(&mut self) {
+        for screen in &mut self.screens {
+            screen.pending_lock_frame = false;
+            screen.locked_frame_shown = false;
+        }
     }
 
     /// The configuration was read again: what it allows in game mode takes
@@ -948,10 +963,10 @@ impl State {
         if let Some(true) = self.redraw.take(id, &connected) {
             // What damage tracking cannot see: the next frame is drawn
             // whole. Forgetting the buffers' ages is enough; they stay.
-            if let Backend::Udev(udev) = &self.backend {
-                if let Some(surface) = &udev.screens[index].surface {
-                    surface.with_compositor(|compositor| compositor.reset_buffer_ages());
-                }
+            if let Backend::Udev(udev) = &self.backend
+                && let Some(surface) = &udev.screens[index].surface
+            {
+                surface.with_compositor(|compositor| compositor.reset_buffer_ages());
             }
         }
         let locked = self.is_locked();
@@ -1080,6 +1095,8 @@ impl State {
             feedback,
             fed,
             cursor_plane,
+            pending_lock_frame,
+            locked_frame_shown,
             ..
         } = screen
         else {
@@ -1237,6 +1254,19 @@ impl State {
                 (false, true)
             }
         };
+        if locked {
+            if sent {
+                *pending_lock_frame = true;
+            } else if !failed {
+                *pending_lock_frame = false;
+                *locked_frame_shown = true;
+            } else {
+                *pending_lock_frame = false;
+            }
+        } else {
+            *pending_lock_frame = false;
+            *locked_frame_shown = false;
+        }
         // After a failure, another try follows this frame's time.
         if failed {
             self.redraw.screen(id);
@@ -1270,8 +1300,9 @@ impl State {
                 self.loop_handle.remove(old);
             }
             let timer = Timer::from_duration(frame_duration);
+            let confirm_locked = locked && !failed && *locked_frame_shown;
             let armed = self.loop_handle.insert_source(timer, move |_, _, state| {
-                state.frame_timer_fired(crtc);
+                state.frame_timer_fired(crtc, confirm_locked);
                 TimeoutAction::Drop
             });
             match armed {
@@ -1289,7 +1320,7 @@ impl State {
 
     /// The screen showed the frame that was queued.
     fn frame_shown(&mut self, crtc: crtc::Handle) {
-        let connected = if let Backend::Udev(udev) = &mut self.backend {
+        let outcome = if let Backend::Udev(udev) = &mut self.backend {
             let screen = udev.screens.iter_mut().find(|screen| screen.crtc == crtc);
             if let Some(screen) = screen {
                 if let Some(surface) = &screen.surface {
@@ -1297,32 +1328,46 @@ impl State {
                         screen.shown = true;
                         crate::startup::reached(&format!("first frame shown on {}", screen.name));
                     }
-                    if let Err(error) = surface.frame_submitted() {
-                        debug!(?crtc, %error, "frame not acknowledged");
-                    }
-                    true
+                    let submitted = match surface.frame_submitted() {
+                        Ok(Some(_)) => true,
+                        Ok(None) => false,
+                        Err(error) => {
+                            debug!(?crtc, %error, "frame not acknowledged");
+                            false
+                        }
+                    };
+                    let presented_locked = if submitted {
+                        let was_locked = std::mem::take(&mut screen.pending_lock_frame);
+                        if was_locked {
+                            screen.locked_frame_shown = true;
+                        }
+                        was_locked || screen.locked_frame_shown
+                    } else {
+                        false
+                    };
+                    Some(presented_locked)
                 } else {
-                    false
+                    None
                 }
             } else {
-                false
+                None
             }
         } else {
-            false
+            None
         };
-        if connected {
-            self.frame_done(crtc);
+        if let Some(presented_locked) = outcome {
+            self.frame_done(crtc, presented_locked);
         }
     }
 
     /// The fallback/retry timer armed when no frame was sent to DRM fired.
-    fn frame_timer_fired(&mut self, crtc: crtc::Handle) {
-        if let Backend::Udev(udev) = &mut self.backend {
-            if let Some(screen) = udev.screens.iter_mut().find(|screen| screen.crtc == crtc) {
-                screen.frame_timer = None;
-            }
+    fn frame_timer_fired(&mut self, crtc: crtc::Handle, presented_locked: bool) {
+        if let Backend::Udev(udev) = &mut self.backend
+            && let Some(screen) = udev.screens.iter_mut().find(|screen| screen.crtc == crtc)
+        {
+            screen.frame_timer = None;
         }
-        self.frame_done(crtc);
+        self.frame_done(crtc, presented_locked);
     }
 
     /// A refresh went by on a game's screen that drew nothing new: clients
@@ -1344,7 +1389,7 @@ impl State {
 
     /// A frame cycle ended: clients may draw again, and a redraw asked in
     /// the meantime starts now.
-    fn frame_done(&mut self, crtc: crtc::Handle) {
+    fn frame_done(&mut self, crtc: crtc::Handle, presented_locked: bool) {
         let Backend::Udev(udev) = &mut self.backend else {
             return;
         };
@@ -1357,7 +1402,9 @@ impl State {
         let id = screen.id;
         let can_draw = powered && screen.is_connected();
 
-        self.lock_frame_presented(Some(id));
+        if presented_locked {
+            self.lock_frame_presented(Some(id));
+        }
         self.send_frame_callbacks(Some(id));
         if can_draw && self.redraw.is_due(id) {
             self.render_screen(index);
@@ -1492,10 +1539,10 @@ impl State {
             let name = screen.name.clone();
             let role = self.shell.screen(id).map(|info| info.role);
 
-            if let (Some(feedback), Some(old)) = (&screen.feedback, screen.fed.take()) {
-                if old.alive() {
-                    set_feedback(&old, &feedback.usual);
-                }
+            if let (Some(feedback), Some(old)) = (&screen.feedback, screen.fed.take())
+                && old.alive()
+            {
+                set_feedback(&old, &feedback.usual);
             }
 
             // Drop the DrmOutput so KMS clears its CRTC/planes and any pending
@@ -1507,6 +1554,8 @@ impl State {
             screen.pacing = Pacing::Idle;
             screen.vrr_on = false;
             screen.failures = 0;
+            screen.pending_lock_frame = false;
+            screen.locked_frame_shown = false;
 
             let timers = [
                 screen.frame_timer.take(),
@@ -1583,20 +1632,22 @@ impl State {
             Ok((surface, vrr, feedback)) => {
                 surface.with_compositor(|compositor| compositor.reset_buffer_ages());
                 let vrr_usable = matches!(vrr, Some(VrrSupport::Supported));
-                if let Backend::Udev(udev) = &mut self.backend {
-                    if let Some(screen) = udev.screens.get_mut(index) {
-                        screen.surface = Some(surface);
-                        screen.connection = Connection::Connected;
-                        screen.pacing = Pacing::Idle;
-                        screen.failures = 0;
-                        screen.vrr_on = false;
-                        screen.vrr_usable = vrr_usable;
-                        screen.boost =
-                            Boost::new(udev.game.direct_scanout(), udev.game.vrr() && vrr_usable);
-                        screen.feedback = feedback;
-                        screen.fed = None;
-                        screen.cursor_plane = true;
-                    }
+                if let Backend::Udev(udev) = &mut self.backend
+                    && let Some(screen) = udev.screens.get_mut(index)
+                {
+                    screen.surface = Some(surface);
+                    screen.connection = Connection::Connected;
+                    screen.pacing = Pacing::Idle;
+                    screen.failures = 0;
+                    screen.vrr_on = false;
+                    screen.vrr_usable = vrr_usable;
+                    screen.boost =
+                        Boost::new(udev.game.direct_scanout(), udev.game.vrr() && vrr_usable);
+                    screen.feedback = feedback;
+                    screen.fed = None;
+                    screen.cursor_plane = true;
+                    screen.pending_lock_frame = false;
+                    screen.locked_frame_shown = false;
                 }
                 self.redraw.whole(id);
                 info!(
@@ -1631,10 +1682,10 @@ impl State {
                         TimeoutAction::Drop
                     }) {
                         Ok(token) => {
-                            if let Backend::Udev(udev) = &mut self.backend {
-                                if let Some(screen) = udev.screens.get_mut(index) {
-                                    screen.recovery_timer = Some(token);
-                                }
+                            if let Backend::Udev(udev) = &mut self.backend
+                                && let Some(screen) = udev.screens.get_mut(index)
+                            {
+                                screen.recovery_timer = Some(token);
                             }
                         }
                         Err(timer_error) => {
@@ -1726,6 +1777,8 @@ impl State {
                         screen.pacing = Pacing::Idle;
                         // Asked again with the next frame of a game.
                         screen.vrr_on = false;
+                        screen.pending_lock_frame = false;
+                        screen.locked_frame_shown = false;
                     }
                 }
                 // Re-scan connectors to catch monitors disconnected or
@@ -1740,6 +1793,14 @@ impl State {
                 }
             }
         }
+    }
+}
+
+impl Drop for Udev {
+    fn drop(&mut self) {
+        // Ensure DRM outputs are paused even on early error returns or panics,
+        // avoiding a 3 s per-screen teardown stall on NVIDIA.
+        self.leave_screens();
     }
 }
 
@@ -1835,17 +1896,16 @@ fn apply_mouse_to_device(device: &mut smithay::reexports::input::Device, mouse: 
                 MouseAccelProfile::Adaptive => AccelProfile::Adaptive,
             })
             .or_else(|| device.config_accel_default_profile());
-        if let Some(profile) = profile {
-            if device.config_accel_profiles().contains(&profile) {
-                if let Err(err) = device.config_accel_set_profile(profile) {
-                    warn!(
-                        name = %device.name(),
-                        ?err,
-                        ?profile,
-                        "cannot set pointer acceleration profile"
-                    );
-                }
-            }
+        if let Some(profile) = profile
+            && device.config_accel_profiles().contains(&profile)
+            && let Err(err) = device.config_accel_set_profile(profile)
+        {
+            warn!(
+                name = %device.name(),
+                ?err,
+                ?profile,
+                "cannot set pointer acceleration profile"
+            );
         }
     }
 

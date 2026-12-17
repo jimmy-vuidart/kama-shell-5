@@ -44,10 +44,10 @@ pub struct ShadowCache(Option<(Shadow, PixelShaderElement)>);
 
 impl ShadowCache {
     pub fn element(&mut self, program: &GlesPixelProgram, shadow: Shadow) -> PixelShaderElement {
-        if let Some((cached, element)) = &self.0 {
-            if *cached == shadow {
-                return element.clone();
-            }
+        if let Some((cached, element)) = &self.0
+            && *cached == shadow
+        {
+            return element.clone();
         }
         let element = shadow_element(program, shadow);
         self.0 = Some((shadow, element.clone()));

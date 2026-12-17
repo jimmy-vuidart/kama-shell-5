@@ -112,11 +112,11 @@ impl PointerConstraintsHandler for State {
             return;
         };
         // The pointer shows again where the client drew its own cursor.
-        if let Some(hint) = locked.cursor_position_hint() {
-            if let Some(origin) = self.surface_origin_under_pointer(surface) {
-                pointer.set_location(origin + hint);
-                self.queue_redraw();
-            }
+        if let Some(hint) = locked.cursor_position_hint()
+            && let Some(origin) = self.surface_origin_under_pointer(surface)
+        {
+            pointer.set_location(origin + hint);
+            self.queue_redraw();
         }
     }
 }
@@ -149,10 +149,10 @@ impl SelectionHandler for State {
         _seat: Seat<Self>,
         _user_data: &(),
     ) {
-        if let Some(xwm) = self.xwm.as_mut() {
-            if let Err(error) = xwm.send_selection(target, mime_type, fd) {
-                debug!(%error, "cannot fetch the clipboard from X11");
-            }
+        if let Some(xwm) = self.xwm.as_mut()
+            && let Err(error) = xwm.send_selection(target, mime_type, fd)
+        {
+            debug!(%error, "cannot fetch the clipboard from X11");
         }
     }
 }

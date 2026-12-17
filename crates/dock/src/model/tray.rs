@@ -44,7 +44,7 @@ pub fn parse_pixmap(pixmap: &IconPixmap) -> Option<TrayPixmap> {
     }
 
     let mut rgba = Vec::with_capacity(expected_len);
-    for chunk in pixmap.pixels.chunks_exact(4) {
+    for chunk in pixmap.pixels.as_chunks::<4>().0 {
         let (a, r, g, b) = (chunk[0], chunk[1], chunk[2], chunk[3]);
         rgba.extend_from_slice(&[r, g, b, a]);
     }

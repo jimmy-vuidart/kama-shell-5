@@ -255,8 +255,8 @@ impl Agent {
             return Vec::new();
         };
         match line {
-            // The password validated answers the first question.
-            Line::Prompt { .. } if shown.phase == Phase::Starting => {
+            // The password validated answers the first hidden question only.
+            Line::Prompt { echo: false, .. } if shown.phase == Phase::Starting => {
                 shown.phase = Phase::Checking;
                 vec![Effect::Send { attempt }]
             }
@@ -308,7 +308,7 @@ impl Agent {
         })
     }
 
-    fn shown_cookie(&self) -> Option<&str> {
+    pub fn shown_cookie(&self) -> Option<&str> {
         self.shown
             .as_ref()
             .map(|shown| shown.request.cookie.as_str())

@@ -38,6 +38,9 @@ mod wallpaper;
 mod xwayland;
 
 use std::fs::{self, File};
+use std::io::Read;
+use std::os::fd::AsRawFd;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -273,11 +276,17 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
     if cli.share_appearance {
-        let path = cli.config.clone().or_else(config::default_path);
-        let text = path
-            .and_then(|path| fs::read_to_string(path).ok())
-            .unwrap_or_default();
+        let path = cli
+            .config
+            .clone()
+            .or_else(config::default_path)
+            .context("cannot locate configuration file")?;
+        let text =
+            fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
         let user = std::env::var("USER").context("USER is not set")?;
+        if !coquille_config::login::is_valid_user(&user) {
+            anyhow::bail!("USER is not a valid account name");
+        }
         let root = Path::new(coquille_config::login::LOGIN_DIR);
         let written = coquille_config::login::write_appearance(root, &user, &text)
             .context("cannot leave the appearance to the login screen")?;
@@ -292,6 +301,7 @@ fn main() -> anyhow::Result<()> {
 
     let mut event_loop: EventLoop<'static, State> = EventLoop::try_new()?;
     let handle = event_loop.handle();
+    let _signals = install_shutdown_signals(&handle)?;
     let mut display: Display<State> = Display::new()?;
 
     let socket = ListeningSocketSource::new_auto().context("cannot create the Wayland socket")?;
@@ -449,9 +459,10 @@ fn main() -> anyhow::Result<()> {
             .spawn
             .iter()
             .filter_map(|command| state.spawn_child(command));
-        if let Some(login) = children.next() {
-            watch_login(&handle, login)?;
-        }
+        let Some(login) = children.next() else {
+            anyhow::bail!("--greeter requires a login program that starts successfully");
+        };
+        watch_login(&handle, login)?;
         children.for_each(drop);
         state.spawn_closed = true;
     } else {
@@ -582,6 +593,59 @@ fn default_terminal() -> String {
     found.unwrap_or(candidates[0]).to_owned()
 }
 
+/// Unregisters shutdown signal handlers before closing the write end of the
+/// self-pipe (fields are dropped in declaration order).
+struct SignalGuard {
+    ids: Vec<signal_hook_registry::SigId>,
+    _tx: UnixStream,
+}
+
+impl Drop for SignalGuard {
+    fn drop(&mut self) {
+        for id in self.ids.drain(..) {
+            signal_hook_registry::unregister(id);
+        }
+    }
+}
+
+/// Registers `SIGTERM` and `SIGINT` handlers that wake the calloop event loop
+/// via a non-blocking self-pipe so DRM outputs are paused cleanly on exit.
+#[allow(unsafe_code)]
+fn install_shutdown_signals(handle: &LoopHandle<'static, State>) -> anyhow::Result<SignalGuard> {
+    let (rx, tx) = UnixStream::pair().context("cannot create signal self-pipe")?;
+    rx.set_nonblocking(true)?;
+    tx.set_nonblocking(true)?;
+    let tx_fd = tx.as_raw_fd();
+    let mut ids = Vec::with_capacity(2);
+    for sig in [libc::SIGTERM, libc::SIGINT] {
+        // SAFETY: The closure only calls `libc::write` with a 1-byte stack
+        // buffer on a valid non-blocking descriptor (`write` is POSIX
+        // async-signal-safe). `SignalGuard::drop` unregisters the handler
+        // before `_tx` is closed.
+        let id = unsafe {
+            signal_hook_registry::register(sig, move || {
+                let byte = [1u8];
+                let _ = libc::write(tx_fd, byte.as_ptr().cast(), byte.len());
+            })
+        }
+        .with_context(|| format!("cannot register handler for signal {sig}"))?;
+        ids.push(id);
+    }
+    handle
+        .insert_source(
+            Generic::new(rx, Interest::READ, Mode::Level),
+            |_, stream, state| {
+                let mut buf = [0u8; 16];
+                while (&**stream).read(&mut buf).is_ok_and(|n| n > 0) {}
+                info!("termination signal received: stopping");
+                state.loop_signal.stop();
+                Ok(PostAction::Remove)
+            },
+        )
+        .map_err(|error| anyhow::anyhow!("cannot watch termination signals: {error}"))?;
+    Ok(SignalGuard { ids, _tx: tx })
+}
+
 /// Logs to the terminal, or to a file when the compositor is started from a
 /// menu. Panics are logged too, so that a crash leaves a trace either way.
 fn init_logging(file: Option<&Path>) -> anyhow::Result<()> {
@@ -593,7 +657,7 @@ fn init_logging(file: Option<&Path>) -> anyhow::Result<()> {
     let builder = tracing_subscriber::fmt().with_env_filter(filter);
     match file {
         Some(path) => {
-            if let Some(directory) = path.parent() {
+            if let Some(directory) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
                 fs::create_dir_all(directory)
                     .with_context(|| format!("cannot create {}", directory.display()))?;
             }

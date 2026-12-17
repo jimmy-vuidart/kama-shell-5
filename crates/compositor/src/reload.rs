@@ -50,14 +50,12 @@ impl State {
         }
         let blur_changed = self.glass.blur != config.glass.blur;
         self.glass = config.glass;
-        if blur_changed {
-            if let Some(app_theme) = &self.app_theme {
-                app_theme.tell(crate::app_theme::AppAppearance {
-                    kind: self.theme.kind,
-                    accent: self.accent,
-                    glass_blur: self.glass.blur,
-                });
-            }
+        if blur_changed && let Some(app_theme) = &self.app_theme {
+            app_theme.tell(crate::app_theme::AppAppearance {
+                kind: self.theme.kind,
+                accent: self.accent,
+                glass_blur: self.glass.blur,
+            });
         }
         self.wallpaper_config = config.wallpaper.clone();
         self.refresh_wallpapers();
@@ -200,14 +198,14 @@ impl State {
             }
         }
         self.update_xwayland_primary();
-        if let Some((id, local)) = pointer_before {
-            if let Some(screen) = self.shell.screen(id) {
-                let target = Point::<f64, Logical>::from((
-                    f64::from(screen.rect.x) + local.x,
-                    f64::from(screen.rect.y) + local.y,
-                ));
-                self.relocate_pointer(target);
-            }
+        if let Some((id, local)) = pointer_before
+            && let Some(screen) = self.shell.screen(id)
+        {
+            let target = Point::<f64, Logical>::from((
+                f64::from(screen.rect.x) + local.x,
+                f64::from(screen.rect.y) + local.y,
+            ));
+            self.relocate_pointer(target);
         }
         self.after_rescale();
     }

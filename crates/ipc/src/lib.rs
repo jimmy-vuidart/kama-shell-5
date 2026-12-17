@@ -330,25 +330,56 @@ pub fn default_endpoint() -> Option<PathBuf> {
 #[derive(Debug, Default)]
 pub struct LineBuffer {
     pending: Vec<u8>,
+    /// True while discarding the tail of a line that exceeded [`MAX_LINE`].
+    discarding: bool,
 }
 
 impl LineBuffer {
     /// Takes what was just read; returns the lines it completes, without
-    /// their end. A line that is not text, or far too long, is skipped.
+    /// their end. A line that is not text, or longer than [`MAX_LINE`], is skipped.
     pub fn push(&mut self, bytes: &[u8]) -> Vec<String> {
-        self.pending.extend_from_slice(bytes);
         let mut lines = Vec::new();
-        while let Some(end) = self.pending.iter().position(|byte| *byte == b'\n') {
-            let line: Vec<u8> = self.pending.drain(..=end).collect();
-            if let Ok(text) = String::from_utf8(line) {
-                let text = text.trim();
-                if !text.is_empty() {
-                    lines.push(text.to_owned());
+        let mut rest = bytes;
+        while !rest.is_empty() {
+            if self.discarding {
+                match rest.iter().position(|byte| *byte == b'\n') {
+                    Some(end) => {
+                        self.discarding = false;
+                        rest = &rest[end + 1..];
+                    }
+                    None => break,
                 }
+                continue;
+            }
+            if let Some(end) = rest.iter().position(|byte| *byte == b'\n') {
+                let chunk = &rest[..end];
+                if self.pending.len().saturating_add(chunk.len()) <= MAX_LINE {
+                    let mut raw = std::mem::take(&mut self.pending);
+                    raw.extend_from_slice(chunk);
+                    if let Ok(text) = std::str::from_utf8(&raw) {
+                        let text = text.trim();
+                        if !text.is_empty() {
+                            lines.push(text.to_owned());
+                        }
+                    }
+                    raw.clear();
+                    self.pending = raw;
+                } else {
+                    self.pending.clear();
+                }
+                rest = &rest[end + 1..];
+            } else {
+                if self.pending.len().saturating_add(rest.len()) > MAX_LINE {
+                    self.pending.clear();
+                    self.discarding = true;
+                } else {
+                    self.pending.extend_from_slice(rest);
+                }
+                break;
             }
         }
-        if self.pending.len() > MAX_LINE {
-            self.pending.clear();
+        if self.pending.is_empty() && self.pending.capacity() > 8192 {
+            self.pending.shrink_to(8192);
         }
         lines
     }
@@ -590,9 +621,13 @@ mod tests {
     fn a_line_that_never_ends_is_dropped() {
         let mut buffer = LineBuffer::default();
 
-        buffer.push(&vec![b'x'; MAX_LINE + 1]);
-
-        assert_eq!(buffer.push(b"\nquit\n"), ["quit"]);
+        assert!(buffer.push(&vec![b'x'; MAX_LINE + 1]).is_empty());
+        // The tail of the oversized line (before `\n`) must also be discarded.
+        assert_eq!(buffer.push(b"tail\nquit\n"), ["quit"]);
+        // A single oversized chunk that includes `\n` is also dropped.
+        let mut huge = vec![b'y'; MAX_LINE + 1];
+        huge.extend_from_slice(b"\nok\n");
+        assert_eq!(buffer.push(&huge), ["ok"]);
     }
 
     #[test]

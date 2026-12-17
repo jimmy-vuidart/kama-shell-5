@@ -14,6 +14,7 @@ use aes::cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit};
 use hkdf::Hkdf;
 use num_bigint::BigUint;
 use sha2::Sha256;
+use zeroize::Zeroizing;
 
 pub const PLAIN: &str = "plain";
 pub const DH_AES: &str = "dh-ietf1024-sha256-aes128-cbc-pkcs7";
@@ -47,7 +48,7 @@ pub enum TransportError {
 /// How the secrets of one session are carried.
 pub struct Transport {
     /// `None` for `plain`.
-    key: Option<[u8; BLOCK]>,
+    key: Option<Zeroizing<[u8; BLOCK]>>,
 }
 
 impl Transport {
@@ -58,8 +59,11 @@ impl Transport {
         match algorithm {
             PLAIN => Ok((Self { key: None }, Vec::new())),
             DH_AES => {
+                // Reject oversized client public keys before generating a keypair
+                // or parsing arbitrary-precision integers (DoS guard).
+                let peer = parse_peer_public(input)?;
                 let (private, public) = keypair()?;
-                let key = agree(&private, input)?;
+                let key = agree_parsed(&private, &peer);
                 Ok((Self { key: Some(key) }, public))
             }
             other => Err(TransportError::Unsupported(other.to_owned())),
@@ -73,7 +77,7 @@ impl Transport {
         };
         let mut iv = [0; BLOCK];
         random(&mut iv)?;
-        let value = Encryptor::new(key.into(), &iv.into()).encrypt_padded_vec::<Pkcs7>(secret);
+        let value = Encryptor::new((&**key).into(), &iv.into()).encrypt_padded_vec::<Pkcs7>(secret);
         Ok((iv.to_vec(), value))
     }
 
@@ -88,7 +92,7 @@ impl Transport {
         if value.is_empty() || !value.len().is_multiple_of(BLOCK) {
             return Err(TransportError::BadSecret);
         }
-        Decryptor::new(key.into(), &iv.into())
+        Decryptor::new((&**key).into(), &iv.into())
             .decrypt_padded_vec::<Pkcs7>(value)
             .map_err(|_| TransportError::BadSecret)
     }
@@ -104,32 +108,47 @@ fn prime() -> BigUint {
 
 /// A private exponent, and the public key that goes with it.
 fn keypair() -> Result<(BigUint, Vec<u8>), TransportError> {
-    let mut bytes = [0; PRIME_BYTES];
-    random(&mut bytes)?;
+    let mut bytes = Zeroizing::new([0; PRIME_BYTES]);
+    random(bytes.as_mut())?;
     let prime = prime();
     // Between 2 and p - 2.
-    let private = BigUint::from_bytes_be(&bytes) % (&prime - 3u32) + 2u32;
+    let private = BigUint::from_bytes_be(bytes.as_slice()) % (&prime - 3u32) + 2u32;
     let public = BigUint::from(GENERATOR).modpow(&private, &prime);
     Ok((private, public.to_bytes_be()))
 }
 
-/// The AES key both sides derive from their private exponent and the
-/// public key of the other.
-fn agree(private: &BigUint, peer: &[u8]) -> Result<[u8; BLOCK], TransportError> {
+fn parse_peer_public(peer: &[u8]) -> Result<BigUint, TransportError> {
+    // Allow at most `PRIME_BYTES * 2` bytes (e.g. leading zero padding).
+    if peer.is_empty() || peer.len() > PRIME_BYTES * 2 {
+        return Err(TransportError::BadPublicKey);
+    }
     let prime = prime();
     let peer = BigUint::from_bytes_be(peer);
     // 1 and p - 1 would give away the shared number.
     if peer <= BigUint::from(1u32) || peer >= &prime - 1u32 {
         return Err(TransportError::BadPublicKey);
     }
-    let shared = peer.modpow(private, &prime).to_bytes_be();
-    let mut padded = [0; PRIME_BYTES];
+    Ok(peer)
+}
+
+fn agree_parsed(private: &BigUint, peer: &BigUint) -> Zeroizing<[u8; BLOCK]> {
+    let prime = prime();
+    let shared = Zeroizing::new(peer.modpow(private, &prime).to_bytes_be());
+    let mut padded = Zeroizing::new([0; PRIME_BYTES]);
     padded[PRIME_BYTES - shared.len()..].copy_from_slice(&shared);
-    let mut key = [0; BLOCK];
-    Hkdf::<Sha256>::new(None, &padded)
-        .expand(&[], &mut key)
+    let mut key = Zeroizing::new([0; BLOCK]);
+    Hkdf::<Sha256>::new(None, padded.as_slice())
+        .expand(&[], key.as_mut())
         .expect("16 bytes is a valid length for HKDF-SHA256");
-    Ok(key)
+    key
+}
+
+/// The AES key both sides derive from their private exponent and the
+/// public key of the other.
+#[cfg(test)]
+fn agree(private: &BigUint, peer: &[u8]) -> Result<Zeroizing<[u8; BLOCK]>, TransportError> {
+    let peer = parse_peer_public(peer)?;
+    Ok(agree_parsed(private, &peer))
 }
 
 #[cfg(test)]
@@ -204,6 +223,10 @@ mod tests {
         ));
         assert!(matches!(
             Transport::open(DH_AES, &below_prime),
+            Err(TransportError::BadPublicKey)
+        ));
+        assert!(matches!(
+            Transport::open(DH_AES, &[2; PRIME_BYTES * 2 + 1]),
             Err(TransportError::BadPublicKey)
         ));
     }

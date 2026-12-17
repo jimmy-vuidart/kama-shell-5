@@ -47,6 +47,13 @@ fn service() -> impl Stream<Item = Update> {
             };
 
             let web_url = config.service_url();
+            let loopback = config.is_loopback();
+            if !loopback && !web_url.starts_with("https://") {
+                tracing::warn!(%web_url, "refusing to send Syncthing API key over plain HTTP to non-loopback host");
+                send_if_changed(&mut output, &mut last_sent, Syncthing::disconnected()).await;
+                tokio::time::sleep(RETRY_DELAY).await;
+                continue;
+            }
             let short_agent = build_agent(&config, SHORT_TIMEOUT);
             let events_agent = build_agent(&config, EVENTS_CLIENT_TIMEOUT);
 
@@ -292,11 +299,18 @@ fn cli_config_path() -> Option<String> {
 }
 
 fn build_agent(config: &GuiConfig, timeout: Duration) -> ureq::Agent {
+    let loopback = config.is_loopback();
     let mut builder = ureq::Agent::config_builder()
         .timeout_global(Some(timeout))
-        .http_status_as_error(false);
+        .http_status_as_error(false)
+        .max_redirects(0);
+    if loopback {
+        builder = builder.proxy(None);
+    } else {
+        builder = builder.https_only(true);
+    }
     // Syncthing uses a self-signed certificate when HTTPS is enabled on localhost.
-    if config.tls && config.is_loopback() {
+    if config.tls && loopback {
         builder = builder.tls_config(
             ureq::tls::TlsConfig::builder()
                 .disable_verification(true)

@@ -63,12 +63,23 @@ impl Syncthing {
 }
 
 /// GUI/REST API connection settings extracted from Syncthing's `config.xml`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct GuiConfig {
     pub enabled: bool,
     pub tls: bool,
     pub address: String,
     pub api_key: String,
+}
+
+impl std::fmt::Debug for GuiConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GuiConfig")
+            .field("enabled", &self.enabled)
+            .field("tls", &self.tls)
+            .field("address", &self.address)
+            .field("api_key", &"[redacted]")
+            .finish()
+    }
 }
 
 impl GuiConfig {
@@ -83,19 +94,14 @@ impl GuiConfig {
         format!("{scheme}://{host_port}")
     }
 
-    /// Whether the normalized address points to the local loopback interface.
+    /// Whether the normalized address points strictly to the local loopback interface.
     pub fn is_loopback(&self) -> bool {
         let url = self.service_url();
         let rest = url
             .strip_prefix("https://")
             .or_else(|| url.strip_prefix("http://"))
             .unwrap_or(&url);
-        let host = if let Some(bracketed) = rest.strip_prefix('[') {
-            bracketed.split(']').next().unwrap_or("")
-        } else {
-            rest.split(':').next().unwrap_or("")
-        };
-        matches!(host, "127.0.0.1" | "localhost" | "::1")
+        crate::model::gdrive::is_strict_loopback_authority(rest)
     }
 }
 

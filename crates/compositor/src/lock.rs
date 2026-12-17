@@ -169,16 +169,16 @@ impl<L: PartialEq> LockMachine<L> {
                 }
             }
             LockPhase::Defunct => {
-                // Screens are already showing black and desktop content has
-                // never been exposed since the original lock.
-                self.pending_outputs.clear();
+                // Only confirm immediately if every output already presented a
+                // cleared frame before (or after) the previous locker died.
+                let confirm_now = self.pending_outputs.is_empty();
                 self.phase = LockPhase::Locked {
                     owner: lock,
-                    confirmed: true,
+                    confirmed: confirm_now,
                 };
                 LockDecision::Accept {
                     newly_locked: false,
-                    confirm_now: true,
+                    confirm_now,
                 }
             }
         }
@@ -187,40 +187,53 @@ impl<L: PartialEq> LockMachine<L> {
     /// Marks an output (or all outputs when `None`) as having presented a
     /// cleared locked frame. Returns `true` if `locked` should be sent now.
     pub fn mark_output_presented(&mut self, output: Option<OutputId>) -> bool {
-        let LockPhase::Locked { confirmed, .. } = &mut self.phase else {
-            return false;
-        };
-        if *confirmed {
-            return false;
-        }
-        match output {
+        let remove = |pending: &mut HashSet<OutputId>| match output {
             Some(id) => {
-                self.pending_outputs.remove(&id);
+                pending.remove(&id);
             }
             None => {
-                self.pending_outputs.clear();
+                pending.clear();
             }
-        }
-        if self.pending_outputs.is_empty() {
-            *confirmed = true;
-            true
-        } else {
-            false
+        };
+        match &mut self.phase {
+            LockPhase::Unlocked => false,
+            LockPhase::Defunct => {
+                remove(&mut self.pending_outputs);
+                false
+            }
+            LockPhase::Locked { confirmed, .. } => {
+                if *confirmed {
+                    return false;
+                }
+                remove(&mut self.pending_outputs);
+                if self.pending_outputs.is_empty() {
+                    *confirmed = true;
+                    true
+                } else {
+                    false
+                }
+            }
         }
     }
 
     /// Forces confirmation (e.g. when the session pauses on a VT switch).
     /// Returns `true` if the lock was waiting for confirmation.
     pub fn force_confirm(&mut self) -> bool {
-        let LockPhase::Locked { confirmed, .. } = &mut self.phase else {
-            return false;
-        };
-        if *confirmed {
-            return false;
+        match &mut self.phase {
+            LockPhase::Unlocked => false,
+            LockPhase::Defunct => {
+                self.pending_outputs.clear();
+                false
+            }
+            LockPhase::Locked { confirmed, .. } => {
+                if *confirmed {
+                    return false;
+                }
+                *confirmed = true;
+                self.pending_outputs.clear();
+                true
+            }
         }
-        *confirmed = true;
-        self.pending_outputs.clear();
-        true
     }
 
     /// Unlocks the session upon explicit `unlock_and_destroy` from the live
@@ -236,11 +249,11 @@ impl<L: PartialEq> LockMachine<L> {
     }
 
     /// Records that the owning lock client disconnected without unlocking.
-    /// The session stays locked in [`LockPhase::Defunct`].
+    /// The session stays locked in [`LockPhase::Defunct`], preserving any
+    /// outputs that have not yet presented a cleared frame.
     pub fn owner_died(&mut self) -> bool {
         if matches!(self.phase, LockPhase::Locked { .. }) {
             self.phase = LockPhase::Defunct;
-            self.pending_outputs.clear();
             true
         } else {
             false
@@ -323,6 +336,7 @@ impl SessionLockHandler for State {
         info!("session unlocked");
         self.lock.pending_confirmation = None;
         self.lock.surfaces.clear();
+        self.backend.clear_lock_frames();
 
         // If the cursor was a surface owned by the locker, reset to default.
         if matches!(self.cursor_status, CursorImageStatus::Surface(_)) {
@@ -596,20 +610,19 @@ impl State {
                 .filter(|surface| surface.alive())
                 .map(|surface| KeyFocus::from(surface.wl_surface().clone()))
         };
-        if let Some(screen) = self.pointer_screen() {
-            if let Some(focus) = on_output(screen.id) {
-                return Some(focus);
-            }
+        if let Some(screen) = self.pointer_screen()
+            && let Some(focus) = on_output(screen.id)
+        {
+            return Some(focus);
         }
         if let Some(center) = self
             .shell
             .screens
             .iter()
             .find(|screen| screen.role == OutputRole::Center)
+            && let Some(focus) = on_output(center.id)
         {
-            if let Some(focus) = on_output(center.id) {
-                return Some(focus);
-            }
+            return Some(focus);
         }
         self.lock
             .surfaces
@@ -863,11 +876,20 @@ mod tests {
     #[test]
     fn locker_crash_before_confirmation_also_stays_locked() {
         let mut machine = LockMachine::<u32>::default();
-        machine.request_lock(1, [OutputId(0)]);
+        machine.request_lock(1, [OutputId(0), OutputId(1)]);
         assert!(machine.owner_died());
         assert!(machine.is_locked());
         assert_eq!(machine.phase(), &LockPhase::Defunct);
+        // One output clears while defunct: still waiting for the other.
         assert!(!machine.mark_output_presented(Some(OutputId(0))));
+        assert_eq!(
+            machine.request_lock(2, [OutputId(0), OutputId(1)]),
+            LockDecision::Accept {
+                newly_locked: false,
+                confirm_now: false,
+            }
+        );
+        assert!(machine.mark_output_presented(Some(OutputId(1))));
     }
 
     #[test]

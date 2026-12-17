@@ -290,13 +290,12 @@ pub async fn trash_entries_in(paths: Vec<PathBuf>, trash_base: PathBuf) -> Resul
             std::fs::write(&info_path, info_text)
                 .map_err(|e| format!("Écriture .trashinfo impossible : {e}"))?;
 
-            if std::fs::rename(&src, &dst_path).is_err() {
-                if let Err(err) = copy_recursive(&src, &dst_path, &ProgressHandle::default())
+            if std::fs::rename(&src, &dst_path).is_err()
+                && let Err(err) = copy_recursive(&src, &dst_path, &ProgressHandle::default())
                     .and_then(|()| remove_path_sync(&src))
-                {
-                    let _ = std::fs::remove_file(&info_path);
-                    return Err(err);
-                }
+            {
+                let _ = std::fs::remove_file(&info_path);
+                return Err(err);
             }
             count += 1;
         }
@@ -473,9 +472,14 @@ pub async fn compress_entries(
         }
     }
     cmd.arg(&archive_path);
+    cmd.arg("--");
     for s in &sources {
+        if s.parent() != Some(parent.as_path()) {
+            return Err("Tous les éléments à compresser doivent être dans le même dossier.".into());
+        }
         if let Some(name) = s.file_name() {
-            cmd.arg(name);
+            // Prefix with `./` so bsdtar never interprets names starting with `-` or `@`.
+            cmd.arg(Path::new(".").join(name));
         }
     }
 
