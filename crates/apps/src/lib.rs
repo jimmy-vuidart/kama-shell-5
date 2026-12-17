@@ -5,6 +5,7 @@
 
 mod appearance;
 mod catalog;
+pub mod desktop;
 mod icons;
 mod reversal;
 #[cfg(windows)]

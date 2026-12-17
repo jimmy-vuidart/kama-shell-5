@@ -10,6 +10,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use coquille_apps::desktop::{DesktopFile, list};
+
 use crate::model::Choice;
 
 /// A user-facing default application category.
@@ -267,55 +269,22 @@ fn scan_desktop_apps(dirs: &[PathBuf]) -> Vec<DesktopApp> {
 
 /// Parses a single `.desktop` file's `[Desktop Entry]` section.
 pub fn parse_desktop_entry(id: &str, content: &str) -> Option<DesktopApp> {
-    let mut in_entry = false;
-    let mut is_app = false;
-    let mut hidden = false;
-    let mut no_display = false;
-    let mut name: Option<String> = None;
-    let mut name_fr: Option<String> = None;
-    let mut mimes = Vec::new();
-
-    for raw in content.lines() {
-        let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        if line.starts_with('[') {
-            in_entry = line == "[Desktop Entry]";
-            continue;
-        }
-        if !in_entry {
-            continue;
-        }
-        let Some((key, val)) = line.split_once('=') else {
-            continue;
-        };
-        let key = key.trim();
-        let val = val.trim();
-        match key {
-            "Type" => is_app = val == "Application",
-            "Hidden" => hidden = val.eq_ignore_ascii_case("true"),
-            "NoDisplay" => no_display = val.eq_ignore_ascii_case("true"),
-            "Name" => name = Some(val.to_owned()),
-            "Name[fr]" | "Name[fr_FR]" => name_fr = Some(val.to_owned()),
-            "MimeType" => {
-                for m in val.split(';').map(str::trim).filter(|m| !m.is_empty()) {
-                    mimes.push(m.to_ascii_lowercase());
-                }
-            }
-            _ => {}
-        }
-    }
-
-    if !is_app || hidden {
+    let file = DesktopFile::parse(content);
+    let entry = file.entry()?;
+    if entry.get("Type") != Some("Application") || entry.is_true("Hidden") {
         return None;
     }
-    let display = name_fr.or(name)?;
+    let french = ["fr_FR".to_owned(), "fr".to_owned()];
     Some(DesktopApp {
         id: id.to_owned(),
-        name: display,
-        mimes,
-        no_display,
+        name: entry.translated("Name", &french)?,
+        mimes: entry
+            .get("MimeType")
+            .map_or_else(Vec::new, list)
+            .into_iter()
+            .map(|mime| mime.to_ascii_lowercase())
+            .collect(),
+        no_display: entry.is_true("NoDisplay"),
     })
 }
 

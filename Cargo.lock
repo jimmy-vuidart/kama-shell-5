@@ -835,6 +835,7 @@ name = "coquille-settings"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "coquille-apps",
  "coquille-config",
  "coquille-ipc",
  "coquille-login-core",

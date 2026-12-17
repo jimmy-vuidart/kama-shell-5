@@ -5,6 +5,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
+use crate::desktop::{DesktopFile, list};
+
 /// An application the user can start.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct App {
@@ -39,82 +41,37 @@ pub struct AppAction {
 /// hidden, without a command, or only there to open files.
 /// `languages` are tried in order for the translated name (`fr_FR`, `fr`).
 pub fn parse_entry(id: &str, text: &str, languages: &[String]) -> Option<App> {
-    // The keys of each group: `[Desktop Entry]`, `[Desktop Action new-window]`…
-    let mut groups: BTreeMap<&str, BTreeMap<&str, &str>> = BTreeMap::new();
-    let mut group = None;
-    for line in text.lines().map(str::trim) {
-        if let Some(name) = line
-            .strip_prefix('[')
-            .and_then(|line| line.strip_suffix(']'))
-        {
-            group = Some(name);
-        } else if let Some(group) = group.filter(|_| !line.starts_with('#'))
-            && let Some((key, value)) = line.split_once('=')
-        {
-            let fields = groups.entry(group).or_default();
-            fields.entry(key.trim()).or_insert_with(|| value.trim());
-        }
-    }
-    let entry = groups.get("Desktop Entry")?;
-    let field = |key: &str| entry.get(key).copied().filter(|value| !value.is_empty());
-    let is = |key: &str| field(key) == Some("true");
-    if field("Type") != Some("Application") || is("NoDisplay") || is("Hidden") {
+    let file = DesktopFile::parse(text);
+    let entry = file.entry()?;
+    if entry.get("Type") != Some("Application")
+        || entry.is_true("NoDisplay")
+        || entry.is_true("Hidden")
+    {
         return None;
     }
-    let terminal = is("Terminal");
-    let command = runnable(field("Exec")?, terminal)?;
-    let actions = field("Actions").map_or_else(Vec::new, list).into_iter();
+    let terminal = entry.is_true("Terminal");
+    let command = runnable(entry.get("Exec")?, terminal)?;
+    let actions = entry.get("Actions").map_or_else(Vec::new, list).into_iter();
     let actions = actions
         .filter_map(|action: String| {
-            let fields = groups.get(format!("Desktop Action {action}").as_str())?;
-            let name = translated(fields, "Name", languages)?;
+            let fields = file.group(&format!("Desktop Action {action}"))?;
+            let name = fields.translated("Name", languages)?;
             let command = runnable(fields.get("Exec")?, terminal)?;
             Some(AppAction { name, command })
         })
         .collect();
     Some(App {
         id: id.to_owned(),
-        name: translated(entry, "Name", languages)?,
+        name: entry.translated("Name", languages)?,
         command,
-        icon: field("Icon").map(str::to_owned),
-        wm_class: field("StartupWMClass").map(str::to_owned),
-        generic_name: translated(entry, "GenericName", languages),
-        keywords: translated(entry, "Keywords", languages)
+        icon: entry.get("Icon").map(str::to_owned),
+        wm_class: entry.get("StartupWMClass").map(str::to_owned),
+        generic_name: entry.translated("GenericName", languages),
+        keywords: entry
+            .translated("Keywords", languages)
             .map_or_else(Vec::new, |words| list(&words)),
         actions,
     })
-}
-
-/// The value of `key` in the first of `languages` it is translated into,
-/// else as it is written.
-fn translated(fields: &BTreeMap<&str, &str>, key: &str, languages: &[String]) -> Option<String> {
-    let value = |key: &str| fields.get(key).copied().filter(|value| !value.is_empty());
-    languages
-        .iter()
-        .find_map(|language| value(&format!("{key}[{language}]")))
-        .or_else(|| value(key))
-        .map(str::to_owned)
-}
-
-/// The items of a list value (`Actions`, `Keywords`), separated by `;`
-/// (written `\;` inside an item).
-fn list(value: &str) -> Vec<String> {
-    let mut items = Vec::new();
-    let mut item = String::new();
-    let mut characters = value.chars();
-    while let Some(character) = characters.next() {
-        match character {
-            '\\' => item.extend(characters.next()),
-            ';' => items.push(std::mem::take(&mut item)),
-            other => item.push(other),
-        }
-    }
-    items.push(item);
-    items
-        .into_iter()
-        .map(|item| item.trim().to_owned())
-        .filter(|item| !item.is_empty())
-        .collect()
 }
 
 /// The command of an `Exec` line, ready for a shell: in a terminal when the
