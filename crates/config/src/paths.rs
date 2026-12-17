@@ -33,6 +33,48 @@ pub fn runtime_dir() -> Option<PathBuf> {
     runtime_dir_with(|k| std::env::var_os(k))
 }
 
+/// The user's home directory: `$HOME`, ignored when empty or relative
+/// (`%USERPROFILE%` on Windows).
+pub fn home_dir() -> Option<PathBuf> {
+    let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    unix_abs_env(&|k: &str| std::env::var_os(k), key)
+}
+
+/// `$XDG_CONFIG_HOME`, or `~/.config` (Unix base directory, not coquille's own).
+pub fn xdg_config_home() -> Option<PathBuf> {
+    xdg_home_with(|k| std::env::var_os(k), "XDG_CONFIG_HOME", ".config")
+}
+
+/// `$XDG_DATA_HOME`, or `~/.local/share`.
+pub fn xdg_data_home() -> Option<PathBuf> {
+    xdg_home_with(|k| std::env::var_os(k), "XDG_DATA_HOME", ".local/share")
+}
+
+/// `$XDG_STATE_HOME`, or `~/.local/state`.
+pub fn xdg_state_home() -> Option<PathBuf> {
+    xdg_home_with(|k| std::env::var_os(k), "XDG_STATE_HOME", ".local/state")
+}
+
+/// `$XDG_CACHE_HOME`, or `~/.cache`.
+pub fn xdg_cache_home() -> Option<PathBuf> {
+    xdg_home_with(|k| std::env::var_os(k), "XDG_CACHE_HOME", ".cache")
+}
+
+/// A directory named by an environment variable, when absolute and non-empty.
+pub fn unix_env_dir(key: &str) -> Option<PathBuf> {
+    unix_abs_env(&|k: &str| std::env::var_os(k), key)
+}
+
+/// An XDG base directory: the variable when absolute and non-empty, else
+/// `fallback` under an absolute `$HOME`.
+fn xdg_home_with(
+    env: impl Fn(&str) -> Option<OsString>,
+    key: &str,
+    fallback: &str,
+) -> Option<PathBuf> {
+    unix_abs_env(&env, key).or_else(|| Some(unix_abs_env(&env, "HOME")?.join(fallback)))
+}
+
 #[cfg(windows)]
 fn config_dir_with(env: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     windows_config_dir_with(env)
@@ -73,7 +115,6 @@ fn runtime_dir_with(env: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     unix_abs_env(&env, "XDG_RUNTIME_DIR")
 }
 
-#[cfg_attr(windows, allow(dead_code))]
 fn unix_abs_env(env: &impl Fn(&str) -> Option<OsString>, key: &str) -> Option<PathBuf> {
     env(key)
         .filter(|v| !v.is_empty())
@@ -143,6 +184,26 @@ mod tests {
                 .find(|(k, _)| *k == key)
                 .map(|(_, v)| OsString::from(v))
         }
+    }
+
+    #[test]
+    fn xdg_base_directories_reject_empty_or_relative_values() {
+        let env = fake_env(&[("XDG_CACHE_HOME", "/var/cache/me"), ("HOME", "/home/alice")]);
+        assert_eq!(
+            xdg_home_with(&env, "XDG_CACHE_HOME", ".cache"),
+            Some(PathBuf::from("/var/cache/me"))
+        );
+        assert_eq!(
+            xdg_home_with(&env, "XDG_DATA_HOME", ".local/share"),
+            Some(PathBuf::from("/home/alice/.local/share"))
+        );
+        let bad = fake_env(&[("XDG_STATE_HOME", "relative"), ("HOME", "/home/alice")]);
+        assert_eq!(
+            xdg_home_with(&bad, "XDG_STATE_HOME", ".local/state"),
+            Some(PathBuf::from("/home/alice/.local/state"))
+        );
+        let empty = fake_env(&[("XDG_CONFIG_HOME", ""), ("HOME", "")]);
+        assert_eq!(xdg_home_with(&empty, "XDG_CONFIG_HOME", ".config"), None);
     }
 
     #[test]

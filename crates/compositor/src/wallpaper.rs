@@ -418,13 +418,8 @@ fn wallpaper_search_dirs() -> Vec<PathBuf> {
     }
 
     // 3. User data dir: $XDG_DATA_HOME/coquille/wallpapers
-    if let Some(data_home) = std::env::var_os("XDG_DATA_HOME") {
-        let xdg = PathBuf::from(data_home).join("coquille/wallpapers");
-        if xdg.is_dir() && !dirs.contains(&xdg) {
-            dirs.push(xdg);
-        }
-    } else if let Some(home) = std::env::var_os("HOME") {
-        let user_share = PathBuf::from(home).join(".local/share/coquille/wallpapers");
+    if let Some(data_home) = coquille_config::paths::xdg_data_home() {
+        let user_share = data_home.join("coquille/wallpapers");
         if user_share.is_dir() && !dirs.contains(&user_share) {
             dirs.push(user_share);
         }

@@ -363,10 +363,7 @@ pub fn parse(text: &str) -> Result<Config, toml::de::Error> {
 
 /// Where the configuration is read from when no path is given.
 pub fn default_path() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".config")))?;
-    Some(base.join("coquille/config.toml"))
+    Some(coquille_config::paths::xdg_config_home()?.join("coquille/config.toml"))
 }
 
 /// Reads the configuration. A missing file gives the defaults; so does a

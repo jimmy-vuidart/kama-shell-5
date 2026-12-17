@@ -191,10 +191,9 @@ impl DefaultApps {
     pub fn set(&mut self, category: DefaultCategory, desktop_id: &str) -> Result<(), String> {
         let existing = std::fs::read_to_string(&self.mimeapps_path).unwrap_or_default();
         let updated = update_mimeapps(&existing, category.mimes(), desktop_id);
-        if let Some(parent) = self.mimeapps_path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        std::fs::write(&self.mimeapps_path, updated).map_err(|e| e.to_string())?;
+        // Dotfile managers often link `mimeapps.list`: replace its target.
+        coquille_config::write_atomic(&self.mimeapps_path, updated.as_bytes(), 0o644, true)
+            .map_err(|e| e.to_string())?;
         self.current.insert(category, desktop_id.to_owned());
         Ok(())
     }
@@ -215,20 +214,16 @@ pub fn uniform_default(
 
 /// Default path of the user's `mimeapps.list` (`~/.config/mimeapps.list`).
 pub fn default_mimeapps_path() -> PathBuf {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+    coquille_config::paths::xdg_config_home()
         .unwrap_or_else(|| PathBuf::from("/tmp"))
         .join("mimeapps.list")
 }
 
 fn desktop_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    if let Some(data_home) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
-        dirs.push(PathBuf::from(data_home).join("applications"));
-    } else if let Some(home) = std::env::var_os("HOME") {
-        let h = PathBuf::from(home);
+    if let Some(data_home) = coquille_config::paths::unix_env_dir("XDG_DATA_HOME") {
+        dirs.push(data_home.join("applications"));
+    } else if let Some(h) = coquille_config::paths::home_dir() {
         dirs.push(h.join(".local/share/applications"));
         dirs.push(h.join(".local/share/flatpak/exports/share/applications"));
     }

@@ -28,16 +28,12 @@ pub fn mime_db() -> &'static MimeDb {
 
 /// Returns the user's home directory, if set.
 pub fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from)
+    coquille_config::paths::home_dir()
 }
 
 /// Returns the XDG user Trash directory (`~/.local/share/Trash`).
 pub fn trash_dir() -> PathBuf {
-    let data = std::env::var_os("XDG_DATA_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| home_dir().map(|h| h.join(".local/share")))
-        .unwrap_or_else(|| PathBuf::from("/tmp"));
+    let data = coquille_config::paths::xdg_data_home().unwrap_or_else(|| PathBuf::from("/tmp"));
     data.join("Trash")
 }
 
@@ -178,10 +174,7 @@ fn read_starred(starred: &BTreeSet<PathBuf>) -> Vec<FileEntry> {
 
 /// Reads recently used files from FreeDesktop `~/.local/share/recently-used.xbel`.
 fn read_recent() -> Vec<FileEntry> {
-    let data = std::env::var_os("XDG_DATA_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| home_dir().map(|h| h.join(".local/share")));
+    let data = coquille_config::paths::xdg_data_home();
     let Some(xbel) = data.map(|d| d.join("recently-used.xbel")) else {
         return Vec::new();
     };
@@ -283,10 +276,7 @@ pub async fn count_children(dirs: Vec<PathBuf>) -> Vec<(PathBuf, usize)> {
 
 /// Parent directory holding `recently-used.xbel` (for `inotify` watching).
 pub fn recent_dir() -> Option<PathBuf> {
-    std::env::var_os("XDG_DATA_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| home_dir().map(|h| h.join(".local/share")))
+    coquille_config::paths::xdg_data_home()
 }
 
 /// Computes free space in bytes for `dir` via `libc::statvfs` (no subprocess).

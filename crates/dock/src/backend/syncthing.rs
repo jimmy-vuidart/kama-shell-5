@@ -255,16 +255,11 @@ fn discover_config() -> Option<GuiConfig> {
     if let Some(path) = cli_config_path() {
         candidates.push(PathBuf::from(path));
     }
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    if let Some(state_dir) = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from) {
+    if let Some(state_dir) = coquille_config::paths::xdg_state_home() {
         candidates.push(state_dir.join("syncthing/config.xml"));
-    } else if let Some(home) = &home {
-        candidates.push(home.join(".local/state/syncthing/config.xml"));
     }
-    if let Some(config_dir) = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from) {
+    if let Some(config_dir) = coquille_config::paths::xdg_config_home() {
         candidates.push(config_dir.join("syncthing/config.xml"));
-    } else if let Some(home) = &home {
-        candidates.push(home.join(".config/syncthing/config.xml"));
     }
 
     for path in candidates {

@@ -428,11 +428,7 @@ fn count_dirty_vfs_meta(cache_dir: Option<PathBuf>, remote: &str) -> u64 {
 
 #[cfg(target_os = "linux")]
 fn default_rclone_cache_dir() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("XDG_CACHE_HOME") {
-        return Some(PathBuf::from(dir).join("rclone"));
-    }
-    let home = std::env::var_os("HOME")?;
-    Some(PathBuf::from(home).join(".cache/rclone"))
+    Some(coquille_config::paths::xdg_cache_home()?.join("rclone"))
 }
 
 #[cfg(target_os = "linux")]

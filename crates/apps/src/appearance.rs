@@ -5,10 +5,7 @@
 //! `settings.ini` of GTK serve X11 applications, and must not hold a dark
 //! preference left by another desktop.
 
-use std::fs::OpenOptions;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use coquille_theme::{
     Color, Gtk4Options, ThemeKind, effective_accent, nearest_gnome_accent_name, render_gtk3_css,
@@ -227,58 +224,18 @@ fn gtk4_user_css_path() -> Option<PathBuf> {
 }
 
 fn data_home() -> Option<PathBuf> {
-    std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/share")))
+    coquille_config::paths::xdg_data_home()
 }
 
-static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
-
+/// Writes `content` unless the file already holds it, through the shared
+/// atomic writer (unique sibling temporary, `fsync`, rename).
 fn write_atomic(path: &Path, content: &str) -> std::io::Result<()> {
     if let Ok(existing) = std::fs::read_to_string(path)
         && existing == content
     {
         return Ok(());
     }
-    let parent = path
-        .parent()
-        .filter(|dir| !dir.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    if parent != Path::new(".") {
-        std::fs::create_dir_all(parent)?;
-    }
-    let base = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("file");
-    let pid = std::process::id();
-    let (temporary, mut file) = loop {
-        let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let candidate = parent.join(format!(".{base}.{pid}.{seq}.coquille.tmp"));
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
-        {
-            Ok(file) => break (candidate, file),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error),
-        }
-    };
-    let result = file
-        .write_all(content.as_bytes())
-        .and_then(|()| file.sync_all());
-    drop(file);
-    if let Err(error) = result {
-        let _ = std::fs::remove_file(&temporary);
-        return Err(error);
-    }
-    if let Err(error) = std::fs::rename(&temporary, path) {
-        let _ = std::fs::remove_file(&temporary);
-        return Err(error);
-    }
-    Ok(())
+    coquille_config::write_atomic(path, content.as_bytes(), 0o644, false)
 }
 
 fn activate_import(user_css: &Path, target: &Path) -> std::io::Result<()> {
@@ -431,10 +388,7 @@ fn theme_directories(kind: &str, legacy: &str) -> Vec<PathBuf> {
 }
 
 fn config_home() -> Option<PathBuf> {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".config")))
+    coquille_config::paths::xdg_config_home()
 }
 
 fn get_setting(key: &str) -> Option<String> {

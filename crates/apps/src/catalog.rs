@@ -262,10 +262,7 @@ impl Catalog {
 
 /// Where desktop files and icons are looked for, the user's own first.
 pub fn data_directories() -> Vec<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let user = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(|| Some(home?.join(".local/share")));
+    let user = coquille_config::paths::xdg_data_home();
     let system = std::env::var("XDG_DATA_DIRS")
         .ok()
         .filter(|value| !value.is_empty())

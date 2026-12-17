@@ -159,12 +159,9 @@ impl GameNotes {
     }
 
     pub fn save(&self, state_dir: &Path) -> std::io::Result<()> {
-        std::fs::create_dir_all(state_dir)?;
         let path = state_dir.join("game_notes.json");
-        let tmp = state_dir.join(format!("game_notes.{}.tmp", std::process::id()));
         let json = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        std::fs::write(&tmp, json)?;
-        std::fs::rename(tmp, path)
+        coquille_config::write_atomic(&path, json.as_bytes(), 0o644, true)
     }
 
     pub fn get(&self, key: &str) -> Option<&str> {

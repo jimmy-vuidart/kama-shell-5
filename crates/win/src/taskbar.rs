@@ -28,11 +28,9 @@ impl TaskbarState {
     }
 
     pub fn save_to(&self, path: &Path) -> Result<(), String> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("create state dir: {e}"))?;
-        }
         let json = serde_json::to_string_pretty(self).map_err(|e| format!("serialize: {e}"))?;
-        fs::write(path, json).map_err(|e| format!("write taskbar state: {e}"))
+        coquille_config::write_atomic(path, json.as_bytes(), 0o644, true)
+            .map_err(|e| format!("write taskbar state: {e}"))
     }
 }
 

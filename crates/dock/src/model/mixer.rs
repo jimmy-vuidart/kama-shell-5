@@ -148,11 +148,8 @@ impl Volumes {
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(directory) = path.parent() {
-            std::fs::create_dir_all(directory)?;
-        }
         let text = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        std::fs::write(path, text)
+        coquille_config::write_atomic(path, text.as_bytes(), 0o644, true)
     }
 }
 

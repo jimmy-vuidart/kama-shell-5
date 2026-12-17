@@ -45,10 +45,7 @@ pub async fn load_sidebar() -> SidebarData {
 }
 
 fn config_home() -> Option<PathBuf> {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| home_dir().map(|h| h.join(".config")))
+    coquille_config::paths::xdg_config_home()
 }
 
 fn bookmarks_path() -> Option<PathBuf> {
@@ -90,10 +87,8 @@ pub async fn add_bookmark(path: PathBuf) -> Result<(), String> {
         if updated == base && file.exists() {
             return Ok(());
         }
-        if let Some(parent) = file.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        std::fs::write(&file, updated).map_err(|e| e.to_string())
+        coquille_config::write_atomic(&file, updated.as_bytes(), 0o644, true)
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -109,7 +104,8 @@ pub async fn remove_bookmark(path: PathBuf) -> Result<(), String> {
             return Ok(());
         };
         let updated = remove_bookmark_line(&content, &path);
-        std::fs::write(&file, updated).map_err(|e| e.to_string())
+        coquille_config::write_atomic(&file, updated.as_bytes(), 0o644, true)
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?

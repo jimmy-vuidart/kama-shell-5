@@ -673,6 +673,7 @@ dependencies = [
 name = "coquille-apps"
 version = "0.1.0"
 dependencies = [
+ "coquille-config",
  "coquille-theme",
  "freedesktop-icons",
  "image",

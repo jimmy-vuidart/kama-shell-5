@@ -19,11 +19,11 @@ name = "coquille-win-glass"
 path = "src/bin/glass_poc.rs"
 
 [dependencies]
+coquille-config.workspace = true
 serde.workspace = true
 serde_json = "1"
 
 [target.'cfg(windows)'.dependencies]
-coquille-config.workspace = true
 coquille-ipc.workspace = true
 coquille-model.workspace = true
 coquille-theme.workspace = true

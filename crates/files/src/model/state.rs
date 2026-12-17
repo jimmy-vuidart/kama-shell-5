@@ -111,11 +111,8 @@ impl FilesState {
 
     /// Default path for the state JSON file (`~/.local/state/coquille/files-state.json`).
     pub fn default_path() -> PathBuf {
-        let base = std::env::var_os("XDG_STATE_HOME")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))
-            .unwrap_or_else(|| PathBuf::from("/tmp"));
+        let base =
+            coquille_config::paths::xdg_state_home().unwrap_or_else(|| PathBuf::from("/tmp"));
         base.join("coquille/files-state.json")
     }
 
@@ -127,12 +124,9 @@ impl FilesState {
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
         let json =
             serde_json::to_string_pretty(self).map_err(|e| std::io::Error::other(e.to_string()))?;
-        std::fs::write(path, json)
+        coquille_config::write_atomic(path, json.as_bytes(), 0o644, true)
     }
 }
 
