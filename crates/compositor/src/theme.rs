@@ -12,7 +12,6 @@ pub struct Theme {
     pub backdrop: Rgba,
     /// Window background, visible where a client does not fill its frame.
     pub surface: Rgba,
-    pub titlebar: Rgba,
     /// Hairline under the title bar.
     pub separator: Rgba,
     pub text: Rgba,
@@ -20,8 +19,6 @@ pub struct Theme {
     /// Icons of buttons that do nothing yet.
     pub disabled: Rgba,
     pub accent: Rgba,
-    /// Button hover background.
-    pub button_hover: Rgba,
     pub close_hover: Rgba,
     /// Hover overlay on glass.
     pub hover: Rgba,
@@ -31,12 +28,8 @@ pub struct Theme {
     pub glass_strong: Rgba,
     /// 1px edge rim.
     pub rim: Rgba,
-    /// Card on top of glass.
-    pub card: Rgba,
     /// Soft shadows.
     pub shadow: Rgba,
-    /// Text laid on an accent fill.
-    pub on_accent: Rgba,
     /// The brushed metal of the gold theme.
     pub metal: Option<coquille_theme::Metal>,
 }
@@ -48,21 +41,17 @@ impl Theme {
             kind,
             backdrop: tokens.backdrop,
             surface: tokens.surface,
-            titlebar: tokens.titlebar,
             separator: tokens.separator,
             text: tokens.text,
             text_muted: tokens.muted,
             disabled: tokens.disabled,
             accent: tokens.accent,
-            button_hover: tokens.button_hover,
             close_hover: tokens.close_hover,
             hover: tokens.hover,
             glass: tokens.glass,
             glass_strong: tokens.glass_strong,
             rim: tokens.rim,
-            card: tokens.card,
             shadow: tokens.shadow,
-            on_accent: tokens.on_accent,
             metal: tokens.metal,
         }
     }

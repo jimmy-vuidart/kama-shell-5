@@ -29,12 +29,12 @@ pub async fn load_sidebar() -> SidebarData {
         .await
         .unwrap_or_default();
 
-    let (mut fstab_vols, mounted_targets) = tokio::task::spawn_blocking(load_fstab_sync)
+    let mut fstab_vols = tokio::task::spawn_blocking(load_fstab_sync)
         .await
         .unwrap_or_default();
 
     // Append local/removable partitions discovered via UDisks2 that are not already in fstab.
-    if let Ok(udisks_vols) = query_udisks_volumes(&fstab_vols, &mounted_targets).await {
+    if let Ok(udisks_vols) = query_udisks_volumes(&fstab_vols).await {
         fstab_vols.extend(udisks_vols);
     }
 
@@ -111,12 +111,11 @@ pub async fn remove_bookmark(path: PathBuf) -> Result<(), String> {
     .map_err(|e| e.to_string())?
 }
 
-fn load_fstab_sync() -> (Vec<Volume>, HashSet<PathBuf>) {
+fn load_fstab_sync() -> Vec<Volume> {
     let mountinfo = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
     let mounted = parse_mountinfo(&mountinfo);
     let fstab = std::fs::read_to_string("/etc/fstab").unwrap_or_default();
-    let vols = parse_fstab_volumes(&fstab, &mounted);
-    (vols, mounted)
+    parse_fstab_volumes(&fstab, &mounted)
 }
 
 type ManagedObjects = HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>>;
@@ -139,10 +138,7 @@ async fn reset_system_bus() {
 
 /// Queries `org.freedesktop.UDisks2` for user-relevant block filesystems
 /// (USB sticks, external drives, unmounted Windows/NTFS/ext4 partitions).
-async fn query_udisks_volumes(
-    existing_fstab: &[Volume],
-    _mounted: &HashSet<PathBuf>,
-) -> Result<Vec<Volume>, String> {
+async fn query_udisks_volumes(existing_fstab: &[Volume]) -> Result<Vec<Volume>, String> {
     let conn = system_bus().await.map_err(|e| e.to_string())?;
     let proxy = zbus::Proxy::new(
         &conn,

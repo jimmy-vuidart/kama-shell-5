@@ -21,17 +21,6 @@ pub const MIXER_GAP: f32 = 10.0;
 const POPOVER_RADIUS: f32 = 18.0;
 const POPOVER_PADDING: f32 = 14.0;
 
-/// Returns the left-to-right visual order of panels inside the popover row
-/// for the given side bar `side` and `mixer_open` state.
-#[cfg(test)]
-pub fn popover_order(side: Side, mixer_open: bool) -> &'static [&'static str] {
-    match (side, mixer_open) {
-        (_, false) => &["popover"],
-        (Side::Left, true) => &["popover", "mixer"],
-        (Side::Right, true) => &["mixer", "popover"],
-    }
-}
-
 /// Renders the full-screen transparent backdrop and the
 /// popover (notifications or control center, plus optional per-app mixer).
 pub fn view<'a>(dock: &'a Dock, popover: &'a Popover, palette: Palette) -> Element<'a, Message> {
@@ -123,14 +112,6 @@ pub fn view<'a>(dock: &'a Dock, popover: &'a Popover, palette: Palette) -> Eleme
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn popover_order_mirrors_between_left_and_right() {
-        assert_eq!(popover_order(Side::Left, false), &["popover"]);
-        assert_eq!(popover_order(Side::Right, false), &["popover"]);
-        assert_eq!(popover_order(Side::Left, true), &["popover", "mixer"]);
-        assert_eq!(popover_order(Side::Right, true), &["mixer", "popover"]);
-    }
 
     #[test]
     fn popover_dimensions_match_design_spec() {

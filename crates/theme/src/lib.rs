@@ -241,13 +241,9 @@ pub struct Metal {
     pub border_mid: Color,
     /// The peak of the shine.
     pub shine_peak: Color,
-    /// The faint glow under a lit edge.
-    pub bloom: Color,
     /// The diagonal sheen of a button: its edges, then its core.
     pub btn_shine_edge: Color,
     pub btn_shine_core: Color,
-    /// The single beam across an active surface.
-    pub active_shine_core: Color,
     /// An active surface: a 135° gradient through these stops, at
     /// `ACTIVE_STOPS` (the `--gold-metal` of kama-foundry's primary button).
     pub active_base: [Color; 5],
@@ -270,10 +266,8 @@ impl Metal {
         border_dim: Color::rgba(158, 111, 30, 87),
         border_mid: Color::rgba(212, 164, 66, 158),
         shine_peak: Color::rgb(0xff_f8_dc),
-        bloom: Color::rgba(245, 201, 106, 8),
         btn_shine_edge: Color::rgba(245, 201, 106, 23),
         btn_shine_core: Color::rgba(255, 248, 220, 61),
-        active_shine_core: Color::rgba(255, 250, 224, 189),
         active_base: [
             Color::rgb(0xc9_a4_52),
             Color::rgb(0xdd_bd_6e),

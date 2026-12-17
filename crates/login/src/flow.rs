@@ -24,7 +24,6 @@ pub enum Phase {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Note {
     Error(String),
-    Info(String),
 }
 
 /// What the flow wants done.

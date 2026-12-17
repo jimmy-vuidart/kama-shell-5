@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{Datelike, NaiveDate, Weekday};
+use chrono::{Datelike, NaiveDate};
 use serde::{Deserialize, Serialize};
 
 use crate::model::entry::{FileCategory, FileEntry, SortBy, sort_entries};
@@ -273,8 +273,6 @@ fn date_bucket(date: Option<NaiveDate>, today: NaiveDate) -> (GroupKey, String) 
             "L'année dernière".to_owned(),
         );
     }
-    // Avoid unused import warning for Weekday while keeping Monday semantics explicit.
-    let _ = Weekday::Mon;
     (
         GroupKey {
             order: 8,

@@ -123,7 +123,6 @@ fn note(login: &Login, palette: Palette) -> (String, Color) {
             ("Ouverture de la session…".to_owned(), palette.muted)
         }
         (Phase::Idle, Some(Note::Error(line))) => (line.clone(), style::DANGER),
-        (Phase::Idle, Some(Note::Info(line))) => (line.clone(), palette.muted),
         (Phase::Idle, None) => (String::new(), palette.muted),
     }
 }

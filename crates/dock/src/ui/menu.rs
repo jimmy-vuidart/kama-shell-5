@@ -198,16 +198,16 @@ fn screen_tile<'a>(
 
 fn item<'a>(action: MenuAction, palette: Palette) -> Element<'a, Message> {
     let name;
-    let (glyph, label, hint, color) = match &action {
-        MenuAction::NewWindow => (Glyph::Plus, "Nouvelle fenêtre", "", palette.text),
+    let (glyph, label, color) = match &action {
+        MenuAction::NewWindow => (Glyph::Plus, "Nouvelle fenêtre", palette.text),
         MenuAction::Run { name: full, .. } => {
             name = shortened(full, ACTION_NAME);
-            (Glyph::Play, name.as_str(), "", palette.text)
+            (Glyph::Play, name.as_str(), palette.text)
         }
-        MenuAction::Pin => (Glyph::Bookmark, "Épingler aux favoris", "", palette.text),
-        MenuAction::Unpin => (Glyph::Bookmark, "Retirer des favoris", "", palette.text),
-        MenuAction::Close(_) => (Glyph::Close, "Fermer la fenêtre", "", style::DANGER),
-        MenuAction::OpenOn(_) => (Glyph::Plus, "", "", palette.text),
+        MenuAction::Pin => (Glyph::Bookmark, "Épingler aux favoris", palette.text),
+        MenuAction::Unpin => (Glyph::Bookmark, "Retirer des favoris", palette.text),
+        MenuAction::Close(_) => (Glyph::Close, "Fermer la fenêtre", style::DANGER),
+        MenuAction::OpenOn(_) => (Glyph::Plus, "", palette.text),
     };
     let label = text(label.to_owned())
         .size(13)
@@ -218,7 +218,6 @@ fn item<'a>(action: MenuAction, palette: Palette) -> Element<'a, Message> {
         icons::glyph(glyph, 16.0, color),
         container(label).clip(true),
         space().width(Length::Fill),
-        text(hint).size(11).color(palette.muted)
     ]
     .spacing(12)
     .align_y(Alignment::Center);

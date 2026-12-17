@@ -241,7 +241,6 @@ pub fn capture_screen(state: &mut State, output_id: Option<OutputId>) -> anyhow:
 
 /// Pre-captured screen buffer for interactive region selection.
 pub struct ScreenFreeze {
-    pub output_id: OutputId,
     /// Logical; the pixmap has as many pixels as the screen.
     pub rect: Rect,
     pub scale: Scale,
@@ -283,7 +282,6 @@ pub fn freeze_screens(state: &mut State) -> ScreenshotFreeze {
                     None,
                 );
                 screens.push(ScreenFreeze {
-                    output_id: id,
                     rect,
                     scale,
                     pixmap,
