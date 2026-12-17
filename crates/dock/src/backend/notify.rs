@@ -217,6 +217,7 @@ impl Server {
             app: app_name,
             summary,
             body,
+            plain_body: String::new(),
             icon,
             actions: actions_from_flat(&actions),
             expire_ms: expire_from_timeout(expire_timeout).filter(|_| !critical),

@@ -1,6 +1,7 @@
 //! Desktop entries: reading one, and the catalog of all of them.
 
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
@@ -159,16 +160,56 @@ pub fn languages(lang: &str) -> Vec<String> {
 }
 
 /// Every application installed, in alphabetical order of their identifier.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default)]
 pub struct Catalog {
     apps: Vec<App>,
+    by_id: HashMap<String, usize>,
+    by_wm_class: HashMap<String, usize>,
+    by_last_part: HashMap<String, usize>,
+    by_program: HashMap<String, usize>,
+}
+
+impl PartialEq for Catalog {
+    fn eq(&self, other: &Self) -> bool {
+        self.apps == other.apps
+    }
+}
+
+impl Eq for Catalog {}
+
+fn insert_first(index: &mut HashMap<String, usize>, key: String, position: usize) {
+    if !key.is_empty() {
+        index.entry(key).or_insert(position);
+    }
 }
 
 impl Catalog {
     pub fn new(mut apps: Vec<App>) -> Self {
         apps.sort_by(|a, b| a.id.cmp(&b.id));
         apps.dedup_by(|a, b| a.id == b.id);
-        Self { apps }
+        let len = apps.len();
+        let mut by_id = HashMap::with_capacity(len);
+        let mut by_wm_class = HashMap::with_capacity(len);
+        let mut by_last_part = HashMap::with_capacity(len);
+        let mut by_program = HashMap::with_capacity(len);
+        for (position, app) in apps.iter().enumerate() {
+            insert_first(&mut by_id, app.id.to_lowercase(), position);
+            if let Some(class) = &app.wm_class {
+                insert_first(&mut by_wm_class, class.to_lowercase(), position);
+            }
+            let last_part = app.id.rsplit('.').next().unwrap_or_default().to_lowercase();
+            insert_first(&mut by_last_part, last_part, position);
+            let first = app.command.split_whitespace().next().unwrap_or_default();
+            let program = first.rsplit('/').next().unwrap_or_default().to_lowercase();
+            insert_first(&mut by_program, program, position);
+        }
+        Self {
+            apps,
+            by_id,
+            by_wm_class,
+            by_last_part,
+            by_program,
+        }
     }
 
     /// Reads the desktop files of the system and of the user.
@@ -197,26 +238,25 @@ impl Catalog {
     /// configuration (`firefox`, `code`), or what a window calls itself
     /// (`app_id`, `WM_CLASS`). Case does not matter.
     pub fn find(&self, name: &str) -> Option<&App> {
-        let wanted = name.to_lowercase();
-        if wanted.is_empty() {
+        if name.is_empty() {
             return None;
         }
-        let by = |matches: &dyn Fn(&App) -> bool| self.apps.iter().find(|app| matches(app));
-        let last_part = |id: &str| id.rsplit('.').next().unwrap_or_default().to_lowercase();
-        let program = |app: &App| {
-            let first = app.command.split_whitespace().next().unwrap_or_default();
-            first.rsplit('/').next().unwrap_or_default().to_lowercase()
+        let wanted: Cow<'_, str> = if name
+            .bytes()
+            .all(|b| b.is_ascii() && !b.is_ascii_uppercase())
+        {
+            Cow::Borrowed(name)
+        } else {
+            Cow::Owned(name.to_lowercase())
         };
-        by(&|app| app.id.to_lowercase() == wanted)
-            .or_else(|| {
-                by(&|app| {
-                    app.wm_class
-                        .as_ref()
-                        .is_some_and(|class| class.to_lowercase() == wanted)
-                })
-            })
-            .or_else(|| by(&|app| last_part(&app.id) == wanted))
-            .or_else(|| by(&|app| program(app) == wanted))
+        let key = wanted.as_ref();
+        let position = self
+            .by_id
+            .get(key)
+            .or_else(|| self.by_wm_class.get(key))
+            .or_else(|| self.by_last_part.get(key))
+            .or_else(|| self.by_program.get(key))?;
+        Some(&self.apps[*position])
     }
 }
 
@@ -534,5 +574,24 @@ Exec=firefox --ProfileManager
         ]);
 
         assert_eq!(catalog.find("kitty").unwrap().id, "kitty");
+    }
+
+    #[test]
+    fn indexed_find_keeps_precedence_and_alphabetical_order() {
+        let catalog = Catalog::new(vec![
+            app("z.tool", "other", None),
+            app("a-prog", "/usr/bin/tool --run", None),
+            app("b-class", "other", Some("Tool")),
+            app("org.b.dup", "dup", None),
+            app("org.a.dup", "dup", None),
+        ]);
+
+        assert_eq!(catalog.find("tool").unwrap().id, "b-class");
+        assert_eq!(catalog.find("dup").unwrap().id, "org.a.dup");
+        assert_eq!(
+            catalog,
+            Catalog::new(catalog.apps().to_vec()),
+            "equality compares apps regardless of internal map layout"
+        );
     }
 }

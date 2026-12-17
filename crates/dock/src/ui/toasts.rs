@@ -2,6 +2,8 @@
 //! screen beside its side bar (geometry in the model, `toast_geometry`).
 //! The newest sits in the corner.
 
+use std::borrow::Cow;
+
 use iced::widget::text::Wrapping;
 use iced::widget::{Column, Row, button, column, container, image, mouse_area, row, text};
 use iced::{Alignment, ContentFit, Element, Length, Padding};
@@ -79,9 +81,13 @@ fn capsule<'a>(dock: &'a Dock, notice: &'a Notice, palette: Palette) -> Element<
     } else {
         &notice.summary
     };
-    let body = notify::plain_text(&notice.body).replace('\n', " ");
+    let body: Cow<'_, str> = if notice.plain_body.contains('\n') {
+        Cow::Owned(notice.plain_body.replace('\n', " "))
+    } else {
+        Cow::Borrowed(notice.plain_body.as_str())
+    };
     let detail = if body.trim().is_empty() {
-        notice.app.clone()
+        Cow::Borrowed(notice.app.as_str())
     } else {
         body
     };

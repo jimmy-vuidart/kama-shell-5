@@ -158,27 +158,51 @@ pub fn summary(count: usize, page: usize, size: usize) -> String {
     format!("{count} · de A à Z · page {page} sur {pages}")
 }
 
+/// Pre-folds the searchable fields of each application (`name`,
+/// `generic_name`, `keywords`, `id`), separated by `'\0'` so queries never
+/// match across field boundaries.
+pub fn fold_apps(apps: &[App]) -> Vec<String> {
+    apps.iter().map(fold_app).collect()
+}
+
+fn fold_app(app: &App) -> String {
+    let mut joined = fold(&app.name);
+    if let Some(generic) = app.generic_name.as_deref() {
+        joined.push('\0');
+        joined.push_str(&fold(generic));
+    }
+    for keyword in &app.keywords {
+        joined.push('\0');
+        joined.push_str(&fold(keyword));
+    }
+    joined.push('\0');
+    joined.push_str(&fold(&app.id));
+    joined
+}
+
 /// Filters applications using accent-insensitive, case-insensitive matching
 /// against `name`, `generic_name`, `keywords`, and `id`.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn filter_apps<'a>(apps: &'a [App], query: &str) -> Vec<&'a App> {
+    let folded = fold_apps(apps);
+    filter_apps_indexed(apps, &folded, query)
+}
+
+/// Same as [`filter_apps`], reusing the slice produced by [`fold_apps`] so
+/// rendering the launcher does not re-fold every application on each frame.
+pub fn filter_apps_indexed<'a>(apps: &'a [App], folded: &[String], query: &str) -> Vec<&'a App> {
     let trimmed = query.trim();
     if trimmed.is_empty() {
         return apps.iter().collect();
     }
     let needle = fold(trimmed);
+    if needle.contains('\0') {
+        return Vec::new();
+    }
     apps.iter()
-        .filter(|app| {
-            fold(&app.name).contains(&needle)
-                || app
-                    .generic_name
-                    .as_deref()
-                    .is_some_and(|generic| fold(generic).contains(&needle))
-                || app
-                    .keywords
-                    .iter()
-                    .any(|keyword| fold(keyword).contains(&needle))
-                || fold(&app.id).contains(&needle)
-        })
+        .zip(folded)
+        .filter(|(_, haystack)| haystack.contains(&needle))
+        .map(|(app, _)| app)
         .collect()
 }
 

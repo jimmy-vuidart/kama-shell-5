@@ -15,8 +15,7 @@ use iced::{Alignment, Border, Color, Element, Length, Padding, Size, window};
 use super::cards;
 use crate::app::{Dock, Message};
 use crate::model::launcher::{
-    self, APP_ROW_GAP, APP_TILE_HEIGHT, Layout, MAX_APPS_WIDTH, MAX_CONTENT_WIDTH,
-    SEARCH_MAX_WIDTH, filter_apps,
+    self, APP_ROW_GAP, APP_TILE_HEIGHT, Layout, MAX_APPS_WIDTH, MAX_CONTENT_WIDTH, SEARCH_MAX_WIDTH,
 };
 use crate::ui::icons::{self, Glyph};
 use crate::ui::style::{self, Palette};
@@ -251,7 +250,7 @@ fn apps_section<'a>(
     layout: &Layout,
     palette: Palette,
 ) -> Element<'a, Message> {
-    let filtered = filter_apps(&dock.apps, query);
+    let filtered = dock.filtered_apps(query);
     let count = filtered.len();
     let page_size = layout.page_size();
     let pages = launcher::page_count(count, page_size);

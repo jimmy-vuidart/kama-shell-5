@@ -15,7 +15,7 @@ use crate::app::{Dock, Message, OutputChoice, Toggle};
 use crate::backend::{SessionAction, Switch};
 use crate::model::Side;
 use crate::model::mixer;
-use crate::model::notify::{self, Notice};
+use crate::model::notify::Notice;
 use coquille_ipc::ScreenshotTarget;
 use coquille_ui::shine;
 
@@ -482,14 +482,10 @@ fn notice_card<'a>(
         container(source).width(Length::Fill).clip(true),
     ]
     .spacing(1);
-    let body = notify::plain_text(&notice.body);
-    let body = body.trim();
+    let body = notice.plain_body.trim();
     if !body.is_empty() {
         // Two lines at most; the whole of it is in the application.
-        let body = text(body.to_owned())
-            .size(12)
-            .color(palette.text)
-            .line_height(1.3);
+        let body = text(body).size(12).color(palette.text).line_height(1.3);
         words = words.push(
             container(body)
                 .width(Length::Fill)

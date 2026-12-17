@@ -565,16 +565,16 @@ pub fn games_card<'a>(
     fill_height: bool,
     palette: Palette,
 ) -> Element<'a, Message> {
-    let games = dock.widgets.started_games(
-        &dock.games,
-        &dock.playtimes,
-        dock.now.timestamp(),
-        dock.use_mock_widgets(),
-    );
+    let all_games = dock.started_games();
     let columns = columns.max(1);
-    let (games, page, pages) = paginate(games, dock.games_page, columns * GAMES_ROWS);
-    let cells: Vec<Element<'a, Message>> = games
-        .into_iter()
+    let page_size = (columns * GAMES_ROWS).max(1);
+    let pages = all_games.len().div_ceil(page_size).max(1);
+    let page = dock.games_page.min(pages - 1);
+    let start = page * page_size;
+    let end = (start + page_size).min(all_games.len());
+    let cells: Vec<Element<'a, Message>> = all_games[start..end]
+        .iter()
+        .cloned()
         .map(|game| game_tile(dock, target, game, palette))
         .collect();
     let body = grid(cells, columns, 8.0);

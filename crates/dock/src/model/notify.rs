@@ -104,6 +104,9 @@ pub struct Notice {
     pub app: String,
     pub summary: String,
     pub body: String,
+    /// Precomputed plain-text version of [`Self::body`], populated by
+    /// [`Self::sanitize`] so views do not re-parse markup on every frame.
+    pub plain_body: String,
     pub icon: Option<Icon>,
     /// `(key, label)` pairs; `default` is the body click.
     pub actions: Vec<(String, String)>,
@@ -150,6 +153,7 @@ impl Notice {
             .filter(|entry| !entry.is_empty());
         self.summary = clip(&self.summary, MAX_SUMMARY);
         self.body = sanitize_markup(&clip(&self.body, MAX_BODY));
+        self.plain_body = plain_text(&self.body);
         self.icon = self.icon.and_then(sanitize_icon);
         self.image = self.image.and_then(sanitize_icon);
         self.actions = self
@@ -832,6 +836,7 @@ mod tests {
             app: "test".into(),
             summary: summary.into(),
             body: String::new(),
+            plain_body: String::new(),
             icon: None,
             actions: Vec::new(),
             expire_ms: Some(DEFAULT_EXPIRE_MS),
@@ -1241,6 +1246,15 @@ mod tests {
             "j'arrive — ok"
         );
         assert_eq!(plain_text(&sanitize_markup("l'appli")), "l'appli");
+    }
+
+    #[test]
+    fn ingest_precomputes_plain_body() {
+        let mut state = NotifyState::new();
+        let mut incoming = notice(0, "hello");
+        incoming.body = "<b>Salut</b> &amp; <i>bienvenue</i>".into();
+        state.ingest(incoming, &left_bar(), &[]);
+        assert_eq!(state.history[0].plain_body, "Salut & bienvenue");
     }
 
     #[test]

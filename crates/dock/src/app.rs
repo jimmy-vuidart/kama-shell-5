@@ -2,8 +2,10 @@
 //! menus, the launchers, the popovers, the notifications), and everything
 //! that changes it.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, NaiveDate};
@@ -38,9 +40,10 @@ use crate::model::osd::{self, Osd, Reading};
 use crate::model::syncthing::Syncthing;
 use crate::model::tray::TrayItem;
 use crate::model::widgets::{
-    DailyTask, DailyTasksStatus, GameNotes, ProjectTask, ProjectTasksStatus, WidgetsState,
+    DailyTask, DailyTasksStatus, GameNotes, ProjectTask, ProjectTasksStatus, StartedGame,
+    WidgetsState,
 };
-use crate::model::{Identity, Side, identify};
+use crate::model::{Identity, Side, identify, identify_with_game, index_games, steam_app_id};
 use crate::steam::{self, Game};
 use crate::ui;
 use crate::ui::icons::{self, IconStyle, Icons};
@@ -50,6 +53,8 @@ use coquille_apps::{App, Catalog};
 /// How often the cards of the launcher are fetched again: checked at each
 /// tick of the clock, once a minute, which may come a hair early.
 const WIDGETS_REFRESH: Duration = Duration::from_secs(59);
+/// Upper bound on cached window/favorite `Identity` lookups between reloads.
+const MAX_IDENTITY_CACHE: usize = 512;
 
 /// How the dock was started.
 #[derive(Debug, Clone)]
@@ -347,7 +352,15 @@ pub struct Dock {
     pub catalog: Catalog,
     /// The applications of the launcher, from A to Z.
     pub apps: Vec<App>,
+    /// Pre-folded search strings parallel to [`Self::apps`].
+    apps_folded: Vec<String>,
     pub games: Vec<Game>,
+    /// `steam_id -> index` in [`Self::games`].
+    games_by_id: HashMap<u64, usize>,
+    /// Memoized [`Self::identify`] lookups, cleared when installed apps or games change.
+    identities: RefCell<HashMap<String, Identity>>,
+    /// Cached « Jeux » card entries for the current UTC minute.
+    started_games_cache: RefCell<Option<(i64, Rc<Vec<StartedGame>>)>>,
     /// What was installed when `catalog` and `games` were read, summed up.
     installed: u64,
     pub icons: Icons,
@@ -454,6 +467,8 @@ impl Dock {
             };
         }
         let apps = launcher_apps(&catalog);
+        let apps_folded = launcher::fold_apps(&apps);
+        let games_by_id = index_games(&games);
         let theme = config.theme.unwrap_or_default();
         let icon_style = icons::style(theme, config.accent.as_deref().unwrap_or_default());
         let simulated = |backend| !options.is_real(backend);
@@ -515,7 +530,11 @@ impl Dock {
             config,
             catalog,
             apps,
+            apps_folded,
             games,
+            games_by_id,
+            identities: RefCell::new(HashMap::new()),
+            started_games_cache: RefCell::new(None),
             installed,
             icons: Icons::default(),
             icon_style,
@@ -619,8 +638,56 @@ impl Dock {
         ui::toasts::Metrics::new(self.config.icon_size())
     }
 
+    fn set_installed(&mut self, catalog: Catalog, games: Vec<Game>) {
+        self.catalog = catalog;
+        self.games_by_id = index_games(&games);
+        self.games = games;
+        self.apps = launcher_apps(&self.catalog);
+        self.apps_folded = launcher::fold_apps(&self.apps);
+        self.identities.borrow_mut().clear();
+        self.invalidate_started_games();
+    }
+
+    fn invalidate_started_games(&self) {
+        *self.started_games_cache.borrow_mut() = None;
+    }
+
+    pub fn filtered_apps(&self, query: &str) -> Vec<&App> {
+        launcher::filter_apps_indexed(&self.apps, &self.apps_folded, query)
+    }
+
+    pub fn started_games(&self) -> Rc<Vec<StartedGame>> {
+        let now_secs = self.now.timestamp();
+        let minute = now_secs.div_euclid(60);
+        if let Some((cached_minute, games)) = self.started_games_cache.borrow().as_ref()
+            && *cached_minute == minute
+        {
+            return Rc::clone(games);
+        }
+        let computed = Rc::new(self.widgets.started_games(
+            &self.games,
+            &self.playtimes,
+            now_secs,
+            self.use_mock_widgets(),
+        ));
+        *self.started_games_cache.borrow_mut() = Some((minute, Rc::clone(&computed)));
+        computed
+    }
+
     pub fn identify(&self, name: &str) -> Identity {
-        identify(&self.catalog, &self.games, name)
+        if let Some(cached) = self.identities.borrow().get(name) {
+            return cached.clone();
+        }
+        let game = steam_app_id(name)
+            .and_then(|id| self.games_by_id.get(&id).copied())
+            .and_then(|idx| self.games.get(idx));
+        let identity = identify_with_game(&self.catalog, game, name);
+        let mut cache = self.identities.borrow_mut();
+        if cache.len() >= MAX_IDENTITY_CACHE {
+            cache.clear();
+        }
+        cache.insert(name.to_owned(), identity.clone());
+        identity
     }
 
     pub fn bar(&self, id: window::Id) -> Option<&BarState> {
@@ -1311,7 +1378,9 @@ impl Dock {
         self.widgets.daily_tasks.clear();
         if self.config.tasks_token.is_some() {
             self.widgets.daily_tasks_status = DailyTasksStatus::Loading;
-            return self.fetch_daily_tasks();
+            if self.should_poll_widgets() {
+                return self.fetch_daily_tasks();
+            }
         } else {
             self.widgets.daily_tasks_status = DailyTasksStatus::MissingToken;
         }
@@ -1368,7 +1437,9 @@ impl Dock {
         self.widgets.project_tasks.clear();
         if self.config.foundry_token.is_some() {
             self.widgets.project_tasks_status = ProjectTasksStatus::Loading;
-            return self.fetch_project_tasks();
+            if self.should_poll_widgets() {
+                return self.fetch_project_tasks();
+            }
         } else {
             self.widgets.project_tasks_status = ProjectTasksStatus::MissingToken;
         }
@@ -1415,7 +1486,21 @@ impl Dock {
         )
     }
 
+    /// Whether background HTTPS polling for launcher cards should run: a
+    /// launcher (overlay or `coquille-home`) must be visible, and no screen
+    /// may be anchored by a fullscreen game.
+    fn should_poll_widgets(&self) -> bool {
+        widgets_poll_allowed(
+            &self.snapshot,
+            self.launcher.is_some(),
+            !self.homes.is_empty(),
+        )
+    }
+
     fn fetch_widgets_if_due(&mut self, interval: Duration) -> Task<Message> {
+        if !self.should_poll_widgets() {
+            return Task::none();
+        }
         Task::batch([
             self.fetch_daily_tasks_if_due(interval),
             self.fetch_project_tasks_if_due(interval),
@@ -1456,9 +1541,7 @@ impl Dock {
             return Task::none();
         }
         let before = (self.catalog.apps().len(), self.games.len());
-        self.catalog = catalog;
-        self.games = games;
-        self.apps = launcher_apps(&self.catalog);
+        self.set_installed(catalog, games);
         info!(
             applications = self.catalog.apps().len(),
             games = self.games.len(),
@@ -1493,7 +1576,7 @@ impl Dock {
         page: usize,
         surface: Option<Size>,
     ) -> usize {
-        let count = launcher::filter_apps(&self.apps, query).len();
+        let count = self.filtered_apps(query).len();
         let pages = launcher::page_count(count, self.page_size_on(screen, surface));
         page.min(pages - 1)
     }
@@ -1541,6 +1624,7 @@ impl Dock {
             app: "Batterie".to_owned(),
             summary: alert.summary(&level),
             body: alert.body().to_owned(),
+            plain_body: String::new(),
             icon: Some(NoticeIcon::Named("battery-caution".to_owned())),
             actions: Vec::new(),
             expire_ms: match alert {
@@ -2719,7 +2803,7 @@ impl Dock {
                 let Some((screen, query, current, surface)) = self.grid_of(target) else {
                     return Task::none();
                 };
-                let count = launcher::filter_apps(&self.apps, &query).len();
+                let count = self.filtered_apps(&query).len();
                 let size = self.page_size_on(screen, surface);
                 let next = launcher::turn_page(current, count, size, forward);
                 if let Some((_, shown)) = self.search_of(target) {
@@ -2731,7 +2815,7 @@ impl Dock {
                 let Some((screen, query, ..)) = self.grid_of(target) else {
                     return Task::none();
                 };
-                let found = launcher::filter_apps(&self.apps, &query);
+                let found = self.filtered_apps(&query);
                 let Some(app_id) = found.first().map(|app| app.id.clone()) else {
                     return Task::none();
                 };
@@ -2828,6 +2912,7 @@ impl Dock {
             Message::GameNoteSave => {
                 if let Some((_, key, draft)) = self.editing_game.take() {
                     self.widgets.game_notes.set(key, draft);
+                    self.invalidate_started_games();
                     if let Err(error) = self.widgets.game_notes.save(&self.options.state_dir) {
                         warn!(%error, "cannot save game notes");
                     }
@@ -2839,13 +2924,8 @@ impl Dock {
                 Task::none()
             }
             Message::LaunchGame(key) => {
-                let games = self.widgets.started_games(
-                    &self.games,
-                    &self.playtimes,
-                    self.now.timestamp(),
-                    self.use_mock_widgets(),
-                );
-                if let Some(game) = games.into_iter().find(|g| g.key == key) {
+                let games = self.started_games();
+                if let Some(game) = games.iter().find(|g| g.key == key) {
                     if let Some(id) = game.steam_id {
                         self.send(Command::OpenOn {
                             apps: vec![format!("steam_app_{id}")],
@@ -3034,6 +3114,7 @@ impl Dock {
             }
             compositor::Update::Event(Event::Media { key }) => self.media_key(key),
             compositor::Update::Event(Event::State(snapshot)) => {
+                let could_poll = self.should_poll_widgets();
                 let prev_focused = self
                     .snapshot
                     .windows
@@ -3077,7 +3158,12 @@ impl Dock {
                 };
                 let icons = self.follow_icon_style();
                 let toasts = self.sync_toasts();
-                Task::batch([close, close_pop, show, icons, toasts])
+                let widgets = if !could_poll && self.should_poll_widgets() {
+                    self.fetch_widgets_if_due(WIDGETS_REFRESH)
+                } else {
+                    Task::none()
+                };
+                Task::batch([close, close_pop, show, icons, toasts, widgets])
             }
         }
     }
@@ -3438,6 +3524,20 @@ fn user_name() -> String {
     }
 }
 
+/// Pure rule for [`Dock::should_poll_widgets`]: pauses remote card polling
+/// whenever every launcher is hidden or any screen is anchored by a game.
+fn widgets_poll_allowed(snapshot: &Snapshot, overlay_open: bool, homes_open: bool) -> bool {
+    if snapshot.screens.iter().any(|screen| screen.anchored) {
+        return false;
+    }
+    overlay_open
+        || homes_open
+        || snapshot
+            .screens
+            .iter()
+            .any(|screen| launcher::shows_home(snapshot, screen.role))
+}
+
 /// Time left until `deadline`, rounded up to the millisecond (so that the
 /// timer is not restarted for nanoseconds) and at least 50 ms.
 fn until(now: Instant, deadline: Instant) -> Duration {
@@ -3487,5 +3587,41 @@ mod tests {
 
         assert!(command.contains("coquille-files"));
         assert!(command.ends_with(" '/mnt/google-drive'"));
+    }
+
+    #[test]
+    fn widgets_polling_requires_visible_launcher_and_no_anchored_game() {
+        let mut snapshot = Snapshot::default();
+        assert!(!widgets_poll_allowed(&snapshot, false, false));
+        assert!(widgets_poll_allowed(&snapshot, true, false));
+        assert!(widgets_poll_allowed(&snapshot, false, true));
+
+        snapshot.screens.push(coquille_ipc::Screen {
+            name: "DP-3".into(),
+            role: OutputRole::Center,
+            x: 0,
+            y: 0,
+            width: 3440,
+            height: 1440,
+            anchored: false,
+            scale: coquille_model::Scale::ONE,
+            pixel_width: 3440,
+            pixel_height: 1440,
+        });
+        assert!(widgets_poll_allowed(&snapshot, false, false));
+
+        snapshot.windows.push(coquille_ipc::Window {
+            id: 1,
+            app: "firefox".into(),
+            title: String::new(),
+            screen: OutputRole::Center,
+            active: true,
+            minimized: false,
+        });
+        assert!(!widgets_poll_allowed(&snapshot, false, false));
+        assert!(widgets_poll_allowed(&snapshot, true, false));
+
+        snapshot.screens[0].anchored = true;
+        assert!(!widgets_poll_allowed(&snapshot, true, true));
     }
 }

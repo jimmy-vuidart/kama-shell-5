@@ -5,7 +5,9 @@
 //! authenticated with `Authorization: Bearer <token>`.
 
 use std::collections::HashMap;
-use std::time::Duration;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
@@ -21,6 +23,22 @@ pub const API_BASE: &str = "https://foundry.vuidart.com/api/v1";
 const ACTIVE_STATUSES: &str = "waiting_human,in_progress,review,queued,todo,backlog,failed";
 const TICKETS_LIMIT: usize = 50;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long `GET /projects` display names are reused before asking again.
+const PROJECTS_TTL: Duration = Duration::from_secs(10 * 60);
+
+struct ProjectsCache {
+    token_hash: u64,
+    fetched_at: Instant,
+    names: HashMap<String, String>,
+}
+
+static PROJECTS_CACHE: LazyLock<Mutex<Option<ProjectsCache>>> = LazyLock::new(|| Mutex::new(None));
+
+fn hash_token(token: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    token.hash(&mut hasher);
+    hasher.finish()
+}
 
 /// Why loading tickets from Kama-Foundry failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,12 +136,47 @@ pub fn fetch(token: &str) -> Result<Vec<ProjectTask>, FoundryError> {
     let tickets_url = format!("{API_BASE}/tickets?status={ACTIVE_STATUSES}&limit={TICKETS_LIMIT}");
     let tickets_json = get_json(agent, &tickets_url, token)?;
 
-    let project_names = get_json(agent, &format!("{API_BASE}/projects"), token)
-        .ok()
-        .and_then(|json| parse_projects(&json).ok())
-        .unwrap_or_default();
+    let parsed: TicketsResponse = serde_json::from_str(&tickets_json)
+        .map_err(|error| FoundryError::Failed(error.to_string()))?;
+    let token_hash = hash_token(token);
+    let cached = PROJECTS_CACHE.lock().ok().and_then(|guard| {
+        let entry = guard.as_ref()?;
+        let fresh = entry.token_hash == token_hash && entry.fetched_at.elapsed() < PROJECTS_TTL;
+        let covers_all = parsed.tickets.iter().all(|ticket| {
+            ticket.project_slug.is_empty() || entry.names.contains_key(&ticket.project_slug)
+        });
+        (fresh && covers_all).then(|| entry.names.clone())
+    });
+    let project_names = match cached {
+        Some(names) => names,
+        None => match get_json(agent, &format!("{API_BASE}/projects"), token)
+            .ok()
+            .and_then(|json| parse_projects(&json).ok())
+        {
+            Some(names) => {
+                if let Ok(mut guard) = PROJECTS_CACHE.lock() {
+                    *guard = Some(ProjectsCache {
+                        token_hash,
+                        fetched_at: Instant::now(),
+                        names: names.clone(),
+                    });
+                }
+                names
+            }
+            None => PROJECTS_CACHE
+                .lock()
+                .ok()
+                .and_then(|guard| {
+                    guard
+                        .as_ref()
+                        .filter(|entry| entry.token_hash == token_hash)
+                        .map(|entry| entry.names.clone())
+                })
+                .unwrap_or_default(),
+        },
+    };
 
-    parse_tickets(&tickets_json, &project_names)
+    Ok(into_project_tasks(parsed, &project_names))
 }
 
 /// Parses `GET /projects` into a `slug -> display name` lookup map.
@@ -138,12 +191,20 @@ pub fn parse_projects(json: &str) -> Result<HashMap<String, String>, FoundryErro
 }
 
 /// Parses `GET /tickets` into sorted [`ProjectTask`] items.
+#[cfg(test)]
 pub fn parse_tickets(
     json: &str,
     project_names: &HashMap<String, String>,
 ) -> Result<Vec<ProjectTask>, FoundryError> {
     let parsed: TicketsResponse =
         serde_json::from_str(json).map_err(|error| FoundryError::Failed(error.to_string()))?;
+    Ok(into_project_tasks(parsed, project_names))
+}
+
+fn into_project_tasks(
+    parsed: TicketsResponse,
+    project_names: &HashMap<String, String>,
+) -> Vec<ProjectTask> {
     let mut tasks: Vec<ProjectTask> = parsed
         .tickets
         .into_iter()
@@ -165,7 +226,7 @@ pub fn parse_tickets(
         })
         .collect();
     tasks.sort_by_key(|task| task.status.sort_rank());
-    Ok(tasks)
+    tasks
 }
 
 #[cfg(test)]

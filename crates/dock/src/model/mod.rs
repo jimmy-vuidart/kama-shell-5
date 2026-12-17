@@ -13,6 +13,8 @@ pub mod syncthing;
 pub mod tray;
 pub mod widgets;
 
+use std::collections::HashMap;
+
 use crate::steam::Game;
 
 /// The edge of its screen the side bar stands on.
@@ -43,16 +45,47 @@ pub struct Identity {
     pub actions: Vec<AppAction>,
 }
 
+/// Parses a canonical Steam window class (`steam_app_<id>`) into its numeric
+/// game identifier without allocating.
+pub fn steam_app_id(name: &str) -> Option<u64> {
+    let digits = name.strip_prefix("steam_app_")?;
+    if digits.is_empty()
+        || !digits.bytes().all(|byte| byte.is_ascii_digit())
+        || (digits.len() > 1 && digits.starts_with('0'))
+    {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+/// Builds an `id -> position` index over `games`, keeping the first match when
+/// duplicates exist.
+pub fn index_games(games: &[Game]) -> HashMap<u64, usize> {
+    let mut index = HashMap::with_capacity(games.len());
+    for (position, game) in games.iter().enumerate() {
+        index.entry(game.id).or_insert(position);
+    }
+    index
+}
+
 /// Finds the application a name stands for.
 pub fn identify(catalog: &Catalog, games: &[Game], name: &str) -> Identity {
-    if let Some(game) = games.iter().find(|game| game.window_class() == name) {
+    let game = steam_app_id(name).and_then(|id| games.iter().find(|game| game.id == id));
+    identify_with_game(catalog, game, name)
+}
+
+/// Finds the application a name stands for when the matching Steam `game` (if
+/// any) has already been looked up in an index.
+pub fn identify_with_game(catalog: &Catalog, game: Option<&Game>, name: &str) -> Identity {
+    if let Some(game) = game {
+        let class = game.window_class();
         return Identity {
-            key: game.window_class(),
+            key: class.clone(),
             name: game.name.clone(),
             icon: None,
             cover: game.cover.clone(),
             command: Some(game.command()),
-            names: vec![game.window_class()],
+            names: vec![class],
             game: true,
             actions: Vec::new(),
         };
@@ -205,5 +238,15 @@ mod tests {
             identity.command.as_deref(),
             Some("steam steam://rungameid/42")
         );
+    }
+
+    #[test]
+    fn steam_app_id_matches_only_canonical_window_classes() {
+        assert_eq!(steam_app_id("steam_app_0"), Some(0));
+        assert_eq!(steam_app_id("steam_app_427520"), Some(427520));
+        assert_eq!(steam_app_id("steam_app_042"), None);
+        assert_eq!(steam_app_id("steam_app_+42"), None);
+        assert_eq!(steam_app_id("steam_app_"), None);
+        assert_eq!(steam_app_id("firefox"), None);
     }
 }
