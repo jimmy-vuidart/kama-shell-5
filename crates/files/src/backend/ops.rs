@@ -1,7 +1,9 @@
 //! Asynchronous file operations: copy, move, rename, new folder/file, Trash
 //! (move/restore/empty), permanent delete, and archive extract/compress via `bsdtar`.
 
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use chrono::Local;
 use tokio::process::Command;
@@ -62,21 +64,81 @@ pub async fn rename_entry(src: PathBuf, new_name: String) -> Result<PathBuf, Str
     Ok(dst)
 }
 
+/// Live state of a copy or move, written by the worker thread and read by the
+/// status bar.
+#[derive(Debug, Clone, Default)]
+pub struct TransferProgress {
+    /// Bytes of regular files to transfer (0 while still counting).
+    pub total_bytes: u64,
+    pub done_bytes: u64,
+    pub total_files: usize,
+    pub done_files: usize,
+    /// Name of the file being copied.
+    pub current: String,
+}
+
+impl TransferProgress {
+    /// Share of the work done, from 0 to 1.
+    pub fn fraction(&self) -> f32 {
+        if self.total_bytes == 0 {
+            return 0.0;
+        }
+        (self.done_bytes as f64 / self.total_bytes as f64).clamp(0.0, 1.0) as f32
+    }
+}
+
+pub type ProgressHandle = Arc<Mutex<TransferProgress>>;
+
+fn with_progress(progress: &ProgressHandle, f: impl FnOnce(&mut TransferProgress)) {
+    if let Ok(mut p) = progress.lock() {
+        f(&mut p);
+    }
+}
+
+/// Counts the regular files under `path` and their total size (symlinks not followed).
+fn measure(path: &Path) -> (usize, u64) {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return (0, 0);
+    };
+    if meta.is_dir() {
+        let Ok(rd) = std::fs::read_dir(path) else {
+            return (0, 0);
+        };
+        rd.flatten().fold((0, 0), |(n, b), item| {
+            let (n2, b2) = measure(&item.path());
+            (n + n2, b + b2)
+        })
+    } else {
+        (1, meta.len())
+    }
+}
+
 /// Copies or moves a list of paths into `dest_dir`, avoiding accidental overwrites
-/// by picking a unique name (`nom (copie).ext`) when needed.
+/// by picking a unique name (`nom (copie).ext`) when needed. `progress` follows the
+/// bytes copied and the file in progress.
 pub async fn transfer_entries(
     sources: Vec<PathBuf>,
     dest_dir: PathBuf,
     is_move: bool,
+    progress: ProgressHandle,
 ) -> Result<usize, String> {
     tokio::task::spawn_blocking(move || {
+        let sizes: Vec<(usize, u64)> = sources.iter().map(|s| measure(s)).collect();
+        with_progress(&progress, |p| {
+            p.total_files = sizes.iter().map(|s| s.0).sum();
+            p.total_bytes = sizes.iter().map(|s| s.1).sum();
+        });
         let mut done = 0usize;
-        for src in sources {
+        for (src, (files, bytes)) in sources.into_iter().zip(sizes) {
             let Some(name) = src.file_name() else {
                 continue;
             };
             let raw_target = dest_dir.join(name);
             if is_move && raw_target == src {
+                with_progress(&progress, |p| {
+                    p.done_files += files;
+                    p.done_bytes += bytes;
+                });
                 continue;
             }
             if src.is_dir() && dest_dir.starts_with(&src) {
@@ -88,14 +150,17 @@ pub async fn transfer_entries(
             let target = unique_destination(&raw_target);
             if is_move {
                 match std::fs::rename(&src, &target) {
-                    Ok(()) => {}
+                    Ok(()) => with_progress(&progress, |p| {
+                        p.done_files += files;
+                        p.done_bytes += bytes;
+                    }),
                     Err(_) => {
-                        copy_recursive(&src, &target)?;
+                        copy_recursive(&src, &target, &progress)?;
                         remove_path_sync(&src)?;
                     }
                 }
             } else {
-                copy_recursive(&src, &target)?;
+                copy_recursive(&src, &target, &progress)?;
             }
             done += 1;
         }
@@ -131,7 +196,7 @@ fn unique_destination(desired: &Path) -> PathBuf {
     first
 }
 
-fn copy_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+fn copy_recursive(src: &Path, dst: &Path, progress: &ProgressHandle) -> Result<(), String> {
     let meta = std::fs::symlink_metadata(src)
         .map_err(|e| format!("Lecture impossible de {} : {e}", src.display()))?;
     if meta.file_type().is_symlink() {
@@ -147,12 +212,40 @@ fn copy_recursive(src: &Path, dst: &Path) -> Result<(), String> {
         let rd = std::fs::read_dir(src)
             .map_err(|e| format!("Lecture de {} impossible : {e}", src.display()))?;
         for item in rd.flatten() {
-            copy_recursive(&item.path(), &dst.join(item.file_name()))?;
+            copy_recursive(&item.path(), &dst.join(item.file_name()), progress)?;
         }
     } else {
-        std::fs::copy(src, dst)
+        copy_file(src, dst, meta.permissions(), progress)
             .map_err(|e| format!("Copie vers {} impossible : {e}", dst.display()))?;
+        with_progress(progress, |p| p.done_files += 1);
     }
+    Ok(())
+}
+
+/// Copies one regular file by blocks, reporting each block to `progress`.
+fn copy_file(
+    src: &Path,
+    dst: &Path,
+    perms: std::fs::Permissions,
+    progress: &ProgressHandle,
+) -> std::io::Result<()> {
+    let name = src
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    with_progress(progress, |p| p.current = name);
+    let mut reader = std::fs::File::open(src)?;
+    let mut writer = std::fs::File::create(dst)?;
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        writer.write_all(&buf[..n])?;
+        with_progress(progress, |p| p.done_bytes += n as u64);
+    }
+    writer.set_permissions(perms)?;
     Ok(())
 }
 
@@ -198,8 +291,8 @@ pub async fn trash_entries_in(paths: Vec<PathBuf>, trash_base: PathBuf) -> Resul
                 .map_err(|e| format!("Écriture .trashinfo impossible : {e}"))?;
 
             if std::fs::rename(&src, &dst_path).is_err() {
-                if let Err(err) =
-                    copy_recursive(&src, &dst_path).and_then(|()| remove_path_sync(&src))
+                if let Err(err) = copy_recursive(&src, &dst_path, &ProgressHandle::default())
+                    .and_then(|()| remove_path_sync(&src))
                 {
                     let _ = std::fs::remove_file(&info_path);
                     return Err(err);
@@ -240,7 +333,7 @@ pub async fn restore_from_trash_in(
             }
             let target = unique_destination(&info.original_path);
             if std::fs::rename(&trashed_path, &target).is_err() {
-                copy_recursive(&trashed_path, &target)?;
+                copy_recursive(&trashed_path, &target, &ProgressHandle::default())?;
                 remove_path_sync(&trashed_path)?;
             }
             let _ = std::fs::remove_file(&info_path);
@@ -413,6 +506,31 @@ fn strip_archive_suffix(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn copy_reports_bytes_and_files() {
+        let base = std::env::temp_dir().join(format!("coquille-progress-{}", std::process::id()));
+        let src = base.join("src");
+        let dest = base.join("dest");
+        std::fs::create_dir_all(src.join("sub")).unwrap();
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(src.join("a.bin"), vec![1u8; 3_000_000]).unwrap();
+        std::fs::write(src.join("sub/b.txt"), b"hello").unwrap();
+
+        let progress = ProgressHandle::default();
+        let n = transfer_entries(vec![src.clone()], dest.clone(), false, progress.clone())
+            .await
+            .unwrap();
+        assert_eq!(n, 1);
+        let p = progress.lock().unwrap().clone();
+        assert_eq!(p.total_files, 2);
+        assert_eq!(p.done_files, 2);
+        assert_eq!(p.total_bytes, 3_000_005);
+        assert_eq!(p.done_bytes, 3_000_005);
+        assert!((p.fraction() - 1.0).abs() < f32::EPSILON);
+        assert_eq!(std::fs::read(dest.join("src/sub/b.txt")).unwrap(), b"hello");
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     #[tokio::test]
     async fn trash_and_restore_roundtrip_in_temp_dir() {

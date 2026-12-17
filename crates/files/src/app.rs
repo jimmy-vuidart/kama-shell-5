@@ -264,6 +264,8 @@ pub struct App {
     pub context_menu: Option<ContextMenu>,
     pub dialog: Option<Dialog>,
     pub busy_task: Option<String>,
+    /// Progress of the running copy or move, drawn in the status bar.
+    pub transfer: Option<ops::ProgressHandle>,
     pub toast: Option<(String, Instant)>,
     pub cut_paths: HashSet<PathBuf>,
     pub drag: Option<DragState>,
@@ -360,6 +362,7 @@ impl App {
             context_menu: None,
             dialog: None,
             busy_task: None,
+            transfer: None,
             toast: None,
             cut_paths: HashSet::new(),
             drag: None,
@@ -1167,13 +1170,11 @@ impl App {
                 } else {
                     "Copie terminée"
                 };
-                Task::perform(
-                    ops::transfer_entries(clip.paths, dest, is_move),
-                    move |res| Message::OpFinished(done_msg.to_owned(), res.map(|_| ())),
-                )
+                self.start_transfer(clip.paths, dest, is_move, done_msg.to_owned())
             }
             Message::OpFinished(ok_msg, res) => {
                 self.busy_task = None;
+                self.transfer = None;
                 match res {
                     Ok(()) => self.show_toast(ok_msg),
                     Err(err) => self.show_toast(err),
@@ -1615,6 +1616,10 @@ impl App {
         }));
 
         subs.push(iced::time::every(Duration::from_secs(5)).map(|_| Message::Tick));
+        if self.transfer.is_some() {
+            // Redraws the progress bar of the running transfer.
+            subs.push(iced::time::every(Duration::from_millis(200)).map(|_| Message::Noop));
+        }
         if self.toast.is_some() {
             subs.push(iced::time::every(Duration::from_millis(300)).map(|_| Message::ToastTick));
         }
@@ -1657,6 +1662,22 @@ impl App {
 
     /// Drops `paths` on `target`: into a folder (moved or copied), into
     /// the Trash, or among the bookmarks.
+    /// Runs a copy or move whose progress the status bar follows.
+    fn start_transfer(
+        &mut self,
+        paths: Vec<PathBuf>,
+        dest: PathBuf,
+        is_move: bool,
+        done: String,
+    ) -> Task<Message> {
+        let progress = ops::ProgressHandle::default();
+        self.transfer = Some(progress.clone());
+        Task::perform(
+            ops::transfer_entries(paths, dest, is_move, progress),
+            move |r| Message::OpFinished(done, r.map(|_| ())),
+        )
+    }
+
     fn drop_on(&mut self, target: DropTarget, paths: Vec<PathBuf>, is_move: bool) -> Task<Message> {
         match target {
             DropTarget::Directory(dest) => {
@@ -1680,9 +1701,7 @@ impl App {
                 } else {
                     format!("{count} élément(s) copié(s) dans {label}")
                 };
-                Task::perform(ops::transfer_entries(paths, dest, is_move), move |r| {
-                    Message::OpFinished(done, r.map(|_| ()))
-                })
+                self.start_transfer(paths, dest, is_move, done)
             }
             DropTarget::Trash => {
                 let count = paths.len();

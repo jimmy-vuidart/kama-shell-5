@@ -205,6 +205,9 @@ fn group_section<'a>(
     section.into()
 }
 
+/// Alpha of an entry waiting to be moved by a paste (Ctrl+X).
+const CUT_OPACITY: f32 = 0.45;
+
 fn list_row<'a>(
     app: &'a App,
     entry: FileEntry,
@@ -224,9 +227,9 @@ fn list_row<'a>(
         .as_ref()
         .is_some_and(|dt| app.is_drop_hovered(dt));
 
-    let icon = file_icon(&entry, 22.0, &app.icon_theme, palette);
+    let icon = file_icon(&entry, 22.0, is_cut, &app.icon_theme, palette);
     let name_color = if is_cut {
-        style::alpha(palette.text, 0.45)
+        style::alpha(palette.text, CUT_OPACITY)
     } else {
         palette.text
     };
@@ -337,9 +340,9 @@ fn grid_tile<'a>(app: &'a App, entry: FileEntry, palette: Palette) -> Element<'a
         .as_ref()
         .is_some_and(|dt| app.is_drop_hovered(dt));
 
-    let icon = file_icon(&entry, 44.0, &app.icon_theme, palette);
+    let icon = file_icon(&entry, 44.0, is_cut, &app.icon_theme, palette);
     let name_color = if is_cut {
-        style::alpha(palette.text, 0.45)
+        style::alpha(palette.text, CUT_OPACITY)
     } else {
         palette.text
     };
@@ -406,9 +409,12 @@ fn truncate_chars(s: &str, max: usize) -> String {
 fn file_icon<'a>(
     entry: &FileEntry,
     size: f32,
+    faded: bool,
     theme: &str,
     palette: Palette,
 ) -> Element<'a, Message> {
+    // Cut (or dragged) entries are drawn at the same alpha as their name.
+    let opacity = if faded { CUT_OPACITY } else { 1.0 };
     let primary = entry.icon_name();
     let fallback = entry.category.fallback_icon();
     let found = coquille_apps::find_icon(&primary, theme)
@@ -420,12 +426,14 @@ fn file_icon<'a>(
             return svg(svg::Handle::from_path(path))
                 .width(size)
                 .height(size)
+                .opacity(opacity)
                 .into();
         }
         return image(image::Handle::from_path(path))
             .width(size)
             .height(size)
             .content_fit(ContentFit::Contain)
+            .opacity(opacity)
             .into();
     }
 
@@ -436,6 +444,11 @@ fn file_icon<'a>(
         FileCategory::Audio => (Glyph::Music, Color::from_rgb8(0x06, 0xb6, 0xd4)),
         FileCategory::Archive => (Glyph::Archive, Color::from_rgb8(0xf5, 0x9e, 0x0b)),
         _ => (Glyph::FileText, palette.muted),
+    };
+    let color = if faded {
+        style::alpha(color, color.a * CUT_OPACITY)
+    } else {
+        color
     };
     glyph(g, size * 0.82, color)
 }
