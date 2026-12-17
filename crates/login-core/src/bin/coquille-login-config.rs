@@ -10,8 +10,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use coquille_login::autologin::{self, Autologin, GREETD_CONFIG};
-use coquille_login::{account, sessions};
+use coquille_login_core::autologin::{self, Autologin, GREETD_CONFIG};
+use coquille_login_core::{account, sessions};
 
 /// Règle la connexion automatique de l'écran de connexion (greetd).
 #[derive(Debug, Parser)]

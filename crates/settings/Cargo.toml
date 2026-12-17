@@ -11,7 +11,7 @@ coquille-config.workspace = true
 coquille-ipc.workspace = true
 coquille-model.workspace = true
 coquille-ui = { workspace = true, features = ["secrets"] }
-coquille-login = { path = "../login" }
+coquille-login-core.workspace = true
 clap = { version = "4", features = ["derive"] }
 iced.workspace = true
 tokio.workspace = true

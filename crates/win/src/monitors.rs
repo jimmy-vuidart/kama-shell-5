@@ -208,7 +208,8 @@ unsafe extern "system" fn enum_proc(
     let list = unsafe { &mut *(lparam.0 as *mut Vec<RawMonitor>) };
     let mut info = MONITORINFOEXW::default();
     info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
-    let ok = unsafe { GetMonitorInfoW(hmonitor, (&raw mut info.monitorInfo).cast()).as_bool() };
+    // SAFETY: `info` is a stack `MONITORINFOEXW` whose `cbSize` is initialized to its full size.
+    let ok = unsafe { GetMonitorInfoW(hmonitor, (&raw mut info).cast()).as_bool() };
     if !ok {
         return BOOL(1);
     }

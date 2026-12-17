@@ -182,7 +182,8 @@ mod win_main {
         let mut msg = MSG::default();
         // SAFETY: Standard Win32 message pump on the thread owning hooks, timers, and AppBars.
         #[allow(unsafe_code)]
-        while unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {
+        // `GetMessageW` returns -1 on error, which `BOOL::as_bool()` treats as true.
+        while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
             match msg.message {
                 WM_HOTKEY if msg.wParam.0 as i32 == HOTKEY_EXIT_ID => {
                     info!("Emergency exit hotkey pressed");

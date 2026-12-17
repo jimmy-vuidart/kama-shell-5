@@ -1020,16 +1020,25 @@ dependencies = [
  "clap",
  "coquille-config",
  "coquille-ipc",
+ "coquille-login-core",
  "coquille-ui",
  "iced",
  "iced_layershell",
  "serde",
  "serde_json",
  "tokio",
- "toml_edit",
  "tracing",
  "tracing-subscriber",
  "zeroize",
+]
+
+[[package]]
+name = "coquille-login-core"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "coquille-config",
+ "toml_edit",
 ]
 
 [[package]]
@@ -1066,7 +1075,7 @@ dependencies = [
  "clap",
  "coquille-config",
  "coquille-ipc",
- "coquille-login",
+ "coquille-login-core",
  "coquille-model",
  "coquille-ui",
  "iced",

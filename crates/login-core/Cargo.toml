@@ -1,0 +1,19 @@
+[package]
+name = "coquille-login-core"
+description = "Shared login metadata (accounts, desktop sessions, greetd autologin) and the coquille-login-config helper."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "coquille-login-config"
+path = "src/bin/coquille-login-config.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+coquille-config.workspace = true
+toml_edit.workspace = true
+
+[lints]
+workspace = true

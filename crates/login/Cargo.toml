@@ -10,16 +10,13 @@ publish.workspace = true
 name = "coquille-login"
 path = "src/main.rs"
 
-[[bin]]
-name = "coquille-login-config"
-path = "src/bin/coquille-login-config.rs"
-
 [lib]
 path = "src/lib.rs"
 
 [dependencies]
 coquille-config.workspace = true
 coquille-ipc.workspace = true
+coquille-login-core.workspace = true
 coquille-ui.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 clap = { version = "4", features = ["derive"] }
@@ -28,7 +25,6 @@ iced_layershell = "0.19.1"
 serde.workspace = true
 serde_json = "1"
 tokio = { workspace = true, features = ["signal"] }
-toml_edit.workspace = true
 tracing.workspace = true
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 zeroize = "1"

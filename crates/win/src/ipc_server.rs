@@ -108,10 +108,12 @@ async fn serve_loop(
         let mut opts = ServerOptions::new();
         if first {
             opts.first_pipe_instance(true);
-            first = false;
         }
         let server = match opts.create(&pipe_path) {
-            Ok(s) => s,
+            Ok(s) => {
+                first = false;
+                s
+            }
             Err(err) => {
                 warn!(pipe = %pipe_path.display(), error = %err, "Failed to create named pipe instance");
                 tokio::time::sleep(std::time::Duration::from_secs(1)).await;

@@ -52,6 +52,21 @@ impl Compositor {
         compatible_window: Option<W>,
         shell: Shell,
     ) -> Result<Self, Error> {
+        // coquille: on Windows, a DXGI swapchain bound directly to an HWND
+        // ignores per-pixel alpha. Use DirectComposition (`DxgiFromVisual`)
+        // by default so transparent iced windows compose with DWM Acrylic.
+        #[cfg(target_os = "windows")]
+        let backend_options = wgpu::BackendOptions {
+            dx12: wgpu::Dx12BackendOptions {
+                presentation_system: wgpu::wgt::Dx12SwapchainKind::DxgiFromVisual,
+                ..Default::default()
+            }
+            .with_env(),
+            ..Default::default()
+        };
+        #[cfg(not(target_os = "windows"))]
+        let backend_options = wgpu::BackendOptions::default();
+
         let instance = wgpu::util::new_instance_with_webgpu_detection(
             &wgpu::InstanceDescriptor {
                 backends: settings.backends,
@@ -60,6 +75,7 @@ impl Compositor {
                 } else {
                     wgpu::InstanceFlags::empty()
                 },
+                backend_options,
                 ..Default::default()
             },
         )
@@ -133,6 +149,23 @@ impl Compositor {
 
                 log::info!("Available alpha modes: {alpha_modes:#?}");
 
+                // coquille: on Windows, DXGI DirectComposition swapchains reject
+                // `PostMultiplied` (DXGI_ALPHA_MODE_STRAIGHT) with E_INVALIDARG;
+                // prefer `PreMultiplied` first on Windows.
+                #[cfg(target_os = "windows")]
+                let preferred_alpha = if alpha_modes
+                    .contains(&wgpu::CompositeAlphaMode::PreMultiplied)
+                {
+                    wgpu::CompositeAlphaMode::PreMultiplied
+                } else if alpha_modes
+                    .contains(&wgpu::CompositeAlphaMode::PostMultiplied)
+                {
+                    wgpu::CompositeAlphaMode::PostMultiplied
+                } else {
+                    wgpu::CompositeAlphaMode::Auto
+                };
+
+                #[cfg(not(target_os = "windows"))]
                 let preferred_alpha = if alpha_modes
                     .contains(&wgpu::CompositeAlphaMode::PostMultiplied)
                 {
@@ -283,6 +316,14 @@ impl graphics::Compositor for Compositor {
 
                 if let Some(backends) = wgpu::Backends::from_env() {
                     settings.backends = backends;
+                } else {
+                    // coquille: on Windows, prefer DX12 so `DxgiFromVisual`
+                    // (DirectComposition) is used for transparent glass windows;
+                    // Vulkan does not compose over DWM Acrylic.
+                    #[cfg(target_os = "windows")]
+                    {
+                        settings.backends = wgpu::Backends::DX12;
+                    }
                 }
 
                 if let Some(present_mode) = settings::present_mode_from_env() {

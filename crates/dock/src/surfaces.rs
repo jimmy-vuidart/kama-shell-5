@@ -260,9 +260,10 @@ mod platform {
         SHAppBarMessage,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GetWindowLongW, HWND_BOTTOM, HWND_TOPMOST, SW_SHOW, SW_SHOWNOACTIVATE,
-        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowLongW, SetWindowPos,
-        ShowWindow, WM_APP, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        GWL_EXSTYLE, GetWindowLongW, HWND_BOTTOM, HWND_TOPMOST, IsWindow, SW_SHOW,
+        SW_SHOWNOACTIVATE, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOSIZE, SetWindowLongW, SetWindowPos, ShowWindow, WM_APP, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     };
     use windows::core::BOOL;
 
@@ -577,9 +578,14 @@ mod platform {
     }
 
     fn force_window_rect(hwnd: HWND, rc: RECT) {
-        // SAFETY: `SetWindowPos` with `SWP_NOACTIVATE` repositions our own AppBar HWND.
+        // SAFETY: Called from an async timer (possibly off the UI thread). Verify
+        // `hwnd` is still a valid window and use `SWP_ASYNCWINDOWPOS` so a busy UI
+        // thread cannot deadlock.
         #[allow(unsafe_code)]
         unsafe {
+            if !IsWindow(Some(hwnd)).as_bool() {
+                return;
+            }
             let _ = SetWindowPos(
                 hwnd,
                 Some(HWND_TOPMOST),
@@ -587,7 +593,7 @@ mod platform {
                 rc.top,
                 rc.right - rc.left,
                 rc.bottom - rc.top,
-                SWP_NOACTIVATE,
+                SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
             );
         }
     }
@@ -604,6 +610,8 @@ mod platform {
         });
     }
 
+    // SAFETY: Invoked by Windows on its console control handler thread; `cleanup_all`
+    // only operates on Mutex-guarded state and unregisters our AppBars.
     #[allow(unsafe_code)]
     unsafe extern "system" fn ctrl_handler(_ctrl_type: u32) -> BOOL {
         cleanup_all();
@@ -771,11 +779,13 @@ mod platform {
         let list = unsafe { &mut *(lparam.0 as *mut Vec<MonitorInfo>) };
         let mut info = MONITORINFOEXW::default();
         info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
-        if !unsafe { GetMonitorInfoW(hmonitor, (&raw mut info.monitorInfo).cast()).as_bool() } {
+        // SAFETY: `info` is a stack `MONITORINFOEXW` whose `cbSize` covers the whole struct.
+        if !unsafe { GetMonitorInfoW(hmonitor, (&raw mut info).cast()).as_bool() } {
             return BOOL(1);
         }
         let mut dpi_x: u32 = 96;
         let mut dpi_y: u32 = 96;
+        // SAFETY: `hmonitor` is valid during `EnumDisplayMonitors` and outputs are stack `u32`s.
         let _ = unsafe { GetDpiForMonitor(hmonitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) };
         let len = info
             .szDevice

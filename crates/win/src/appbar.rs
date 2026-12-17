@@ -58,7 +58,10 @@ struct BarMeta {
 pub struct MockAppBar {
     pub output: OutputId,
     pub hwnd: HWND,
-    meta: Box<BarMeta>,
+    /// Heap allocation owned until `Drop` clears `GWLP_USERDATA` and destroys `hwnd`.
+    /// Stored as a raw pointer rather than `Box` so re-entrant reads from
+    /// `appbar_wndproc` during Win32 calls never alias a live unique `Box` tag.
+    meta: *mut BarMeta,
     registered: bool,
 }
 
@@ -106,17 +109,17 @@ impl MockAppBar {
         }
         .map_err(|e| format!("CreateWindowExW(AppBar): {e}"))?;
 
-        let meta = Box::new(BarMeta {
+        let meta = Box::into_raw(Box::new(BarMeta {
             output: monitor.id,
             edge,
             width_px,
             monitor_rect: monitor.monitor_rect,
-        });
-        let meta_ptr = (&raw const *meta) as isize;
-        // SAFETY: `meta` is heap-allocated (`Box`) and stays alive until `Drop` destroys `hwnd`.
+        }));
+        // SAFETY: `meta` stays valid and immutable until `Drop` clears `GWLP_USERDATA`
+        // and destroys `hwnd`. Nothing between here and returning `Ok(bar)` can fail.
         #[allow(unsafe_code)]
         unsafe {
-            SetWindowLongPtrW(hwnd, GWLP_USERDATA, meta_ptr);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, meta as isize);
         }
 
         let mut bar = Self {
@@ -142,11 +145,14 @@ impl MockAppBar {
         let ok = unsafe { SHAppBarMessage(ABM_NEW, &mut abd) } != 0;
         self.registered = ok;
         if ok {
+            // SAFETY: `self.meta` is immutable and valid for the lifetime of `self`.
+            #[allow(unsafe_code)]
+            let meta = unsafe { &*self.meta };
             info!(
                 output = ?self.output,
                 hwnd = ?self.hwnd.0,
-                edge = self.meta.edge,
-                width_px = self.meta.width_px,
+                edge = meta.edge,
+                width_px = meta.width_px,
                 "AppBar registered"
             );
         } else {
@@ -159,7 +165,10 @@ impl MockAppBar {
         if !self.registered {
             return;
         }
-        apply_bar_pos(self.hwnd, &self.meta);
+        // SAFETY: `self.meta` is immutable and valid for the lifetime of `self`.
+        #[allow(unsafe_code)]
+        let meta = unsafe { &*self.meta };
+        apply_bar_pos(self.hwnd, meta);
     }
 
     /// Shows or hides the bar (e.g. when a fullscreen game anchors this monitor).
@@ -188,11 +197,13 @@ impl Drop for MockAppBar {
             }
             self.registered = false;
         }
-        // SAFETY: Clear user data pointer before destroying the window so WndProc never reads freed memory.
+        // SAFETY: Clear user data pointer and destroy `hwnd` before reclaiming
+        // `self.meta` so `appbar_wndproc` can never dereference freed memory.
         #[allow(unsafe_code)]
         unsafe {
             SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, 0);
             let _ = DestroyWindow(self.hwnd);
+            drop(Box::from_raw(self.meta));
         }
     }
 }

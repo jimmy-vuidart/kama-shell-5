@@ -3,9 +3,7 @@
 //! the automatic login. Shared by `coquille-login` (the screen) and
 //! `coquille-login-config` (the helper of the settings screen).
 
-pub mod account;
-pub mod autologin;
+pub use coquille_login_core::{account, autologin, sessions};
 pub mod flow;
 pub mod greetd;
-pub mod sessions;
 pub mod words;

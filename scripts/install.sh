@@ -90,7 +90,55 @@ as_root() {
     fi
 }
 
-if [[ "${1:-}" == "--uninstall" ]]; then
+usage() {
+    cat <<USAGE
+Usage : scripts/install.sh [--session] [--greeter] [--uninstall] [--help]
+  --session     installe aussi les entrées Wayland et les fichiers de portails
+  --greeter     installe aussi l'écran de connexion coquille pour greetd
+  --uninstall   désinstalle coquille (ne peut pas être combiné avec --session/--greeter)
+  --help        affiche cette aide
+USAGE
+}
+
+do_session=false
+do_greeter=false
+do_uninstall=false
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --session) do_session=true ;;
+        --greeter) do_greeter=true ;;
+        --uninstall) do_uninstall=true ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "Option inconnue : $1" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+    shift
+done
+if $do_uninstall && ( $do_session || $do_greeter ); then
+    echo "--uninstall ne peut pas être combiné avec --session ou --greeter." >&2
+    exit 2
+fi
+
+staging=""
+cleanup_staging() {
+    if [[ -n "${staging:-}" && -d "$staging" ]]; then
+        rm -rf -- "$staging"
+    fi
+}
+trap cleanup_staging EXIT
+
+if $do_uninstall; then
+    if [[ -e "$greeter_bin_dir/coquille-greeter" ]] && grep -q coquille-greeter "$greetd_config" 2>/dev/null; then
+        echo "Refus de désinstaller : greetd utilise encore coquille-greeter ($greetd_config)." >&2
+        echo "Rétablissez d'abord GDM (ou un autre greeter), puis restaurez $greetd_config.orig." >&2
+        exit 1
+    fi
     if [[ -x "$bin" ]]; then
         "$bin" --cleanup-gtk-theme || true
     fi
@@ -117,11 +165,6 @@ if [[ "${1:-}" == "--uninstall" ]]; then
         as_root "$portals" rm -f -- "${files_portal_entry:?}"
     fi
     if [[ -e "$greeter_bin_dir/coquille-greeter" ]]; then
-        if grep -q coquille-greeter "$greetd_config" 2>/dev/null; then
-            echo "greetd utilise encore l'écran de connexion de coquille ($greetd_config) :" >&2
-            echo "rétablir d'abord GDM (systemctl disable greetd && systemctl enable gdm)," >&2
-            echo "puis remettre $greetd_config.orig à sa place." >&2
-        fi
         for program in "${greeter_programs[@]}"; do
             as_root "$greeter_bin_dir" rm -f -- "${greeter_bin_dir:?}/$program"
         done
@@ -140,7 +183,8 @@ if [[ "${1:-}" == "--uninstall" ]]; then
 fi
 
 cargo build --release --locked -p coquille -p coquille-dock -p coquille-settings \
-    -p coquille-files -p coquille-keyring -p coquille-polkit -p coquille-login
+    -p coquille-files -p coquille-keyring -p coquille-polkit -p coquille-login-core \
+    -p coquille-login
 install -Dm755 target/release/coquille "$bin"
 install -Dm755 target/release/coquille-dock "$dock_bin"
 install -Dm755 target/release/coquille-settings "$settings_bin"
@@ -189,7 +233,7 @@ X-KDE-autostart-phase=0
 DESKTOP
 
 if [[ ! -e "$config" ]]; then
-    install -Dm644 config/config.toml "$config"
+    install -Dm600 config/config.toml "$config"
     config_note="créée (rôles des écrans : à vérifier)"
 else
     config_note="conservée"
@@ -312,7 +356,7 @@ if [[ -e "${session_entries[0]}" ]]; then
 else
     session_note="non installée (scripts/install.sh --session)"
 fi
-if [[ "${1:-}" == "--session" ]]; then
+if $do_session; then
     # The display managers derived from SDDM (plasmalogin among them) hand
     # Exec to a shell script that runs it unquoted (`exec $@`): quotes would
     # stay part of the program name, and a space would cut it in two. The
@@ -343,9 +387,11 @@ DESKTOP
     as_root "$sessions" install -Dm644 -t "$sessions" "$staging/coquille.desktop" "$staging/coquille-essai.desktop"
     session_note="installée dans $sessions"
     as_root "$portals" install -Dm644 -t "$portals" config/coquille.portal config/coquille-files.portal
+    rm -rf -- "$staging"
+    staging=""
 fi
 greeter_note="non installé (scripts/install.sh --greeter)"
-if [[ "${1:-}" == "--greeter" ]]; then
+if $do_greeter; then
     greeter_user=greeter
     if ! getent passwd "$greeter_user" >/dev/null; then
         echo "Il manque l'utilisateur $greeter_user : il vient avec greetd, à installer d'abord :" >&2
@@ -388,6 +434,7 @@ if [[ "${1:-}" == "--greeter" ]]; then
         "$bin" --share-appearance || true
     fi
     rm -rf -- "$staging"
+    staging=""
     greeter_note="installé dans $greeter_bin_dir, greetd $greetd_note"
     if systemctl is-enabled greetd >/dev/null 2>&1; then
         greeter_note="$greeter_note, greetd actif"

@@ -306,7 +306,14 @@ fn hbitmap_to_rgba(hbitmap: HBITMAP) -> Option<(u32, u32, Vec<u8>)> {
         ..Default::default()
     };
 
-    let mut pixels = vec![0u8; (width * height * 4) as usize];
+    const MAX_ICON_DIM: u32 = 4096;
+    if width == 0 || height == 0 || width > MAX_ICON_DIM || height > MAX_ICON_DIM {
+        return None;
+    }
+    let byte_len = (width as usize)
+        .checked_mul(height as usize)?
+        .checked_mul(4)?;
+    let mut pixels = vec![0u8; byte_len];
     // SAFETY: `CreateCompatibleDC(None)` + `GetDIBits` reads 32-bit BGRA into `pixels`, then `DeleteDC`.
     #[allow(unsafe_code)]
     let copied = unsafe {
@@ -326,12 +333,12 @@ fn hbitmap_to_rgba(hbitmap: HBITMAP) -> Option<(u32, u32, Vec<u8>)> {
         let _ = DeleteDC(hdc);
         lines
     };
-    if copied == 0 {
+    if copied <= 0 || copied as u32 != height {
         return None;
     }
 
     // Convert BGRA -> RGBA.
-    for px in pixels.chunks_exact_mut(4) {
+    for px in pixels.as_chunks_mut::<4>().0 {
         px.swap(0, 2);
     }
     Some((width, height, pixels))

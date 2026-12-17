@@ -13,6 +13,7 @@ members = [
     "crates/files",
     "crates/keyring",
     "crates/polkit",
+    "crates/login-core",
     "crates/login",
     "crates/win",
 ]
@@ -31,6 +32,7 @@ coquille-apps = { path = "crates/apps" }
 coquille-config = { path = "crates/config" }
 coquille-theme = { path = "crates/theme" }
 coquille-ui = { path = "crates/ui" }
+coquille-login-core = { path = "crates/login-core" }
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 toml_edit = "0.25"

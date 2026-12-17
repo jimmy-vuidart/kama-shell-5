@@ -5,8 +5,8 @@
 
 use std::path::Path;
 
-use coquille_login::autologin::{self, Autologin, GREETD_CONFIG};
-use coquille_login::sessions::{self, Session};
+use coquille_login_core::autologin::{self, Autologin, GREETD_CONFIG};
+use coquille_login_core::sessions::{self, Session};
 
 /// Where `scripts/install.sh --greeter` puts the helper.
 pub const HELPER: &str = "/usr/local/bin/coquille-login-config";
