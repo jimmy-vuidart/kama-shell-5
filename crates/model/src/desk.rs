@@ -21,6 +21,14 @@ pub enum ModelError {
     DuplicateWindow(WindowId),
     #[error("unknown output {0:?}")]
     UnknownOutput(OutputId),
+    #[error("output {0:?} already exists")]
+    DuplicateOutput(OutputId),
+    #[error("output role {0:?} is already assigned")]
+    DuplicateRole(OutputRole),
+    #[error("cannot remove the last output {0:?}")]
+    LastOutput(OutputId),
+    #[error("rectangle size must be at least 1x1")]
+    InvalidSize,
     #[error("output {0:?} is anchored by a fullscreen window")]
     Anchored(OutputId),
     #[error("window {0:?} is not floating")]
@@ -169,8 +177,30 @@ pub struct Desk {
 }
 
 impl Desk {
+    /// Creates a desk from `outputs`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if two outputs share the same [`OutputId`] or [`OutputRole`].
     pub fn new(outputs: Vec<OutputInfo>, metrics: Metrics) -> Self {
-        Self {
+        Self::try_new(outputs, metrics).expect("outputs must have unique ids and roles")
+    }
+
+    /// Creates a desk from `outputs`, rejecting duplicate ids or roles.
+    pub fn try_new(outputs: Vec<OutputInfo>, metrics: Metrics) -> Result<Self, ModelError> {
+        let mut seen_ids = Vec::with_capacity(outputs.len());
+        let mut seen_roles = Vec::with_capacity(outputs.len());
+        for info in &outputs {
+            if seen_ids.contains(&info.id) {
+                return Err(ModelError::DuplicateOutput(info.id));
+            }
+            if seen_roles.contains(&info.role) {
+                return Err(ModelError::DuplicateRole(info.role));
+            }
+            seen_ids.push(info.id);
+            seen_roles.push(info.role);
+        }
+        Ok(Self {
             metrics,
             screens: outputs.into_iter().map(Screen::new).collect(),
             windows: BTreeMap::new(),
@@ -180,7 +210,7 @@ impl Desk {
             asked: Vec::new(),
             over_game: Vec::new(),
             of_game: BTreeMap::new(),
-        }
+        })
     }
 
     pub fn metrics(&self) -> &Metrics {
@@ -426,6 +456,9 @@ impl Desk {
         output: OutputId,
         rect: Rect,
     ) -> Result<(), ModelError> {
+        if rect.is_empty() {
+            return Err(ModelError::InvalidSize);
+        }
         let (from, spot) = self.locate(id).ok_or(ModelError::UnknownWindow(id))?;
         if !matches!(spot, Spot::Floating(_)) {
             return Err(ModelError::NotFloating(id));
@@ -464,6 +497,9 @@ impl Desk {
     /// [`Desk::float_window`], this is not an action of the user: the focus
     /// stays where it is.
     pub fn set_floating_rect(&mut self, id: WindowId, rect: Rect) -> Result<(), ModelError> {
+        if rect.is_empty() {
+            return Err(ModelError::InvalidSize);
+        }
         let (index, spot) = self.locate(id).ok_or(ModelError::UnknownWindow(id))?;
         if !matches!(spot, Spot::Floating(_)) {
             return Err(ModelError::NotFloating(id));
@@ -481,15 +517,81 @@ impl Desk {
         Ok(())
     }
 
+    /// Adds a newly connected output. Rejects empty sizes and duplicate ids or roles.
+    pub fn add_output(&mut self, info: OutputInfo) -> Result<(), ModelError> {
+        if info.size.w <= 0 || info.size.h <= 0 {
+            return Err(ModelError::InvalidSize);
+        }
+        if self.screens.iter().any(|screen| screen.id() == info.id) {
+            return Err(ModelError::DuplicateOutput(info.id));
+        }
+        if self.screens.iter().any(|screen| screen.role() == info.role) {
+            return Err(ModelError::DuplicateRole(info.role));
+        }
+        self.screens.push(Screen::new(info));
+        Ok(())
+    }
+
+    /// Removes a disconnected output, moving its windows onto another output
+    /// and returning that fallback output's id. Refuses to remove the last output.
+    pub fn remove_output(&mut self, output: OutputId) -> Result<OutputId, ModelError> {
+        let index = self.screen_index(output)?;
+        if self.screens.len() <= 1 {
+            return Err(ModelError::LastOutput(output));
+        }
+        let remaining = |i: usize| i != index;
+        let pick = |pred: &dyn Fn(&Screen) -> bool| {
+            self.screens
+                .iter()
+                .enumerate()
+                .find(|&(i, screen)| remaining(i) && pred(screen))
+                .map(|(_, screen)| screen.id())
+        };
+        let is_free = |screen: &Screen| screen.anchored().is_none();
+        let fallback = pick(&|s| is_free(s) && s.role() == OutputRole::Center)
+            .or_else(|| pick(&|s| is_free(s) && Some(s.id()) == self.last_side))
+            .or_else(|| pick(&is_free))
+            .or_else(|| pick(&|s| s.role() == OutputRole::Center))
+            .or_else(|| pick(&|_| true))
+            .ok_or(ModelError::LastOutput(output))?;
+
+        let removed = self.screens.remove(index);
+        let dst_idx = self.screen_index(fallback)?;
+        let area = self.screens[dst_idx].floating_area(&self.metrics);
+        for &id in removed.windows() {
+            self.screens[dst_idx].push(id);
+        }
+        for window in removed.floating() {
+            self.screens[dst_idx].push_floating(window.id, window.rect.clamped_to(area));
+        }
+        if self.last_side == Some(output) {
+            self.last_side = None;
+        }
+        self.asked.retain(|(_, asked_out)| *asked_out != output);
+        self.forget_over_game();
+        Ok(fallback)
+    }
+
     /// Reassigns each output's role (for instance when `[outputs]` is
     /// reloaded at runtime). Keeps every window on its output.
     pub fn set_output_roles(&mut self, roles: &[(OutputId, OutputRole)]) -> Result<(), ModelError> {
-        for &(output, _) in roles {
-            let _ = self.screen_index(output)?;
-        }
+        let mut seen_ids = Vec::with_capacity(roles.len());
+        let mut next_roles: Vec<OutputRole> = self.screens.iter().map(Screen::role).collect();
         for &(output, role) in roles {
             let index = self.screen_index(output)?;
-            self.screens[index].set_role(role);
+            if seen_ids.contains(&output) {
+                return Err(ModelError::DuplicateOutput(output));
+            }
+            seen_ids.push(output);
+            next_roles[index] = role;
+        }
+        for (i, &role) in next_roles.iter().enumerate() {
+            if next_roles[i + 1..].contains(&role) {
+                return Err(ModelError::DuplicateRole(role));
+            }
+        }
+        for (screen, role) in self.screens.iter_mut().zip(next_roles) {
+            screen.set_role(role);
         }
         if self.last_side.is_some_and(|id| {
             self.screen(id)
@@ -663,6 +765,7 @@ impl Desk {
         }
         self.screens[to].set_anchored(Some(id));
         self.mark_focused(id);
+        self.forget_over_game();
         // What the game opened comes back over it.
         let screen = &self.screens[to];
         for (window, _) in self.of_game.iter().filter(|(_, game)| **game == id) {
@@ -990,9 +1093,19 @@ impl Desk {
 
     #[cfg(test)]
     pub(crate) fn check_invariants(&self) -> Result<(), String> {
+        let mut seen_outputs = Vec::with_capacity(self.screens.len());
+        let mut seen_roles = Vec::with_capacity(self.screens.len());
         let mut seen = BTreeMap::new();
         for screen in &self.screens {
             let output = screen.id();
+            if seen_outputs.contains(&output) {
+                return Err(format!("duplicate output {output:?}"));
+            }
+            if seen_roles.contains(&screen.role()) {
+                return Err(format!("duplicate role {:?}", screen.role()));
+            }
+            seen_outputs.push(output);
+            seen_roles.push(screen.role());
             let area = screen.floating_area(&self.metrics);
             for window in screen.floating() {
                 if window.rect.is_empty() || window.rect != window.rect.clamped_to(area) {
@@ -1028,6 +1141,14 @@ impl Desk {
             || hidden.iter().any(|id| !self.windows.contains_key(id))
         {
             return Err("the minimized windows are not a set of known windows".into());
+        }
+
+        if self.over_game.iter().any(|id| {
+            !self.screens.iter().any(|screen| {
+                screen.anchored().is_some_and(|game| game != *id) && screen.contains(*id)
+            })
+        }) {
+            return Err("over_game holds a window without an anchoring game on its screen".into());
         }
 
         let arrangement = self.arrangement();

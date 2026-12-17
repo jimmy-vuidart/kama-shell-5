@@ -1708,3 +1708,133 @@ fn a_dialog_of_the_anchored_game_stays_over_it() {
     assert!(desk.is_over_game(WindowId(2)));
     desk.check_invariants().unwrap();
 }
+
+#[test]
+fn set_fullscreen_moving_screens_clears_over_game_on_old_screen() {
+    let mut desk = desk();
+    open(&mut desk, 1, "steam_app_1", CENTER);
+    open(&mut desk, 2, "discord", CENTER);
+    desk.set_anchored(WindowId(1), true).unwrap();
+    desk.bring(WindowId(2)).unwrap();
+    assert!(desk.is_over_game(WindowId(2)));
+
+    desk.set_fullscreen(WindowId(1), Some(LEFT)).unwrap();
+    assert!(!desk.is_over_game(WindowId(2)));
+    assert_eq!(desk.screen(CENTER).unwrap().anchored(), None);
+    assert_eq!(desk.screen(LEFT).unwrap().anchored(), Some(WindowId(1)));
+    desk.check_invariants().unwrap();
+}
+
+#[test]
+fn floating_operations_reject_empty_rectangles() {
+    let mut desk = desk();
+    open(&mut desk, 1, "kitty", CENTER);
+    open_dialog(&mut desk, 2, 1, Size::new(400, 300), CENTER);
+    let before = place(&desk, 2);
+
+    assert_eq!(
+        desk.float_window(WindowId(2), LEFT, Rect::new(0, 0, 0, 200)),
+        Err(ModelError::InvalidSize)
+    );
+    assert_eq!(
+        desk.float_window(WindowId(2), LEFT, Rect::new(0, 0, 200, -10)),
+        Err(ModelError::InvalidSize)
+    );
+    assert_eq!(
+        desk.set_floating_rect(WindowId(2), Rect::new(0, 0, 0, 0)),
+        Err(ModelError::InvalidSize)
+    );
+    assert_eq!(place(&desk, 2), before);
+    desk.check_invariants().unwrap();
+}
+
+#[test]
+fn try_new_and_set_output_roles_reject_duplicates_atomically() {
+    let dup_id = vec![
+        OutputInfo::new(LEFT, OutputRole::Left, Size::new(1920, 1080)),
+        OutputInfo::new(LEFT, OutputRole::Center, Size::new(1920, 1080)),
+    ];
+    assert_eq!(
+        Desk::try_new(dup_id, Metrics::default()).unwrap_err(),
+        ModelError::DuplicateOutput(LEFT)
+    );
+
+    let dup_role = vec![
+        OutputInfo::new(LEFT, OutputRole::Left, Size::new(1920, 1080)),
+        OutputInfo::new(RIGHT, OutputRole::Left, Size::new(1920, 1080)),
+    ];
+    assert_eq!(
+        Desk::try_new(dup_role, Metrics::default()).unwrap_err(),
+        ModelError::DuplicateRole(OutputRole::Left)
+    );
+
+    let mut desk = desk();
+    assert_eq!(
+        desk.set_output_roles(&[(LEFT, OutputRole::Center)]),
+        Err(ModelError::DuplicateRole(OutputRole::Center))
+    );
+    assert_eq!(
+        desk.set_output_roles(&[(LEFT, OutputRole::Left), (LEFT, OutputRole::Right)]),
+        Err(ModelError::DuplicateOutput(LEFT))
+    );
+    assert_eq!(desk.screen(LEFT).unwrap().role(), OutputRole::Left);
+    assert_eq!(desk.screen(CENTER).unwrap().role(), OutputRole::Center);
+    desk.check_invariants().unwrap();
+}
+
+#[test]
+fn add_and_remove_output_migrate_windows_and_keep_invariants() {
+    let mut desk = laptop();
+    open(&mut desk, 1, "kitty", CENTER);
+
+    assert_eq!(
+        desk.remove_output(CENTER),
+        Err(ModelError::LastOutput(CENTER))
+    );
+    assert_eq!(
+        desk.add_output(OutputInfo::new(
+            LEFT,
+            OutputRole::Center,
+            Size::new(1920, 1080)
+        )),
+        Err(ModelError::DuplicateRole(OutputRole::Center))
+    );
+    assert_eq!(
+        desk.add_output(OutputInfo::new(
+            CENTER,
+            OutputRole::Left,
+            Size::new(1920, 1080)
+        )),
+        Err(ModelError::DuplicateOutput(CENTER))
+    );
+    assert_eq!(
+        desk.add_output(OutputInfo::new(LEFT, OutputRole::Left, Size::new(0, 1080))),
+        Err(ModelError::InvalidSize)
+    );
+
+    desk.add_output(OutputInfo::new(
+        RIGHT,
+        OutputRole::Right,
+        Size::new(1920, 1080),
+    ))
+    .unwrap();
+    open(&mut desk, 2, "steam_app_7", CENTER);
+    desk.move_to_screen(WindowId(1), RIGHT).unwrap();
+    open_dialog(&mut desk, 3, 1, Size::new(400, 300), RIGHT);
+    desk.set_fullscreen(WindowId(2), Some(RIGHT)).unwrap();
+    desk.bring(WindowId(1)).unwrap();
+    assert!(desk.is_over_game(WindowId(1)));
+    desk.note_output_used(RIGHT);
+    desk.open_next_on(vec![AppKey::new("firefox")], RIGHT)
+        .unwrap();
+
+    let fallback = desk.remove_output(RIGHT).unwrap();
+    assert_eq!(fallback, CENTER);
+    assert!(desk.screen(RIGHT).is_none());
+    assert!(!desk.is_over_game(WindowId(1)));
+    assert_eq!(place(&desk, 1), Placement::Maximized(CENTER));
+    assert_eq!(place(&desk, 2), Placement::Maximized(CENTER));
+    assert_eq!(floating_output(place(&desk, 3)), CENTER);
+    assert_eq!(desk.screen(CENTER).unwrap().anchored(), None);
+    desk.check_invariants().unwrap();
+}

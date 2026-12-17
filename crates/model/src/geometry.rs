@@ -75,12 +75,12 @@ impl Rect {
 
     /// First column past the right edge.
     pub const fn right(self) -> i32 {
-        self.x + self.w
+        self.x.saturating_add(self.w)
     }
 
     /// First row past the bottom edge.
     pub const fn bottom(self) -> i32 {
-        self.y + self.h
+        self.y.saturating_add(self.h)
     }
 
     pub const fn is_empty(self) -> bool {
@@ -94,7 +94,12 @@ impl Rect {
 
     /// The same rectangle, moved by `offset`.
     pub const fn translated(self, offset: Point) -> Self {
-        Self::new(self.x + offset.x, self.y + offset.y, self.w, self.h)
+        Self::new(
+            self.x.saturating_add(offset.x),
+            self.y.saturating_add(offset.y),
+            self.w,
+            self.h,
+        )
     }
 
     /// Shrinks the rectangle by `insets`; the size never goes below zero.
@@ -130,11 +135,15 @@ impl Rect {
 
     /// Shrinks then moves the rectangle so that it lies entirely in `bounds`.
     pub fn clamped_to(self, bounds: Self) -> Self {
-        let w = self.w.min(bounds.w);
-        let h = self.h.min(bounds.h);
+        let max_w = bounds.w.max(0);
+        let max_h = bounds.h.max(0);
+        let w = self.w.clamp(0, max_w);
+        let h = self.h.clamp(0, max_h);
+        let max_x = bounds.x.saturating_add(max_w - w);
+        let max_y = bounds.y.saturating_add(max_h - h);
         Self {
-            x: self.x.clamp(bounds.x, bounds.right() - w),
-            y: self.y.clamp(bounds.y, bounds.bottom() - h),
+            x: self.x.clamp(bounds.x, max_x),
+            y: self.y.clamp(bounds.y, max_y),
             w,
             h,
         }
@@ -246,5 +255,21 @@ mod tests {
         assert!(!a.intersects(c));
         assert_eq!(a.intersection(b), Some(Rect::new(50, 50, 50, 50)));
         assert_eq!(a.intersection(c), None);
+    }
+
+    #[test]
+    fn clamped_to_never_overflows_or_panics_on_extreme_coords() {
+        let bounds = Rect::new(i32::MAX - 10, i32::MAX - 5, 100, 100);
+        let clamped = Rect::new(i32::MIN, i32::MAX, -200, 50).clamped_to(bounds);
+        assert!(clamped.x >= bounds.x);
+        assert!(clamped.y >= bounds.y);
+        assert_eq!(clamped.w, 0);
+        assert_eq!(clamped.h, 50);
+
+        let neg_bounds = Rect::new(10, 20, -50, -10);
+        assert_eq!(
+            Rect::new(0, 0, 100, 100).clamped_to(neg_bounds),
+            Rect::new(10, 20, 0, 0)
+        );
     }
 }
