@@ -7,6 +7,7 @@ use super::*;
 pub(super) fn is_touchpad(device: &smithay::reexports::input::Device) -> bool {
     device.config_tap_finger_count() > 0
 }
+
 pub(super) fn apply_touchpad_to_device(
     device: &mut smithay::reexports::input::Device,
     touchpad: &TouchpadConfig,
@@ -57,6 +58,7 @@ pub(super) fn apply_touchpad_to_device(
         check("speed", device.config_accel_set_speed(speed));
     }
 }
+
 pub(super) fn apply_mouse_to_device(
     device: &mut smithay::reexports::input::Device,
     mouse: &MouseConfig,

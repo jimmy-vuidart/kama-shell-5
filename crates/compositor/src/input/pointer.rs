@@ -6,6 +6,7 @@ use super::*;
 
 /// More than any desk has: the screens are copied without allocating.
 pub(super) const MAX_SCREENS: usize = 8;
+
 /// `point` is still on the surface that confines the pointer, and in the
 /// region it confines it to. Asked a few dozen times per move of the mouse
 /// along an edge: only the surface's own size is looked at.
@@ -20,6 +21,7 @@ pub(super) fn is_inside(hit: &Hit, region: Option<&RegionAttributes>, point: (f6
     let local = Point::<f64, Logical>::from(point) - *origin;
     inside_surface(size, local) && region.is_none_or(|region| region.contains(local.to_i32_round()))
 }
+
 /// `local` (from the surface's corner) is on a surface of `size`.
 pub(super) fn inside_surface(
     size: Option<smithay::utils::Size<i32, Logical>>,

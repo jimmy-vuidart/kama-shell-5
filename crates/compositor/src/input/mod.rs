@@ -16,11 +16,13 @@ use smithay::backend::input::{
     InputTime, KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
     PointerMotionEvent, Switch, SwitchState, SwitchToggleEvent,
 };
+
 use smithay::desktop::{LayerSurface, WindowSurfaceType};
 use smithay::input::keyboard::{FilterResult, Keycode, Keysym};
 use smithay::input::pointer::{
     AxisFrame, ButtonEvent, CursorIcon, CursorImageStatus, MotionEvent, RelativeMotionEvent,
 };
+
 use std::time::Duration;
 
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
@@ -46,13 +48,18 @@ use crate::theme::Rgba;
 
 /// Linux input codes of the mouse buttons.
 const BTN_LEFT: u32 = 0x110;
+
 const BTN_RIGHT: u32 = 0x111;
+
 const BTN_MIDDLE: u32 = 0x112;
+
 /// How far one notch of a mouse wheel scrolls, as libinput reports it.
 const WHEEL_NOTCH: f64 = 15.0;
+
 /// How far the pointer must travel, button held, before a press on the
 /// title bar of a floating window becomes a drag.
 const DRAG_THRESHOLD: f64 = 8.0;
+
 /// How far a window over its whole screen must be dragged by its title bar
 /// before the screens it can go to show: a click that slips is not a move.
 const MOVE_SCREEN_THRESHOLD: f64 = 32.0;

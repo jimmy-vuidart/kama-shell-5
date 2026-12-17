@@ -33,6 +33,7 @@ use smithay::backend::drm::output::{DrmOutput, DrmOutputManager, DrmOutputRender
 use smithay::backend::drm::{
     DrmDevice, DrmDeviceFd, DrmDeviceNotifier, DrmEvent, DrmNode, Planes, VrrSupport,
 };
+
 use smithay::backend::egl::context::ContextPriority;
 use smithay::backend::egl::{EGLContext, EGLDevice, EGLDisplay};
 use smithay::backend::libinput::{LibinputInputBackend, LibinputSessionInterface};
@@ -69,6 +70,7 @@ use super::hotplug::{
     Connection, ConnectorEvent, HotplugAction, RECOVERY_RETRY_DELAY, decide_event,
     needs_recovery_retry, next_recovery_failure, should_draw_screen,
 };
+
 use super::pacing::{FramePacer, Outcome};
 use crate::config::{GameConfig, MouseConfig, ScaleConfig, TouchpadClick, TouchpadConfig};
 use crate::game::{Boost, FrameNote};
@@ -79,8 +81,11 @@ use crate::shell::ScreenInfo;
 use crate::state::State;
 
 type Allocator = GbmAllocator<DrmDeviceFd>;
+
 type Exporter = GbmFramebufferExporter<DrmDeviceFd>;
+
 type OutputManager = DrmOutputManager<Allocator, Exporter, (), DrmDeviceFd>;
+
 type ScreenSurface = DrmOutput<Allocator, Exporter, (), DrmDeviceFd>;
 
 /// Eight bits per channel, which every screen and driver accepts. Tried in

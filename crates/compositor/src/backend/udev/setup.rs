@@ -46,6 +46,7 @@ pub(super) fn prepare(fd: OwnedFd) -> anyhow::Result<(Gpu, DrmDeviceNotifier)> {
     };
     Ok((gpu, drm_events))
 }
+
 /// The role and place of each screen found; `None` for a screen left off.
 /// Roles go by the shape of the screens, places by their logical size.
 pub(super) fn plan(
@@ -88,6 +89,7 @@ pub(super) fn plan(
         })
         .collect()
 }
+
 /// Debug aid: examines the GPU and the screens without showing anything,
 /// which works from inside another session. Everything short of taking the
 /// seat and setting modes is exercised.
@@ -130,6 +132,7 @@ pub fn probe(roles: &RoleConfig, scales: &ScaleConfig) -> anyhow::Result<()> {
     );
     Ok(())
 }
+
 /// Takes the seat, opens the GPU and lights every screen that gets a role.
 pub fn init(
     handle: &LoopHandle<'static, State>,
@@ -249,6 +252,7 @@ pub fn init(
     };
     Ok((udev, outputs))
 }
+
 /// The GPU the firmware booted on, else the first one of the seat.
 pub(super) fn gpu_path(seat: &str) -> anyhow::Result<PathBuf> {
     let primary = primary_gpu(seat).context("cannot list GPUs")?;
@@ -261,6 +265,7 @@ pub(super) fn gpu_path(seat: &str) -> anyhow::Result<PathBuf> {
             .ok_or_else(|| anyhow!("no GPU on seat {seat}")),
     }
 }
+
 /// Creates the GLES renderer of a GPU.
 #[expect(unsafe_code, reason = "Smithay only offers unsafe constructors here")]
 pub(super) fn create_renderer(gbm: &GbmDevice<DrmDeviceFd>) -> anyhow::Result<GlesRenderer> {
@@ -274,6 +279,7 @@ pub(super) fn create_renderer(gbm: &GbmDevice<DrmDeviceFd>) -> anyhow::Result<Gl
     // created on this one and is handed over to the renderer.
     unsafe { GlesRenderer::new(context) }.context("cannot create the renderer")
 }
+
 /// The value of an on/off property of a connector or a CRTC, `None` when the
 /// driver does not have it. Game mode reads what the screen and the driver
 /// say about a variable refresh rate this way.
@@ -288,6 +294,7 @@ where
         (property.name().to_str() == Ok(name)).then_some(*value != 0)
     })
 }
+
 pub(super) fn connector_name(connector: &connector::Info) -> String {
     format!(
         "{}-{}",
@@ -295,6 +302,7 @@ pub(super) fn connector_name(connector: &connector::Info) -> String {
         connector.interface_id()
     )
 }
+
 /// Every plugged screen that has a CRTC to drive it, with the mode to use.
 pub(super) fn scan(
     scanner: &mut DrmScanner,
@@ -342,6 +350,7 @@ pub(super) fn scan(
     found.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(found)
 }
+
 /// Lists the DRM planes usable on a CRTC, excluding NVIDIA overlay planes.
 pub(super) fn screen_planes(device: &DrmDevice, crtc: crtc::Handle) -> anyhow::Result<Planes> {
     let mut planes = device.planes(&crtc).context("cannot list planes")?;
@@ -355,6 +364,7 @@ pub(super) fn screen_planes(device: &DrmDevice, crtc: crtc::Handle) -> anyhow::R
     }
     Ok(planes)
 }
+
 /// Initializes (or re-initializes) the `DrmOutput` for a connector/CRTC/mode,
 /// probing VRR support and building dmabuf scanout feedback.
 pub(super) fn init_surface(
@@ -397,6 +407,7 @@ pub(super) fn init_surface(
     };
     Ok((surface, vrr, feedback))
 }
+
 /// Sets a screen's mode and prepares its frame cycle.
 pub(super) fn light(
     manager: &mut OutputManager,
