@@ -274,10 +274,12 @@ pub enum Message {
     LaunchApp(OutputRole, String),
     /// The menu of an application of the grid.
     AppMenu(window::Id, OutputRole, String),
+    /// Guard timeout clearing a stuck popup from `closing_popups` if `Closed` is lost.
+    PopupCloseTimeout(window::Id),
     /// Toggle a « Vie quotidienne » task of the launcher.
     DailyTaskToggle(String),
-    /// Start inline editing of a game's personal comment.
-    GameNoteEdit(String, String),
+    /// Start inline editing of a game's personal comment on `target` launcher.
+    GameNoteEdit(Option<OutputRole>, String, String),
     /// Update draft text while editing a game's personal comment.
     GameNoteDraft(String),
     /// Commit and persist the edited game comment.
@@ -369,7 +371,7 @@ pub struct Dock {
     pub tray: Vec<TrayItem>,
     pub tray_menu: Option<(window::Id, window::Id, String)>,
     /// Popups whose close was requested and whose `Closed` event has not arrived yet.
-    closing_popups: Vec<window::Id>,
+    closing_popups: Vec<(window::Id, Instant)>,
     /// Next popup to open once every closing popup has been destroyed.
     pending_popup: Option<PendingPopup>,
     pub launcher: Option<Launcher>,
@@ -401,7 +403,7 @@ pub struct Dock {
     pub playtimes: HashMap<u64, u32>,
     pub widgets: WidgetsState,
     /// Inline game note editor: `(game_key, draft_text)`.
-    pub editing_game: Option<(String, String)>,
+    pub editing_game: Option<(Option<OutputRole>, String, String)>,
     /// Current page of the « Jeux » card.
     pub games_page: usize,
     /// Current page of the « Agenda » card.
@@ -770,6 +772,11 @@ impl Dock {
         }
     }
 
+    /// Whether launcher widgets should show synthetic placeholder data (`--mock` only).
+    pub fn use_mock_widgets(&self) -> bool {
+        !self.options.is_real(Backend::Compositor)
+    }
+
     /// Where tray item `index` of bar `id` is on the whole desktop, as X11
     /// counts (in real pixels): where a program that draws its own menu
     /// (Wine) opens it.
@@ -787,6 +794,7 @@ impl Dock {
             self.tray.len(),
             index,
             self.snapshot.layout_label().is_some(),
+            self.battery.is_some(),
         );
         let surface = (bar.size.0 as i32, bar.size.1 as i32);
         let (left, top) =
@@ -1544,12 +1552,12 @@ impl Dock {
             desktop_entry: None,
             transient: false,
             resident: false,
+            critical: alert == Alert::Critical,
         };
-        self.notify.user_dnd = self.do_not_disturb && alert != Alert::Critical;
+        self.notify.user_dnd = self.do_not_disturb;
         let bars = self.notify_bars();
         let anchored = self.anchored_roles();
         self.notify.ingest(notice, &bars, &anchored);
-        self.notify.user_dnd = self.do_not_disturb;
         self.sync_toasts()
     }
 
@@ -1623,13 +1631,18 @@ impl Dock {
         launcher.surface.or_else(told)
     }
 
+    fn track_closing_popup(&mut self, id: window::Id) -> Task<Message> {
+        self.closing_popups.push((id, Instant::now()));
+        let timeout = Task::perform(tokio::time::sleep(Duration::from_millis(500)), move |()| {
+            Message::PopupCloseTimeout(id)
+        });
+        Task::batch([window::close(id), timeout])
+    }
+
     fn close_menu(&mut self) -> Task<Message> {
         self.pending_popup = None;
         match self.menu.take() {
-            Some((id, ..)) => {
-                self.closing_popups.push(id);
-                window::close(id)
-            }
+            Some((id, ..)) => self.track_closing_popup(id),
             None => Task::none(),
         }
     }
@@ -1637,10 +1650,7 @@ impl Dock {
     fn close_tray_menu(&mut self) -> Task<Message> {
         self.pending_popup = None;
         match self.tray_menu.take() {
-            Some((id, ..)) => {
-                self.closing_popups.push(id);
-                window::close(id)
-            }
+            Some((id, ..)) => self.track_closing_popup(id),
             None => Task::none(),
         }
     }
@@ -1648,6 +1658,8 @@ impl Dock {
     /// Opens a popup only once no previous popup is still tearing down, so the
     /// compositor never receives a second `xdg_popup.grab` while the first is alive.
     fn open_popup(&mut self, pending: PendingPopup) -> Task<Message> {
+        self.closing_popups
+            .retain(|(_, since)| since.elapsed() < Duration::from_millis(500));
         if !self.closing_popups.is_empty() {
             self.pending_popup = Some(pending);
             return Task::none();
@@ -1869,8 +1881,10 @@ impl Dock {
     fn sync_toasts(&mut self) -> Task<Message> {
         self.notify.user_dnd = self.do_not_disturb;
         let anchored = self.anchored_roles();
-        if self.notify.effective_dnd(!anchored.is_empty()) {
+        if !anchored.is_empty() {
             self.notify.hide_toasts();
+        } else if self.notify.user_dnd {
+            self.notify.hide_non_critical_toasts();
         }
         let layout = self.toast_layout();
         let open = self
@@ -2105,7 +2119,7 @@ impl Dock {
             Message::Window(_, _) => Task::none(),
             Message::Closed(id) => {
                 surfaces::on_surface_closed(id);
-                self.closing_popups.retain(|closing| *closing != id);
+                self.closing_popups.retain(|(closing, _)| *closing != id);
                 let pending_open = if self.closing_popups.is_empty() {
                     self.pending_popup
                         .take()
@@ -2293,6 +2307,7 @@ impl Dock {
                     self.tray.len(),
                     index,
                     self.snapshot.layout_label().is_some(),
+                    self.battery.is_some(),
                 );
                 let (parent, anchor) = self.menu_parent(id, rect);
                 let spec = PopupSpec {
@@ -2781,22 +2796,37 @@ impl Dock {
                 });
                 close.chain(open)
             }
+            Message::PopupCloseTimeout(id) => {
+                let before = self.closing_popups.len();
+                self.closing_popups.retain(|(closing, _)| *closing != id);
+                if self.closing_popups.len() != before {
+                    debug!(?id, "popup close timed out; releasing pending popup queue");
+                }
+                if self.closing_popups.is_empty() {
+                    self.pending_popup
+                        .take()
+                        .map(|pending| self.open_popup(pending))
+                        .unwrap_or_else(Task::none)
+                } else {
+                    Task::none()
+                }
+            }
             Message::DailyTaskToggle(id) => {
                 self.widgets.toggle_daily_task(&id);
                 Task::none()
             }
-            Message::GameNoteEdit(key, current) => {
-                self.editing_game = Some((key, current));
-                operation::focus(ui::cards::GAME_NOTE_INPUT)
+            Message::GameNoteEdit(target, key, current) => {
+                self.editing_game = Some((target, key, current));
+                operation::focus(ui::cards::game_note_input_id(target))
             }
             Message::GameNoteDraft(text) => {
-                if let Some((_, draft)) = &mut self.editing_game {
+                if let Some((_, _, draft)) = &mut self.editing_game {
                     *draft = text;
                 }
                 Task::none()
             }
             Message::GameNoteSave => {
-                if let Some((key, draft)) = self.editing_game.take() {
+                if let Some((_, key, draft)) = self.editing_game.take() {
                     self.widgets.game_notes.set(key, draft);
                     if let Err(error) = self.widgets.game_notes.save(&self.options.state_dir) {
                         warn!(%error, "cannot save game notes");
@@ -2813,7 +2843,7 @@ impl Dock {
                     &self.games,
                     &self.playtimes,
                     self.now.timestamp(),
-                    true,
+                    self.use_mock_widgets(),
                 );
                 if let Some(game) = games.into_iter().find(|g| g.key == key) {
                     if let Some(id) = game.steam_id {

@@ -79,6 +79,13 @@ impl Metrics {
         let scale = (width as f32 / 56.0).clamp(0.75, 1.5);
         let text_scale = (width as f32 / 56.0).clamp(0.82, 1.4);
 
+        // Keep two tray icons + gap + padding + 2 px border strictly inside `btn_size`.
+        let tray_pad = (3.0 * scale).round().max(2.0);
+        let tray_gap = (2.0 * scale).round().max(1.0);
+        let tray_icon = ((btn_size - 2.0 - 2.0 * tray_pad - tray_gap) / 2.0)
+            .floor()
+            .max(6.0);
+
         Self {
             width,
             exclusive_zone: width as i32,
@@ -96,9 +103,9 @@ impl Metrics {
             clock_date_size: 9.5 * text_scale,
             sep_width: (22.0 * scale).round(),
             launcher_glyph: (18.0 * scale).round(),
-            tray_icon: (16.0 * scale).round(),
-            tray_gap: (5.0 * scale).round(),
-            tray_pad: (5.0 * scale).round(),
+            tray_icon,
+            tray_gap,
+            tray_pad,
             pill_radius: (btn_size * (14.0 / 38.0)).round(),
             pill_top_height: (34.0 * scale).round(),
             pill_base_height: (140.0 * scale).round(),
@@ -169,6 +176,8 @@ impl Metrics {
     /// Logical rectangle `(x, y, width, height)` of tray item `index` inside the
     /// sidebar surface, used to anchor tray context menus. `layout_button`:
     /// the keyboard layout button sits between the tray and the pill.
+    /// `has_battery`: the split pill includes an extra battery glyph row.
+    #[allow(clippy::too_many_arguments)]
     pub fn tray_menu_rect(
         &self,
         side: Side,
@@ -177,12 +186,16 @@ impl Metrics {
         tray_len: usize,
         index: usize,
         layout_button: bool,
+        has_battery: bool,
     ) -> (i32, i32, i32, i32) {
-        let height = if layout_button {
+        let mut height = if layout_button {
             height.saturating_sub((self.layout_height() + self.bottom_gap) as u32)
         } else {
             height
         };
+        if has_battery {
+            height = height.saturating_sub((self.sys_icon + self.sys_gap) as u32);
+        }
         let bx = self.bar_x(side, surface_width);
         let icon = self.tray_icon as i32;
         if tray_len == 0 {
@@ -1009,16 +1022,30 @@ mod tests {
     #[test]
     fn tray_menu_rect_positions_2_column_grid_above_bottom_pill() {
         let m = Metrics::new(32);
-        let slot0 = m.tray_menu_rect(Side::Left, m.surface_width, 1080, 3, 0, false);
-        let slot1 = m.tray_menu_rect(Side::Left, m.surface_width, 1080, 3, 1, false);
-        let slot2 = m.tray_menu_rect(Side::Left, m.surface_width, 1080, 3, 2, false);
+        let slot0 = m.tray_menu_rect(Side::Left, m.surface_width, 1080, 3, 0, false, false);
+        let slot1 = m.tray_menu_rect(Side::Left, m.surface_width, 1080, 3, 1, false, false);
+        let slot2 = m.tray_menu_rect(Side::Left, m.surface_width, 1080, 3, 2, false, false);
+        let with_bat = m.tray_menu_rect(Side::Left, m.surface_width, 1080, 3, 0, false, true);
 
-        assert_eq!(slot0.2, 16);
-        assert_eq!(slot0.3, 16);
-        assert_eq!(slot1.0 - slot0.0, 21);
+        let icon = m.tray_icon as i32;
+        let step = (m.tray_icon + m.tray_gap) as i32;
+        assert_eq!(slot0.2, icon);
+        assert_eq!(slot0.3, icon);
+        assert_eq!(slot1.0 - slot0.0, step);
         assert_eq!(slot1.1, slot0.1);
         assert_eq!(slot2.0, slot0.0);
-        assert_eq!(slot2.1 - slot0.1, 21);
+        assert_eq!(slot2.1 - slot0.1, step);
+        assert_eq!(slot0.1 - with_bat.1, (m.sys_icon + m.sys_gap) as i32);
+
+        for size in MIN_ICON_SIZE..=MAX_ICON_SIZE {
+            let m = Metrics::new(size);
+            let total_w = m.tray_pad * 2.0 + m.tray_icon * 2.0 + m.tray_gap + 2.0;
+            assert!(
+                total_w <= m.btn_size,
+                "tray overflow at icon_size={size}: {total_w} > {}",
+                m.btn_size
+            );
+        }
     }
 
     #[test]

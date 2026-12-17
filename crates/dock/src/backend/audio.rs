@@ -10,6 +10,7 @@
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::io::ErrorKind;
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -20,7 +21,7 @@ use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 use coquille_ipc::MediaKey;
 
@@ -136,6 +137,7 @@ fn percent(volume: f32) -> String {
 
 async fn pactl(arguments: &[&str]) -> Option<String> {
     let output = Command::new("pactl")
+        .env("LC_ALL", "C")
         .args(arguments)
         .stderr(Stdio::null())
         .output()
@@ -287,9 +289,21 @@ fn listen(id: u32, levels: UnboundedSender<(u32, f32)>) -> Option<Child> {
     let mut sound = child.stdout.take()?;
     tokio::spawn(async move {
         let mut samples = [0_u8; 512];
-        while let Ok(count) = sound.read(&mut samples).await {
-            if count == 0 || levels.send((id, peak(&samples[..count]))).is_err() {
+        let mut carry = 0usize;
+        while let Ok(count) = sound.read(&mut samples[carry..]).await {
+            if count == 0 {
                 break;
+            }
+            let total = carry + count;
+            let even = total & !1;
+            if even > 0 && levels.send((id, peak(&samples[..even]))).is_err() {
+                break;
+            }
+            if total & 1 == 1 {
+                samples[0] = samples[even];
+                carry = 1;
+            } else {
+                carry = 0;
             }
         }
     });
@@ -350,109 +364,172 @@ fn service() -> impl FutureStream<Item = Update> {
         let _ = output.send(Update::Link(Backend::Audio, requests)).await;
         let (level_sender, mut heard) = unbounded_channel::<(u32, f32)>();
 
-        // What the server says changed; the dock then reads everything
-        // again, which is cheap and never out of step.
-        let mut events = Command::new("pactl")
-            .arg("subscribe")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()
-            .ok();
-        let stdout = events.as_mut().and_then(|child| child.stdout.take());
-        let Some(stdout) = stdout else {
-            warn!("pactl is not there: no sound in the dock");
-            return;
-        };
-        let mut changes = BufReader::new(stdout).lines();
-
         let mut listeners: HashMap<u32, Child> = HashMap::new();
         let mut listening = false;
         let mut levels: HashMap<u32, f32> = HashMap::new();
         let mut state = Audio::default();
-        let mut stale = true;
+        let mut disconnected = false;
         let mut pace = tokio::time::interval(Duration::from_millis(80));
         pace.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        loop {
-            if stale && asked.is_empty() {
-                stale = false;
-                match read().await {
-                    Some(audio) => {
-                        // A newer slider move arrived while `pactl` was reading:
-                        // skip publishing the stale snapshot and handle it first.
-                        if !asked.is_empty() {
-                            stale = true;
-                            continue;
-                        }
-                        // One listener per stream while the mixer shows.
-                        let ids: Vec<u32> = audio.streams.iter().map(|stream| stream.id).collect();
-                        listeners.retain(|id, _| ids.contains(id));
-                        levels.retain(|id, _| ids.contains(id));
-                        for id in ids.into_iter().filter(|_| listening) {
-                            if let Entry::Vacant(place) = listeners.entry(id)
-                                && let Some(child) = listen(id, level_sender.clone())
-                            {
-                                place.insert(child);
-                            }
-                        }
-                        if audio != state {
-                            state = audio.clone();
-                            let _ = output.send(Update::Audio(audio)).await;
-                        }
-                    }
-                    None => debug!("the audio server does not answer"),
-                }
+
+        let drop_listeners = |listeners: &mut HashMap<u32, Child>,
+                              levels: &mut HashMap<u32, f32>| {
+            for (_, mut child) in listeners.drain() {
+                let _ = child.start_kill();
+                let _ = child.try_wait();
             }
-            tokio::select! {
-                biased;
-                request = asked.recv() => {
-                    let Some(first) = request else {
-                        return;
-                    };
-                    // While a slider moves, let a short batch gather so intermediate
-                    // steps collapse into the latest value before spawning `pactl`.
-                    if matches!(first, Request::Volume(_) | Request::StreamVolume(..)) {
-                        tokio::time::sleep(Duration::from_millis(30)).await;
+            levels.clear();
+        };
+
+        'connect: loop {
+            // What the server says changed; the dock then reads everything
+            // again, which is cheap and never out of step.
+            let mut events = match Command::new("pactl")
+                .env("LC_ALL", "C")
+                .arg("subscribe")
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .kill_on_drop(true)
+                .spawn()
+            {
+                Ok(child) => child,
+                Err(error) if error.kind() == ErrorKind::NotFound => {
+                    warn!("pactl is not there: no sound in the dock");
+                    return;
+                }
+                Err(error) => {
+                    if !disconnected {
+                        warn!(%error, "cannot reach the audio server, retrying");
+                        disconnected = true;
                     }
-                    let batch = coalesce_requests(
-                        std::iter::once(first).chain(std::iter::from_fn(|| asked.try_recv().ok())),
-                    );
-                    for request in batch {
-                        match request {
-                            Request::Levels(on) => {
-                                listening = on;
-                                if !on {
-                                    listeners.clear();
-                                    levels.clear();
-                                }
-                                stale = true;
+                    drop_listeners(&mut listeners, &mut levels);
+                    tokio::select! {
+                        () = tokio::time::sleep(Duration::from_secs(1)) => {}
+                        request = asked.recv() => match request {
+                            Some(Request::Levels(on)) => listening = on,
+                            Some(other) => apply(other).await,
+                            None => return,
+                        }
+                    }
+                    continue 'connect;
+                }
+            };
+            let Some(stdout) = events.stdout.take() else {
+                let _ = events.start_kill();
+                let _ = events.wait().await;
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                continue 'connect;
+            };
+            let mut changes = BufReader::new(stdout).lines();
+            let mut stale = true;
+            loop {
+                if stale && asked.is_empty() {
+                    stale = false;
+                    match read().await {
+                        Some(audio) => {
+                            if disconnected {
+                                info!("the audio server is back");
+                                disconnected = false;
                             }
-                            other => {
-                                apply(other).await;
+                            // A newer slider move arrived while `pactl` was reading:
+                            // skip publishing the stale snapshot and handle it first.
+                            if !asked.is_empty() {
                                 stale = true;
+                                continue;
+                            }
+                            // One listener per stream while the mixer shows; reap exited children.
+                            let ids: Vec<u32> =
+                                audio.streams.iter().map(|stream| stream.id).collect();
+                            listeners.retain(|id, child| {
+                                if !ids.contains(id) {
+                                    let _ = child.start_kill();
+                                    let _ = child.try_wait();
+                                    return false;
+                                }
+                                let _ = child.try_wait();
+                                true
+                            });
+                            levels.retain(|id, _| ids.contains(id));
+                            for id in ids.into_iter().filter(|_| listening) {
+                                if let Entry::Vacant(place) = listeners.entry(id)
+                                    && let Some(child) = listen(id, level_sender.clone())
+                                {
+                                    place.insert(child);
+                                }
+                            }
+                            if audio != state {
+                                state = audio.clone();
+                                let _ = output.send(Update::Audio(audio)).await;
+                            }
+                        }
+                        None => debug!("the audio server does not answer"),
+                    }
+                }
+                tokio::select! {
+                    biased;
+                    request = asked.recv() => {
+                        let Some(first) = request else {
+                            drop_listeners(&mut listeners, &mut levels);
+                            return;
+                        };
+                        // While a slider moves, let a short batch gather so intermediate
+                        // steps collapse into the latest value before spawning `pactl`.
+                        if matches!(first, Request::Volume(_) | Request::StreamVolume(..)) {
+                            tokio::time::sleep(Duration::from_millis(30)).await;
+                        }
+                        let batch = coalesce_requests(
+                            std::iter::once(first)
+                                .chain(std::iter::from_fn(|| asked.try_recv().ok())),
+                        );
+                        for request in batch {
+                            match request {
+                                Request::Levels(on) => {
+                                    listening = on;
+                                    if !on {
+                                        drop_listeners(&mut listeners, &mut levels);
+                                    }
+                                    stale = true;
+                                }
+                                other => {
+                                    apply(other).await;
+                                    stale = true;
+                                }
                             }
                         }
                     }
-                }
-                Some((id, level)) = heard.recv() => {
-                    // The loudest moment since the levels were last sent.
-                    let known = levels.entry(id).or_insert(0.0);
-                    *known = known.max(level);
-                }
-                _ = pace.tick(), if listening && !levels.is_empty() => {
-                    let now: Vec<(u32, f32)> = levels.drain().collect();
-                    let _ = output.send(Update::Levels(now)).await;
-                }
-                change = changes.next_line() => match change {
-                    Ok(Some(line)) => {
-                        let about = ["sink", "server", "card"];
-                        stale = about.iter().any(|kind| line.contains(kind));
+                    Some((id, level)) = heard.recv() => {
+                        // The loudest moment since the levels were last sent.
+                        let known = levels.entry(id).or_insert(0.0);
+                        *known = known.max(level);
                     }
-                    _ => {
-                        warn!("the audio server hung up");
-                        return;
+                    _ = pace.tick(), if listening && !levels.is_empty() => {
+                        let now: Vec<(u32, f32)> = levels.drain().collect();
+                        let _ = output.send(Update::Levels(now)).await;
                     }
-                },
+                    change = changes.next_line() => match change {
+                        Ok(Some(line)) => {
+                            let about = ["sink", "source", "server", "card"];
+                            stale = about.iter().any(|kind| line.contains(kind));
+                        }
+                        _ => {
+                            if !disconnected {
+                                warn!("the audio server hung up, reconnecting");
+                                disconnected = true;
+                            }
+                            let _ = events.start_kill();
+                            let _ = events.wait().await;
+                            drop_listeners(&mut listeners, &mut levels);
+                            tokio::select! {
+                                () = tokio::time::sleep(Duration::from_secs(1)) => continue 'connect,
+                                request = asked.recv() => match request {
+                                    Some(Request::Levels(on)) => listening = on,
+                                    Some(other) => apply(other).await,
+                                    None => return,
+                                }
+                            }
+                        }
+                    },
+                }
             }
         }
     })

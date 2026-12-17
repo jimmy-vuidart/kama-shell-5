@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use iced::Subscription;
 use iced::futures::channel::mpsc::Sender;
@@ -18,6 +19,12 @@ use tracing::{debug, error, info, warn};
 
 use super::{Backend, Request, Update, xembed};
 use crate::model::tray::{TrayItem, find_in_theme_path, x11_window};
+
+/// Timeout applied to outbound SNI D-Bus calls so a stalled tray client cannot
+/// block the tray loop for D-Bus's 25 s default.
+const DBUS_TIMEOUT: Duration = Duration::from_secs(3);
+/// Maximum cached `IconThemePath` entries retained for arbitrary bus senders.
+const MAX_THEME_PATHS: usize = 128;
 
 pub fn subscription() -> Subscription<Update> {
     Subscription::run(service)
@@ -147,7 +154,11 @@ fn service() -> impl FutureStream<Item = Update> {
                                 };
                                 if let Some(path) = path {
                                     debug!(address = %sender, path, "tray item updated icon folder");
-                                    theme_paths.insert(sender.clone(), path);
+                                    if theme_paths.contains_key(&sender)
+                                        || theme_paths.len() < MAX_THEME_PATHS
+                                    {
+                                        theme_paths.insert(sender.clone(), path);
+                                    }
                                     let mut items = all(&x11_items);
                                     if items.iter().any(|item| item.address == sender) {
                                         find_icon_files(
@@ -192,14 +203,20 @@ fn service() -> impl FutureStream<Item = Update> {
                     match req {
                         Request::TrayActivate { address, x, y } => {
                             let activate_req = ActivateRequest::Default { address, x, y };
-                            if let Err(e) = client.activate(activate_req).await {
-                                error!(error = %e, "failed to activate tray item");
+                            match tokio::time::timeout(DBUS_TIMEOUT, client.activate(activate_req)).await {
+                                Ok(Ok(())) => {}
+                                Ok(Err(e)) => error!(error = %e, "failed to activate tray item"),
+                                Err(_) => warn!("timed out activating tray item"),
                             }
                         }
                         Request::TraySecondary { address, x, y } => {
                             let activate_req = ActivateRequest::Secondary { address, x, y };
-                            if let Err(e) = client.activate(activate_req).await {
-                                error!(error = %e, "failed to secondary activate tray item");
+                            match tokio::time::timeout(DBUS_TIMEOUT, client.activate(activate_req)).await {
+                                Ok(Ok(())) => {}
+                                Ok(Err(e)) => {
+                                    error!(error = %e, "failed to secondary activate tray item");
+                                }
+                                Err(_) => warn!("timed out secondary activating tray item"),
                             }
                         }
                         Request::TrayMenuItem { address, menu_path, id } => {
@@ -208,18 +225,21 @@ fn service() -> impl FutureStream<Item = Update> {
                                 menu_path,
                                 submenu_id: id,
                             };
-                            if let Err(e) = client.activate(activate_req).await {
-                                error!(error = %e, "failed to activate tray menu item");
+                            match tokio::time::timeout(DBUS_TIMEOUT, client.activate(activate_req)).await {
+                                Ok(Ok(())) => {}
+                                Ok(Err(e)) => error!(error = %e, "failed to activate tray menu item"),
+                                Err(_) => warn!("timed out activating tray menu item"),
                             }
                         }
                         Request::TrayContextMenu { address, x, y } => {
-                            if let Err(e) = context_menu(&address, x, y).await {
+                            if let Err(e) = context_menu(bus.as_ref(), &address, x, y).await {
                                 error!(error = %e, "failed to open the menu of tray item");
                             }
                         }
                         _ => {}
                     }
                 }
+                else => break,
             }
         }
     })
@@ -253,6 +273,8 @@ impl Refresh<'_> {
 async fn subscribe_theme_paths(bus: &zbus::Connection) -> Option<zbus::MessageStream> {
     let rule = zbus::MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
+        .interface("org.kde.StatusNotifierItem")
+        .ok()?
         .member("NewIconThemePath")
         .ok()?
         .build();
@@ -365,32 +387,50 @@ async fn icon_theme_path_at(
     path: Option<&str>,
 ) -> zbus::Result<String> {
     let path = path.unwrap_or("/StatusNotifierItem");
-    let reply = bus
-        .call_method(
+    let reply = tokio::time::timeout(
+        DBUS_TIMEOUT,
+        bus.call_method(
             Some(destination),
             path,
             Some("org.freedesktop.DBus.Properties"),
             "Get",
             &("org.kde.StatusNotifierItem", "IconThemePath"),
-        )
-        .await?;
+        ),
+    )
+    .await
+    .map_err(|_| zbus::Error::Failure("IconThemePath D-Bus call timed out".to_owned()))??;
     let value: zbus::zvariant::OwnedValue = reply.body().deserialize()?;
     Ok(String::try_from(value)?)
 }
 
 /// Asks an item to show its own menu, which `system-tray` cannot do.
-async fn context_menu(address: &str, x: i32, y: i32) -> zbus::Result<()> {
-    let connection = zbus::Connection::session().await?;
+async fn context_menu(
+    bus: Option<&zbus::Connection>,
+    address: &str,
+    x: i32,
+    y: i32,
+) -> zbus::Result<()> {
+    let owned;
+    let connection = match bus {
+        Some(bus) => bus,
+        None => {
+            owned = zbus::Connection::session().await?;
+            &owned
+        }
+    };
     let (destination, path) = destination(address);
-    connection
-        .call_method(
+    tokio::time::timeout(
+        DBUS_TIMEOUT,
+        connection.call_method(
             Some(destination),
             path.as_str(),
             Some("org.kde.StatusNotifierItem"),
             "ContextMenu",
             &(x, y),
-        )
-        .await?;
+        ),
+    )
+    .await
+    .map_err(|_| zbus::Error::Failure("ContextMenu D-Bus call timed out".to_owned()))??;
     Ok(())
 }
 

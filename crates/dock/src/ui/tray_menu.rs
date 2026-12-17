@@ -21,29 +21,29 @@ const ITEM_HEIGHT: f32 = 30.0;
 const RULE_HEIGHT: f32 = 7.0;
 const GAP: f32 = 2.0;
 
-/// Height of the popup for a tray item's menu.
+/// Height of the popup for a tray item's menu (matching `view()`'s `column![header, rule()].spacing(GAP)`).
 pub fn height(item: &TrayItem) -> u32 {
-    let mut total = 2.0 * PADDING + HEADER + GAP;
+    let mut total = 2.0 * PADDING + HEADER + GAP + RULE_HEIGHT;
     #[cfg(target_os = "linux")]
-    if let Some(menu) = &item.menu {
+    if let (Some(menu), Some(_)) = (&item.menu, &item.menu_path) {
         for sub in &menu.submenus {
             if !sub.visible {
                 continue;
             }
             if sub.menu_type == MenuType::Separator {
-                total += RULE_HEIGHT;
+                total += GAP + RULE_HEIGHT;
             } else {
-                total += ITEM_HEIGHT + GAP;
+                total += GAP + ITEM_HEIGHT;
             }
         }
     } else {
         // Fallback item: single "Ouvrir" action
-        total += ITEM_HEIGHT + GAP;
+        total += GAP + ITEM_HEIGHT;
     }
     #[cfg(not(target_os = "linux"))]
     {
         let _ = item;
-        total += ITEM_HEIGHT + GAP;
+        total += GAP + ITEM_HEIGHT;
     }
     total.ceil() as u32
 }

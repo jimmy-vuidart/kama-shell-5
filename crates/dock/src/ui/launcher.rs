@@ -102,7 +102,7 @@ pub fn view<'a>(
     };
 
     let search = search_bar(query, target, palette);
-    let dashboard = dashboard_section(dock, &layout, palette);
+    let dashboard = dashboard_section(dock, target, &layout, palette);
     let apps_grid = apps_section(
         dock, surface_id, screen, target, query, page, &layout, palette,
     );
@@ -184,6 +184,7 @@ const ROW_2_HEIGHT: f32 = 274.0;
 
 fn dashboard_section<'a>(
     dock: &'a Dock,
+    target: Option<OutputRole>,
     layout: &Layout,
     palette: Palette,
 ) -> Element<'a, Message> {
@@ -192,9 +193,15 @@ fn dashboard_section<'a>(
             container(cards::daily_tasks_card(dock, true, palette))
                 .width(Length::FillPortion(5))
                 .height(Length::Fill),
-            container(cards::games_card(dock, layout.game_columns, true, palette))
-                .width(Length::FillPortion(7))
-                .height(Length::Fill),
+            container(cards::games_card(
+                dock,
+                target,
+                layout.game_columns,
+                true,
+                palette
+            ))
+            .width(Length::FillPortion(7))
+            .height(Length::Fill),
         ]
         .spacing(18)
         .height(ROW_1_HEIGHT);
@@ -220,7 +227,7 @@ fn dashboard_section<'a>(
         column![
             cards::daily_tasks_card(dock, false, palette),
             cards::project_tasks_card(dock, false, palette),
-            cards::games_card(dock, layout.game_columns, false, palette),
+            cards::games_card(dock, target, layout.game_columns, false, palette),
             cards::calendar_card(dock, layout.calendar_columns, false, palette),
         ]
         .spacing(14)

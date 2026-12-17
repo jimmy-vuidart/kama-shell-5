@@ -228,6 +228,7 @@ impl Server {
             desktop_entry: hint_string(&hints, &["desktop-entry"]),
             transient: hint_bool(&hints, "transient"),
             resident: hint_bool(&hints, "resident"),
+            critical: false,
         };
 
         let _ = self.to_ui.send(Update::Notify(notice));
@@ -260,7 +261,9 @@ fn id_for_notify(counter: &AtomicU32, replaces_id: u32) -> u32 {
     if replaces_id == 0 {
         next_id(counter)
     } else {
-        let _ = counter.fetch_max(replaces_id.saturating_add(1), Ordering::Relaxed);
+        if replaces_id < u32::MAX {
+            let _ = counter.fetch_max(replaces_id + 1, Ordering::Relaxed);
+        }
         replaces_id
     }
 }

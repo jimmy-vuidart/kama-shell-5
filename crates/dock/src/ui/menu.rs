@@ -52,17 +52,17 @@ fn lines(menu: &Menu) -> impl Iterator<Item = &MenuAction> {
         .filter(|action| !matches!(action, MenuAction::OpenOn(_)))
 }
 
-/// The height of the popup for this menu.
+/// The height of the popup for this menu (matching `view()`'s `column![...].spacing(GAP)`).
 pub fn height(menu: &Menu) -> u32 {
-    let mut height = 2.0 * PADDING + HEADER + GAP;
+    let mut height = 2.0 * PADDING + HEADER;
     if !tiles(menu).is_empty() {
-        height += TITLE + TILES + GAP;
+        height += GAP + TITLE + GAP + TILES;
     }
     for action in lines(menu) {
-        height += ITEM + GAP;
         if after_rule(action) {
-            height += RULE;
+            height += GAP + RULE;
         }
+        height += GAP + ITEM;
     }
     height.ceil() as u32
 }
@@ -262,8 +262,8 @@ mod tests {
         let mut longer = tiles.to_vec();
         longer.extend([MenuAction::NewWindow, MenuAction::Close(1)]);
 
-        // A plain line, then one that stands apart behind a hairline.
+        // A plain line, then a hairline + line (each child separated by `GAP`).
         let grown = height(&menu(longer)) - height(&short);
-        assert_eq!(grown, (2.0 * (ITEM + GAP) + RULE) as u32);
+        assert_eq!(grown, (2.0 * (GAP + ITEM) + GAP + RULE) as u32);
     }
 }

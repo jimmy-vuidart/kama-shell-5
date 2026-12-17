@@ -17,9 +17,13 @@ const MAX_SUMMARY: usize = 512;
 const MAX_BODY: usize = 4_096;
 const MAX_APP: usize = 256;
 const MAX_ACTION: usize = 128;
+const MAX_ACTIONS: usize = 8;
+const MAX_ICON_STR: usize = 512;
 const MAX_HISTORY: usize = 200;
 /// Pixel budget for `image-data` (and similar) payloads.
 pub const MAX_IMAGE_PIXELS: u32 = 512 * 512;
+/// Maximum edge (px) kept in memory for decoded `image-data` notification icons.
+const MAX_STORED_ICON_SIDE: u32 = 64;
 
 /// How a notification was closed, as `org.freedesktop.Notifications` reasons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +119,26 @@ pub struct Notice {
     pub transient: bool,
     /// The `resident` hint: invoking an action does not close it.
     pub resident: bool,
+    /// Bypasses user "Do not disturb" (still suppressed while a game anchors a
+    /// screen). Used for the dock's own critical battery warning.
+    pub critical: bool,
+}
+
+fn sanitize_icon(icon: Icon) -> Option<Icon> {
+    match icon {
+        Icon::Named(name) => {
+            let clipped = clip(&name, MAX_ICON_STR);
+            (!clipped.is_empty()).then_some(Icon::Named(clipped))
+        }
+        Icon::File(path) => {
+            if path.contains('\0') {
+                return None;
+            }
+            let clipped = clip(&path, MAX_ICON_STR);
+            (!clipped.is_empty()).then_some(Icon::File(clipped))
+        }
+        pixels @ Icon::Pixels { .. } => Some(pixels),
+    }
 }
 
 impl Notice {
@@ -126,11 +150,14 @@ impl Notice {
             .filter(|entry| !entry.is_empty());
         self.summary = clip(&self.summary, MAX_SUMMARY);
         self.body = sanitize_markup(&clip(&self.body, MAX_BODY));
+        self.icon = self.icon.and_then(sanitize_icon);
+        self.image = self.image.and_then(sanitize_icon);
         self.actions = self
             .actions
             .into_iter()
             .map(|(key, label)| (clip(&key, MAX_ACTION), clip(&label, MAX_ACTION)))
             .filter(|(key, _)| !key.is_empty())
+            .take(MAX_ACTIONS)
             .collect();
         self
     }
@@ -217,27 +244,49 @@ impl NotifyState {
         let replacing = notice.id != 0 && self.history.iter().any(|known| known.id == notice.id);
         if notice.id == 0 {
             notice.id = self.allocate();
-        } else {
-            self.next_id = self.next_id.max(notice.id.saturating_add(1));
+        } else if notice.id < u32::MAX {
+            self.next_id = self.next_id.max(notice.id + 1);
         }
         let id = notice.id;
+        let transient = notice.transient;
+        let critical = notice.critical;
+        let any_anchored = !anchored.is_empty();
+        let dnd_blocked = any_anchored || (self.user_dnd && !critical);
+        let show = !dnd_blocked && self.toast_bar(bars, anchored).is_some();
+
+        if transient && !show {
+            if replacing {
+                self.close(id);
+            }
+            return ToastDecision::HistoryOnly;
+        }
 
         if replacing {
             self.history.retain(|known| known.id != id);
         }
         self.history.insert(0, notice);
         self.history.truncate(MAX_HISTORY);
-        self.unread.insert(id);
+        if !transient {
+            self.unread.insert(id);
+        } else {
+            self.unread.remove(&id);
+        }
         self.unread
             .retain(|unread_id| self.history.iter().any(|n| n.id == *unread_id));
 
-        let any_anchored = !anchored.is_empty();
-        let show = !self.effective_dnd(any_anchored) && self.toast_bar(bars, anchored).is_some();
         self.visible.retain(|visible| *visible != id);
         self.shown_at.remove(&id);
         if show {
             self.visible.insert(0, id);
-            self.visible.truncate(MAX_VISIBLE);
+            if self.visible.len() > MAX_VISIBLE {
+                for evicted in self.visible.drain(MAX_VISIBLE..) {
+                    self.shown_at.remove(&evicted);
+                    if self.history.iter().any(|n| n.id == evicted && n.transient) {
+                        self.history.retain(|n| n.id != evicted);
+                        self.unread.remove(&evicted);
+                    }
+                }
+            }
             self.shown_at.insert(id, Instant::now());
             let kept: HashSet<_> = self.visible.iter().copied().collect();
             self.shown_at.retain(|shown, _| kept.contains(shown));
@@ -259,10 +308,35 @@ impl NotifyState {
         before != self.visible.len()
     }
 
-    /// Drops every toast without closing the notices (DND / anchored screen).
+    /// Drops every toast without closing non-transient notices (anchored screen).
     pub fn hide_toasts(&mut self) {
-        self.visible.clear();
+        for id in self.visible.drain(..) {
+            if self.history.iter().any(|n| n.id == id && n.transient) {
+                self.history.retain(|n| n.id != id);
+                self.unread.remove(&id);
+            }
+        }
         self.shown_at.clear();
+    }
+
+    /// Drops non-critical toasts while keeping critical ones visible (user DND).
+    pub fn hide_non_critical_toasts(&mut self) {
+        let history = &self.history;
+        let mut hidden = Vec::new();
+        self.visible.retain(|id| {
+            let keep = history.iter().any(|n| n.id == *id && n.critical);
+            if !keep {
+                hidden.push(*id);
+            }
+            keep
+        });
+        for id in hidden {
+            self.shown_at.remove(&id);
+            if self.history.iter().any(|n| n.id == id && n.transient) {
+                self.history.retain(|n| n.id != id);
+                self.unread.remove(&id);
+            }
+        }
     }
 
     /// Visible notices, newest first.
@@ -400,12 +474,19 @@ impl NotifyState {
     }
 
     fn allocate(&mut self) -> u32 {
-        let id = if self.next_id == 0 { 1 } else { self.next_id };
-        self.next_id = id.saturating_add(1);
-        if self.next_id == 0 {
-            self.next_id = 1;
+        let mut candidate = if self.next_id == 0 { 1 } else { self.next_id };
+        for _ in 0..=(self.history.len() + 1) {
+            if candidate != 0 && !self.history.iter().any(|n| n.id == candidate) {
+                let next = candidate.wrapping_add(1);
+                self.next_id = if next == 0 { 1 } else { next };
+                return candidate;
+            }
+            candidate = candidate.wrapping_add(1);
+            if candidate == 0 {
+                candidate = 1;
+            }
         }
-        id
+        candidate
     }
 }
 
@@ -729,6 +810,15 @@ pub fn pixels_from_image_data(
             rgba.push(if has_alpha { row[i + 3] } else { 255 });
         }
     }
+    if width > MAX_STORED_ICON_SIDE || height > MAX_STORED_ICON_SIDE {
+        let img = image::RgbaImage::from_raw(width, height, rgba)?;
+        let scale = f64::from(MAX_STORED_ICON_SIDE) / f64::from(width.max(height));
+        let new_w = ((f64::from(width) * scale).round() as u32).max(1);
+        let new_h = ((f64::from(height) * scale).round() as u32).max(1);
+        let resized =
+            image::imageops::resize(&img, new_w, new_h, image::imageops::FilterType::Triangle);
+        return Some(Icon::pixels(new_w, new_h, resized.into_raw()));
+    }
     Some(Icon::pixels(width, height, rgba))
 }
 
@@ -750,6 +840,7 @@ mod tests {
             desktop_entry: None,
             transient: false,
             resident: false,
+            critical: false,
         }
     }
 
@@ -1224,5 +1315,98 @@ mod tests {
         assert_eq!(state.unread_for_app(&discord_names, false), 0);
         assert_eq!(state.unread_for_app(&firefox_names, false), 1);
         assert_eq!(state.unread_count(), 1);
+    }
+
+    #[test]
+    fn critical_bypasses_user_dnd_but_not_anchored_screen() {
+        let mut state = NotifyState::new();
+        let bars = vec![
+            (OutputRole::Left, Side::Left),
+            (OutputRole::Center, Side::Right),
+        ];
+        state.user_dnd = true;
+
+        let mut crit = notice(0, "Batterie critique");
+        crit.critical = true;
+        assert_eq!(state.ingest(crit.clone(), &bars, &[]), ToastDecision::Shown);
+        assert_eq!(state.visible.len(), 1);
+
+        let normal = notice(0, "Info");
+        assert_eq!(state.ingest(normal, &bars, &[]), ToastDecision::HistoryOnly);
+        assert_eq!(state.visible.len(), 1);
+
+        // Even while a normal toast was visible before DND, hiding non-critical keeps critical.
+        state.user_dnd = false;
+        assert_eq!(
+            state.ingest(notice(0, "Autre"), &bars, &[]),
+            ToastDecision::Shown
+        );
+        assert_eq!(state.visible.len(), 2);
+        state.hide_non_critical_toasts();
+        assert_eq!(state.visible.len(), 1);
+        assert!(state.notice(state.visible[0]).unwrap().critical);
+
+        // Anchored screen blocks even critical toasts (game takes priority).
+        assert_eq!(
+            state.ingest(crit, &bars, &[OutputRole::Center]),
+            ToastDecision::HistoryOnly
+        );
+    }
+
+    #[test]
+    fn transient_notices_stay_out_of_history_and_unread_when_unshown() {
+        let mut state = NotifyState::new();
+        let bars = left_bar();
+        state.user_dnd = true;
+        let mut tr = notice(0, "Volume");
+        tr.transient = true;
+        assert_eq!(
+            state.ingest(tr.clone(), &bars, &[]),
+            ToastDecision::HistoryOnly
+        );
+        assert!(state.history.is_empty());
+        assert_eq!(state.unread_count(), 0);
+
+        state.user_dnd = false;
+        assert_eq!(state.ingest(tr, &bars, &[]), ToastDecision::Shown);
+        assert_eq!(state.unread_count(), 0);
+        state.hide_toasts();
+        assert!(state.history.is_empty());
+    }
+
+    #[test]
+    fn allocate_wraps_past_u32_max_skipping_zero_and_live_ids() {
+        let mut state = NotifyState::new();
+        let bars = left_bar();
+        state.ingest(notice(1, "live"), &bars, &[]);
+        state.next_id = u32::MAX;
+        assert_eq!(state.allocate(), u32::MAX);
+        assert_eq!(state.allocate(), 2);
+    }
+
+    #[test]
+    fn actions_and_icons_are_sanitized_and_downscaled() {
+        let mut state = NotifyState::new();
+        let mut n = notice(0, "many");
+        n.actions = (0..15)
+            .map(|i| (format!("k{i}"), format!("l{i}")))
+            .collect();
+        n.icon = Some(Icon::File("/tmp/bad\0.png".into()));
+        n.image = Some(Icon::Named("a".repeat(MAX_ICON_STR + 40)));
+        state.ingest(n, &left_bar(), &[]);
+        let saved = &state.history[0];
+        assert_eq!(saved.actions.len(), MAX_ACTIONS);
+        assert!(saved.icon.is_none());
+        match saved.image.as_ref().unwrap() {
+            Icon::Named(s) => assert_eq!(s.len(), MAX_ICON_STR),
+            other => panic!("expected Named icon, got {other:?}"),
+        }
+
+        let raw = vec![200u8; 128 * 128 * 4];
+        let scaled = pixels_from_image_data(128, 128, 128 * 4, true, 8, 4, &raw).unwrap();
+        match scaled {
+            Icon::Pixels { width, height, .. } => assert_eq!((width, height), (64, 64)),
+            other => panic!("expected Pixels icon, got {other:?}"),
+        }
     }
 }

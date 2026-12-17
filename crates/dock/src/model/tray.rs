@@ -53,6 +53,10 @@ impl std::fmt::Debug for TrayPixmap {
     }
 }
 
+/// Maximum edge (px) accepted for an SNI ARGB32 pixmap.
+#[cfg(target_os = "linux")]
+const MAX_PIXMAP_SIDE: u32 = 512;
+
 /// Converts the network-byte-order ARGB32 pixmap from the SNI spec to RGBA8.
 #[cfg(target_os = "linux")]
 pub fn parse_pixmap(pixmap: &IconPixmap) -> Option<TrayPixmap> {
@@ -60,7 +64,12 @@ pub fn parse_pixmap(pixmap: &IconPixmap) -> Option<TrayPixmap> {
         return None;
     }
     let (width, height) = (pixmap.width as u32, pixmap.height as u32);
-    let expected_len = (width * height * 4) as usize;
+    if width > MAX_PIXMAP_SIDE || height > MAX_PIXMAP_SIDE {
+        return None;
+    }
+    let expected_len = (width as usize)
+        .checked_mul(height as usize)?
+        .checked_mul(4)?;
     if pixmap.pixels.len() != expected_len {
         return None;
     }
@@ -78,6 +87,15 @@ pub fn parse_pixmap(pixmap: &IconPixmap) -> Option<TrayPixmap> {
 /// (Electron writes `status_icon_N.png` there), or a theme laid out in it
 /// (`hicolor/22x22/apps/…`), the largest size first.
 pub fn find_in_theme_path(dir: &Path, name: &str) -> Option<PathBuf> {
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains('\0')
+    {
+        return None;
+    }
     fn search(dir: &Path, name: &str, depth: usize, found: &mut Vec<PathBuf>) {
         for extension in ["png", "svg"] {
             let path = dir.join(format!("{name}.{extension}"));
@@ -338,5 +356,26 @@ mod tests {
             pixels: vec![1, 2, 3], // Should be 2*2*4 = 16 bytes
         };
         assert!(parse_pixmap(&pixmap).is_none());
+        let huge = IconPixmap {
+            width: 1024,
+            height: 1024,
+            pixels: Vec::new(),
+        };
+        assert!(parse_pixmap(&huge).is_none());
+        let overflow = IconPixmap {
+            width: i32::MAX,
+            height: i32::MAX,
+            pixels: Vec::new(),
+        };
+        assert!(parse_pixmap(&overflow).is_none());
+    }
+
+    #[test]
+    fn theme_path_rejects_traversal_names() {
+        let dir = scratch("traversal");
+        for bad in ["", ".", "..", "../etc/passwd", "a/b", "a\\b", "a\0b"] {
+            assert_eq!(find_in_theme_path(&dir, bad), None, "accepted {bad:?}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

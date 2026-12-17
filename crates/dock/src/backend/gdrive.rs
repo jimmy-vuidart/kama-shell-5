@@ -6,6 +6,10 @@
 #[cfg(target_os = "linux")]
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "linux")]
+use std::sync::Arc;
+#[cfg(target_os = "linux")]
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(target_os = "linux")]
 use std::time::Duration;
 
 use iced::Subscription;
@@ -58,11 +62,12 @@ fn service() -> impl Stream<Item = Update> {
         let _ = output.send(Update::Link(Backend::Gdrive, tx)).await;
 
         let agent = build_agent();
+        let stat_in_flight = Arc::new(AtomicBool::new(false));
         let mut last_sent: Option<Gdrive> = None;
         let mut sticky_mount_error: Option<String> = None;
 
         loop {
-            let mut snapshot = probe(&agent).await;
+            let mut snapshot = probe(&agent, &stat_in_flight).await;
 
             // If the mount is now up (mounted externally or via click), clear any
             // previous mount failure message.
@@ -125,7 +130,11 @@ async fn handle_mount_request(
 
     let result = tokio::time::timeout(
         MOUNT_TIMEOUT,
-        tokio::process::Command::new("mount").arg(&target).output(),
+        tokio::process::Command::new("mount")
+            .arg("--")
+            .arg(&target)
+            .kill_on_drop(true)
+            .output(),
     )
     .await;
 
@@ -165,7 +174,42 @@ fn read_fstab() -> Option<FstabGdrive> {
 }
 
 #[cfg(target_os = "linux")]
-async fn probe(agent: &ureq::Agent) -> Gdrive {
+async fn probe_mount_alive(mount_point: PathBuf, in_flight: &Arc<AtomicBool>) -> bool {
+    // At most one probe thread at a time, kept off Tokio's `spawn_blocking`
+    // pool so a FUSE mount stuck in uninterruptible sleep (`D`) cannot exhaust it.
+    if in_flight
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return false;
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let flag = Arc::clone(in_flight);
+    let spawned = std::thread::Builder::new()
+        .name("gdrive-stat".to_owned())
+        .spawn(move || {
+            struct Guard(Arc<AtomicBool>);
+            impl Drop for Guard {
+                fn drop(&mut self) {
+                    self.0.store(false, Ordering::Release);
+                }
+            }
+            let _guard = Guard(flag);
+            let _ = tx.send(std::fs::metadata(&mount_point).is_ok());
+        });
+    if spawned.is_err() {
+        in_flight.store(false, Ordering::Release);
+        return false;
+    }
+    tokio::time::timeout(STAT_TIMEOUT, rx)
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "linux")]
+async fn probe(agent: &ureq::Agent, stat_in_flight: &Arc<AtomicBool>) -> Gdrive {
     let discovered = tokio::task::spawn_blocking(|| {
         let fstab = read_fstab();
         let mountinfo = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
@@ -202,15 +246,7 @@ async fn probe(agent: &ureq::Agent) -> Gdrive {
     let rc_url = fstab.as_ref().and_then(|f| f.rc_url.clone());
 
     // Fast mount liveness check wrapped in a timeout so a hung FUSE mount never stalls.
-    let stat_path = mount_point.clone();
-    let stat_ok = tokio::time::timeout(
-        STAT_TIMEOUT,
-        tokio::task::spawn_blocking(move || std::fs::metadata(&stat_path).is_ok()),
-    )
-    .await
-    .ok()
-    .and_then(Result::ok)
-    .unwrap_or(false);
+    let stat_ok = probe_mount_alive(mount_point.clone(), stat_in_flight).await;
 
     if !stat_ok {
         return Gdrive {

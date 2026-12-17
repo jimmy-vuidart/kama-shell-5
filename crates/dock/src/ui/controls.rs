@@ -1,6 +1,7 @@
 //! The control center, the history of the notifications and the mixer by
 //! application, as the popovers beside the side bar show them.
 
+use iced::overlay::menu;
 use iced::widget::text::Wrapping;
 use iced::widget::{
     Column, Row, button, column, container, mouse_area, pick_list, progress_bar, row, scrollable,
@@ -735,7 +736,7 @@ fn screenshot_selector<'a>(palette: Palette) -> Element<'a, Message> {
 fn output_picker<'a>(dock: &'a Dock, palette: Palette) -> Element<'a, Message> {
     let choices = dock.visible_sinks();
     let current = dock.current_output_choice();
-    pick_list(choices, current, |choice: OutputChoice| {
+    let picker = pick_list(choices, current, |choice: OutputChoice| {
         Message::SelectOutput(choice.name)
     })
     .padding(Padding::from([5.0, 8.0]))
@@ -758,7 +759,19 @@ fn output_picker<'a>(dock: &'a Dock, palette: Palette) -> Element<'a, Message> {
             },
         }
     })
-    .into()
+    .menu_style(move |_| menu::Style {
+        background: palette.glass_strong.into(),
+        border: Border {
+            color: palette.rim,
+            width: 1.0,
+            radius: 8.0.into(),
+        },
+        text_color: palette.text,
+        selected_text_color: palette.on_accent(),
+        selected_background: palette.accent.into(),
+        shadow: palette.shadow(),
+    });
+    container(picker).max_width(150).into()
 }
 
 /// The title of the mixer, with the choice of the audio output.

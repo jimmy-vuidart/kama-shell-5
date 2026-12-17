@@ -29,6 +29,8 @@ use crate::model::tray::TrayPixmap;
 const SIZE: u16 = 20;
 /// Larger than this, a tray icon is not an icon.
 const MAX_SIZE: u16 = 64;
+/// Maximum simultaneously docked XEmbed tray icons.
+const MAX_X11_ICONS: usize = 64;
 
 /// `SYSTEM_TRAY_REQUEST_DOCK`, the only opcode a tray must understand.
 const REQUEST_DOCK: u32 = 0;
@@ -296,7 +298,29 @@ impl Host {
             }
             let _ = self.connection.flush();
         }
+        self.release_all();
         let _ = self.updates.send(Vec::new());
+    }
+
+    /// Returns every docked icon back to the root window, cancels manual
+    /// redirection, and destroys the tray containers and manager window.
+    fn release_all(&mut self) {
+        let icons = std::mem::take(&mut self.icons);
+        for icon in icons {
+            let _ = self.connection.damage_destroy(icon.damage);
+            let _ = self
+                .connection
+                .composite_unredirect_window(icon.window, Redirect::MANUAL);
+            let _ = self
+                .connection
+                .reparent_window(icon.window, self.root, 0, 0);
+            let _ = self
+                .connection
+                .change_save_set(SetMode::DELETE, icon.window);
+            let _ = self.connection.destroy_window(icon.container);
+        }
+        let _ = self.connection.destroy_window(self.manager);
+        let _ = self.connection.flush();
     }
 
     /// `false` once the tray is no longer ours.
@@ -367,6 +391,7 @@ impl Host {
             }
             Event::SelectionClear(clear) if clear.selection == self.selection => {
                 info!("x11 tray: another program took the X11 tray icons");
+                self.release_all();
                 return Ok(false);
             }
             Event::Error(error) => debug!(?error, "x11 tray: X11 error"),
@@ -381,7 +406,13 @@ impl Host {
 
     /// A program asks the tray to hold its icon.
     fn dock(&mut self, window: Window) -> Result<(), ReplyOrIdError> {
-        if window == x11rb::NONE || self.index(window).is_some() {
+        if window == x11rb::NONE
+            || window == self.root
+            || window == self.manager
+            || self.icons.len() >= MAX_X11_ICONS
+            || self.index(window).is_some()
+            || self.icons.iter().any(|icon| icon.container == window)
+        {
             return Ok(());
         }
         // A window that is already gone is not docked.
@@ -426,34 +457,59 @@ impl Host {
         )?;
         connection.map_window(container)?;
 
-        connection.change_window_attributes(
-            window,
-            &x11rb::protocol::xproto::ChangeWindowAttributesAux::new()
-                .event_mask(EventMask::STRUCTURE_NOTIFY | EventMask::PROPERTY_CHANGE),
-        )?;
-        // If the dock goes, the icon goes back to the root window instead
-        // of being destroyed with the container.
-        connection.change_save_set(SetMode::INSERT, window)?;
-        connection.reparent_window(window, container, 0, 0)?;
-        connection.composite_redirect_window(window, Redirect::MANUAL)?;
-        connection.configure_window(
-            window,
-            &ConfigureWindowAux::new()
-                .x(0)
-                .y(0)
-                .width(u32::from(size.0))
-                .height(u32::from(size.1)),
-        )?;
-        let embedded = ClientMessageEvent::new(
-            32,
-            window,
-            self.atoms._XEMBED,
-            [x11rb::CURRENT_TIME, EMBEDDED_NOTIFY, 0, container, 0],
-        );
-        connection.send_event(false, window, EventMask::NO_EVENT, embedded)?;
-        connection.map_window(window)?;
-        let damage = connection.generate_id()?;
-        connection.damage_create(damage, window, ReportLevel::NON_EMPTY)?;
+        let reparent = (|| -> Result<u32, ReplyOrIdError> {
+            connection
+                .change_window_attributes(
+                    window,
+                    &x11rb::protocol::xproto::ChangeWindowAttributesAux::new()
+                        .event_mask(EventMask::STRUCTURE_NOTIFY | EventMask::PROPERTY_CHANGE),
+                )?
+                .check()?;
+            // If the dock goes, the icon goes back to the root window instead
+            // of being destroyed with the container.
+            connection
+                .change_save_set(SetMode::INSERT, window)?
+                .check()?;
+            connection
+                .reparent_window(window, container, 0, 0)?
+                .check()?;
+            connection
+                .composite_redirect_window(window, Redirect::MANUAL)?
+                .check()?;
+            connection
+                .configure_window(
+                    window,
+                    &ConfigureWindowAux::new()
+                        .x(0)
+                        .y(0)
+                        .width(u32::from(size.0))
+                        .height(u32::from(size.1)),
+                )?
+                .check()?;
+            let embedded = ClientMessageEvent::new(
+                32,
+                window,
+                self.atoms._XEMBED,
+                [x11rb::CURRENT_TIME, EMBEDDED_NOTIFY, 0, container, 0],
+            );
+            connection
+                .send_event(false, window, EventMask::NO_EVENT, embedded)?
+                .check()?;
+            connection.map_window(window)?.check()?;
+            let damage = connection.generate_id()?;
+            connection
+                .damage_create(damage, window, ReportLevel::NON_EMPTY)?
+                .check()?;
+            Ok(damage)
+        })();
+        let damage = match reparent {
+            Ok(damage) => damage,
+            Err(error) => {
+                let _ = connection.composite_unredirect_window(window, Redirect::MANUAL);
+                let _ = connection.destroy_window(container);
+                return Err(error);
+            }
+        };
 
         let class = self.class_of(window);
         let name = self.name_of(window);
@@ -478,9 +534,15 @@ impl Host {
         debug!(window = icon.window, "x11 tray: icon gone");
         // A destroyed window takes its damage object with it.
         if !destroyed {
-            self.connection.damage_destroy(icon.damage)?;
+            let _ = self.connection.damage_destroy(icon.damage);
+            let _ = self
+                .connection
+                .composite_unredirect_window(icon.window, Redirect::MANUAL);
+            let _ = self
+                .connection
+                .change_save_set(SetMode::DELETE, icon.window);
         }
-        self.connection.destroy_window(icon.container)?;
+        let _ = self.connection.destroy_window(icon.container);
         self.publish();
         Ok(())
     }

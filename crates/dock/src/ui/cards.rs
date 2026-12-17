@@ -2,6 +2,7 @@
 //! « Vie quotidienne », « Tâches des projets », « Jeux » (with inline editable notes),
 //! and « Agenda · 7 jours ».
 
+use coquille_model::OutputRole;
 use coquille_ui::shine;
 use iced::gradient::Linear;
 use iced::widget::text::Wrapping;
@@ -21,9 +22,16 @@ use crate::model::widgets::{
 use crate::ui::icons::{self, Glyph};
 use crate::ui::style::{self, Palette};
 
-/// Text input identifier for the inline game note editor, used to auto-focus
-/// when `Message::GameNoteEdit` is handled.
-pub const GAME_NOTE_INPUT: &str = "game-note";
+/// Unique `text_input` identifier for the inline game note editor of each
+/// launcher surface, used to auto-focus when `Message::GameNoteEdit` is handled.
+pub fn game_note_input_id(screen: Option<OutputRole>) -> &'static str {
+    match screen {
+        None => "game-note",
+        Some(OutputRole::Left) => "game-note-left",
+        Some(OutputRole::Center) => "game-note-center",
+        Some(OutputRole::Right) => "game-note-right",
+    }
+}
 
 /// Rows of tiles a paginated card shows on one page.
 const GAMES_ROWS: usize = 2;
@@ -552,18 +560,22 @@ fn project_task_row<'a>(task: &'a ProjectTask, palette: Palette) -> Element<'a, 
 /// « Jeux » started games card with compact Steam cover banners and inline editable notes.
 pub fn games_card<'a>(
     dock: &'a Dock,
+    target: Option<OutputRole>,
     columns: usize,
     fill_height: bool,
     palette: Palette,
 ) -> Element<'a, Message> {
-    let games =
-        dock.widgets
-            .started_games(&dock.games, &dock.playtimes, dock.now.timestamp(), true);
+    let games = dock.widgets.started_games(
+        &dock.games,
+        &dock.playtimes,
+        dock.now.timestamp(),
+        dock.use_mock_widgets(),
+    );
     let columns = columns.max(1);
     let (games, page, pages) = paginate(games, dock.games_page, columns * GAMES_ROWS);
     let cells: Vec<Element<'a, Message>> = games
         .into_iter()
-        .map(|game| game_tile(dock, game, palette))
+        .map(|game| game_tile(dock, target, game, palette))
         .collect();
     let body = grid(cells, columns, 8.0);
     glass_card(
@@ -576,7 +588,12 @@ pub fn games_card<'a>(
     )
 }
 
-fn game_tile<'a>(dock: &'a Dock, game: StartedGame, palette: Palette) -> Element<'a, Message> {
+fn game_tile<'a>(
+    dock: &'a Dock,
+    target: Option<OutputRole>,
+    game: StartedGame,
+    palette: Palette,
+) -> Element<'a, Message> {
     let fallback_bg = style::mix(palette.glass_strong, palette.accent, 0.25);
     let background: Element<'a, Message> = match &game.cover {
         Some(path) => image(image::Handle::from_path(path))
@@ -651,7 +668,7 @@ fn game_tile<'a>(dock: &'a Dock, game: StartedGame, palette: Palette) -> Element
     )
     .on_press(Message::LaunchGame(game.key.clone()));
 
-    let note_zone = game_note_zone(dock, &game.key, game.note, palette);
+    let note_zone = game_note_zone(dock, target, &game.key, game.note, palette);
 
     let foreground = column![launch_zone, note_zone]
         .width(Length::Fill)
@@ -674,6 +691,7 @@ fn game_tile<'a>(dock: &'a Dock, game: StartedGame, palette: Palette) -> Element
 
 fn game_note_zone<'a>(
     dock: &'a Dock,
+    target: Option<OutputRole>,
     key: &str,
     note: String,
     palette: Palette,
@@ -681,11 +699,11 @@ fn game_note_zone<'a>(
     let editing = dock
         .editing_game
         .as_ref()
-        .filter(|(editing_key, _)| editing_key == key);
+        .filter(|(editing_target, editing_key, _)| *editing_target == target && editing_key == key);
 
-    let content: Element<'a, Message> = if let Some((_, draft)) = editing {
+    let content: Element<'a, Message> = if let Some((_, _, draft)) = editing {
         let input = text_input("Ajouter un commentaire…", draft)
-            .id(GAME_NOTE_INPUT)
+            .id(game_note_input_id(target))
             .on_input(Message::GameNoteDraft)
             .on_submit(Message::GameNoteSave)
             .size(11.5)
@@ -751,7 +769,7 @@ fn game_note_zone<'a>(
         )
         .width(Length::Fill)
         .padding(Padding::from([2.0, 5.0]))
-        .on_press(Message::GameNoteEdit(key.to_owned(), note))
+        .on_press(Message::GameNoteEdit(target, key.to_owned(), note))
         .style(style::flat(Color::from_rgba(1.0, 1.0, 1.0, 0.16), 6.0))
         .into()
     };
@@ -777,7 +795,18 @@ pub fn calendar_card<'a>(
     let today = dock.now.date_naive();
     let meta = range_label(today);
     let columns = columns.max(1);
-    let events: Vec<&CalendarEvent> = dock.widgets.calendar_events.iter().collect();
+    let mut events: Vec<&CalendarEvent> = dock
+        .widgets
+        .calendar_events
+        .iter()
+        .filter(|ev| (0..7).contains(&ev.day_offset))
+        .collect();
+    events.sort_by(|a, b| {
+        a.day_offset
+            .cmp(&b.day_offset)
+            .then_with(|| a.time.cmp(&b.time))
+            .then_with(|| a.title.cmp(&b.title))
+    });
     let (events, page, pages) = paginate(events, dock.calendar_page, columns * CALENDAR_ROWS);
     let cells: Vec<Element<'a, Message>> = events
         .into_iter()
