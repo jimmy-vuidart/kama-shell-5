@@ -36,7 +36,7 @@ principaux du projet : la vidéo sur un écran latéral et le jeu au centre.
 4. En imbriqué : l'heure courante et la période annoncée, sans prétendre à
    mieux.
 
-La cadence sortie en logique pure (ticket 20) et les horodatages de vblank du
+La cadence en logique pure (`backend/pacing.rs`, ancien ticket 20) et les horodatages de vblank du
 ticket 01 sont les deux pièces dont ce ticket a besoin.
 
 ## Terminé quand
@@ -48,5 +48,5 @@ ticket 01 sont les deux pièces dont ce ticket a besoin.
 
 ## Liens
 
-- Dépend de : 20, 01.
+- Dépend de : 01.
 - Cité parmi les protocoles secondaires de la phase 5.

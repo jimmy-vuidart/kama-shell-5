@@ -51,8 +51,9 @@ d'événements, dont deux pour rien.
    - ou viser le prochain vblank estimé à partir de l'horodatage du dernier,
      comme niri (`queue_estimated_vblank_timer`, `src/backend/tty.rs`).
 
-Le ticket 20 sort la machine `Pacing` en logique pure : à faire avant, pour
-écrire ces règles avec leurs tests.
+La machine de cadence est déjà en logique pure (`FramePacer`, dans
+`crates/compositor/src/backend/pacing.rs`, ancien ticket 20) : ces règles
+s'écrivent là, avec leurs tests.
 
 ## Terminé quand
 
@@ -66,5 +67,5 @@ Le ticket 20 sort la machine `Pacing` en logique pure : à faire avant, pour
 
 ## Liens
 
-- Dépend de : 20.
+- S'appuie sur `backend/pacing.rs` (ancien ticket 20, fait).
 - Sert à : 05 (drapeaux par écran), 24 (horodatage des vblanks).

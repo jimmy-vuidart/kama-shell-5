@@ -70,7 +70,6 @@ quotidien (bilan du 26 octobre 2026 ; 03, 22, 23 et 35 sont faits le
 
 | N° | Ticket | Nature | Se vérifie |
 |---|---|---|---|
-| 20 | [Sortir la cadence des images en logique pure](20-cadence-en-logique-pure.md) | dette | tests |
 | 24 | [Protocole `wp_presentation`](24-presentation-time.md) | évolution | matériel |
 
 ## Ordre conseillé

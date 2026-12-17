@@ -2,6 +2,7 @@
 //! or the real screens.
 
 mod hotplug;
+mod pacing;
 pub mod udev;
 pub mod winit;
 
