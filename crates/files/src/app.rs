@@ -4,9 +4,10 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use chrono::Local;
+use chrono::{Local, NaiveDate};
 use coquille_config::Settings;
 use coquille_ipc::{Command, Event, Snapshot, ThemeName};
 use coquille_ui::compositor;
@@ -97,10 +98,45 @@ impl DropTarget {
     }
 }
 
+/// Latest pointer position seen inside the single `coquille-files` window,
+/// packed as `(x_bits << 32) | y_bits`. Updated in `listen_with` without waking
+/// `update()`/`view()` on every idle hover pixel.
+static LAST_CURSOR: AtomicU64 = AtomicU64::new(0);
+
+fn record_cursor(pos: Point) {
+    let packed = (u64::from(pos.x.to_bits()) << 32) | u64::from(pos.y.to_bits());
+    LAST_CURSOR.store(packed, Ordering::Relaxed);
+}
+
+fn last_cursor() -> Point {
+    let packed = LAST_CURSOR.load(Ordering::Relaxed);
+    Point::new(
+        f32::from_bits((packed >> 32) as u32),
+        f32::from_bits(packed as u32),
+    )
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct GroupsCacheKey {
+    entries_rev: u64,
+    show_hidden: bool,
+    dirs_first: bool,
+    group_by: GroupBy,
+    sort_by: SortBy,
+    sort_ascending: bool,
+    search_query: String,
+    is_recursive: bool,
+    active_filter: Option<usize>,
+    only_dirs: bool,
+    today: NaiveDate,
+}
+
 /// Active pointer drag-and-drop state.
 #[derive(Debug, Clone)]
 pub struct DragState {
     pub paths: Vec<PathBuf>,
+    /// True when at least one dragged path is a directory (computed once on press).
+    pub has_dir: bool,
     pub pressed_path: PathBuf,
     pub was_multi_selected: bool,
     pub origin: Point,
@@ -244,6 +280,8 @@ pub struct App {
     pub mounting_volume: Option<String>,
     pub tabs: TabSet,
     pub entries: Vec<FileEntry>,
+    entries_rev: u64,
+    groups_cache: RefCell<Option<(GroupsCacheKey, Vec<FileGroup>)>>,
     pub loading: bool,
     pub load_error: Option<String>,
     pub load_seq: u64,
@@ -348,6 +386,8 @@ impl App {
             mounting_volume: None,
             tabs,
             entries: Vec::new(),
+            entries_rev: 0,
+            groups_cache: RefCell::new(None),
             loading: true,
             load_error: None,
             load_seq: 1,
@@ -408,8 +448,12 @@ impl App {
         self.prefs.view_for(self.tabs.active().location.as_dir())
     }
 
-    /// Returns entries filtered by hidden flag, active search query, and picker filter.
-    pub fn visible_entries(&self) -> Vec<FileEntry> {
+    fn bump_entries_rev(&mut self) {
+        self.entries_rev = self.entries_rev.wrapping_add(1);
+    }
+
+    /// Iterates entries matching the hidden flag, active search query, and picker filter.
+    fn visible_entries_iter(&self) -> impl Iterator<Item = &FileEntry> {
         let source = self.recursive_results.as_deref().unwrap_or(&self.entries);
         let query = self.search_query.trim().to_lowercase();
         let active_filter = self
@@ -420,34 +464,66 @@ impl App {
             .picker
             .as_ref()
             .is_some_and(|p| p.request.mode == PickerMode::OpenDirectory);
+        let show_hidden = self.prefs.show_hidden;
+        let is_recursive = self.recursive_results.is_some();
 
         source
             .iter()
-            .filter(|e| self.prefs.show_hidden || !e.is_hidden)
-            .filter(|e| !only_dirs || e.is_dir)
-            .filter(|e| {
-                self.recursive_results.is_some()
-                    || query.is_empty()
-                    || e.name.to_lowercase().contains(&query)
+            .filter(move |e| show_hidden || !e.is_hidden)
+            .filter(move |e| !only_dirs || e.is_dir)
+            .filter(move |e| {
+                is_recursive || query.is_empty() || e.name.to_lowercase().contains(&query)
             })
-            .filter(|e| active_filter.is_none_or(|f| f.matches(e)))
-            .cloned()
-            .collect()
+            .filter(move |e| active_filter.is_none_or(|f| f.matches(e)))
     }
 
-    /// Computes ordered groups ready for List or Grid rendering.
+    /// Counts visible entries without cloning them (used by the status bar).
+    pub fn visible_entries_count(&self) -> usize {
+        self.visible_entries_iter().count()
+    }
+
+    /// Returns entries filtered by hidden flag, active search query, and picker filter.
+    pub fn visible_entries(&self) -> Vec<FileEntry> {
+        self.visible_entries_iter().cloned().collect()
+    }
+
+    /// Computes ordered groups ready for List or Grid rendering, reusing the
+    /// cached grouping/sort output while entries and view criteria stay unchanged.
     pub fn groups(&self) -> Vec<FileGroup> {
         let fv = self.current_folder_view();
-        let entries = self.visible_entries();
         let today = Local::now().date_naive();
-        build_groups(
+        let key = GroupsCacheKey {
+            entries_rev: self.entries_rev,
+            show_hidden: self.prefs.show_hidden,
+            dirs_first: self.prefs.dirs_first,
+            group_by: fv.group_by,
+            sort_by: fv.sort_by,
+            sort_ascending: fv.sort_ascending,
+            search_query: self.search_query.clone(),
+            is_recursive: self.recursive_results.is_some(),
+            active_filter: self.picker.as_ref().and_then(|p| p.active_filter),
+            only_dirs: self
+                .picker
+                .as_ref()
+                .is_some_and(|p| p.request.mode == PickerMode::OpenDirectory),
+            today,
+        };
+        if let Some((cached_key, cached_groups)) = self.groups_cache.borrow().as_ref()
+            && *cached_key == key
+        {
+            return cached_groups.clone();
+        }
+        let entries = self.visible_entries();
+        let built = build_groups(
             &entries,
             fv.group_by,
             fv.sort_by,
             fv.sort_ascending,
             self.prefs.dirs_first,
             today,
-        )
+        );
+        *self.groups_cache.borrow_mut() = Some((key, built.clone()));
+        built
     }
 
     fn save_prefs(&self) {
@@ -472,6 +548,7 @@ impl App {
         self.loading = true;
         self.load_error = None;
         self.recursive_results = None;
+        self.bump_entries_rev();
 
         let load_entries = Task::perform(fs::load_location(loc.clone(), starred), move |res| {
             Message::DirectoryLoaded(seq, loc, res)
@@ -505,6 +582,7 @@ impl App {
     fn reload_settings(&mut self) {
         self.settings =
             Settings::parse(&std::fs::read_to_string(&self.config_path).unwrap_or_default());
+        coquille_ui::style::set_font(self.settings.font());
         coquille_ui::shine::set_motion(self.settings.animations());
     }
 
@@ -522,8 +600,9 @@ impl App {
                         self.snapshot = None;
                     }
                     compositor::Update::Event(Event::State(snap)) => {
+                        self.settings.theme = Some(snap.theme);
+                        self.settings.accent = Some(snap.accent.clone());
                         self.snapshot = Some(snap);
-                        self.reload_settings();
                     }
                     compositor::Update::Event(Event::ConfigChanged) => self.reload_settings(),
                     compositor::Update::Event(Event::Brightness { .. } | Event::Media { .. })
@@ -856,6 +935,7 @@ impl App {
                         self.load_error = Some(err);
                     }
                 }
+                self.bump_entries_rev();
                 Task::none()
             }
             Message::FreeSpaceLoaded(bytes) => {
@@ -868,21 +948,24 @@ impl App {
                 if !self.search_open {
                     self.search_query.clear();
                     self.recursive_results = None;
+                    self.bump_entries_rev();
                     return Task::none();
                 }
                 operation::focus(SEARCH_INPUT)
             }
             Message::SearchChanged(q) => {
                 self.search_query = q;
-                if self.search_query.trim().is_empty() {
-                    self.recursive_results = None;
+                if self.search_query.trim().is_empty() && self.recursive_results.take().is_some() {
+                    self.bump_entries_rev();
                 }
                 Task::none()
             }
             Message::SearchRecursiveSubmit => {
                 let q = self.search_query.trim().to_owned();
                 if q.is_empty() {
-                    self.recursive_results = None;
+                    if self.recursive_results.take().is_some() {
+                        self.bump_entries_rev();
+                    }
                     return Task::none();
                 }
                 let Some(root) = self.tabs.active().location.as_dir().map(Path::to_path_buf) else {
@@ -905,6 +988,7 @@ impl App {
                     Ok(list) => {
                         let n = list.len();
                         self.recursive_results = Some(list);
+                        self.bump_entries_rev();
                         self.show_toast(format!("{n} résultat(s) trouvé(s)"));
                     }
                     Err(err) => self.show_toast(err),
@@ -1013,8 +1097,11 @@ impl App {
                     } else {
                         vec![path.clone()]
                     };
+                    let has_dir = drag_paths.iter().any(|p| p.is_dir());
+                    self.cursor = last_cursor();
                     self.drag = Some(DragState {
                         paths: drag_paths,
+                        has_dir,
                         pressed_path: path.clone(),
                         was_multi_selected: was_multi,
                         origin: self.cursor,
@@ -1055,6 +1142,7 @@ impl App {
                 if !self.tabs.active().selected.contains(&entry.path) {
                     self.tabs.active_mut().select_single(entry.path.clone());
                 }
+                self.cursor = last_cursor();
                 self.context_menu = Some(ContextMenu {
                     position: self.cursor,
                     target: ContextTarget::Entry(entry),
@@ -1063,6 +1151,7 @@ impl App {
             }
             Message::RightClickBackground => {
                 self.view_menu_open = false;
+                self.cursor = last_cursor();
                 self.context_menu = Some(ContextMenu {
                     position: self.cursor,
                     target: ContextTarget::Background,
@@ -1071,6 +1160,7 @@ impl App {
             }
             Message::RightClickBookmark(path) => {
                 self.view_menu_open = false;
+                self.cursor = last_cursor();
                 self.context_menu = Some(ContextMenu {
                     position: self.cursor,
                     target: ContextTarget::Bookmark(path),
@@ -1604,7 +1694,8 @@ impl App {
             iced::Event::Window(window::Event::Opened { .. }) => Some(Message::WindowOpened(id)),
             iced::Event::Window(window::Event::Resized(size)) => Some(Message::WindowResized(size)),
             iced::Event::Mouse(mouse::Event::CursorMoved { position }) => {
-                Some(Message::CursorMoved(position))
+                record_cursor(position);
+                None
             }
             iced::Event::Mouse(mouse::Event::CursorLeft) => Some(Message::CursorLeft),
             iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
@@ -1624,6 +1715,15 @@ impl App {
             }
             _ => None,
         }));
+        if self.drag.is_some() {
+            subs.push(iced::event::listen_with(|event, _, _| match event {
+                iced::Event::Mouse(mouse::Event::CursorMoved { position }) => {
+                    record_cursor(position);
+                    Some(Message::CursorMoved(position))
+                }
+                _ => None,
+            }));
+        }
 
         subs.push(iced::time::every(Duration::from_secs(5)).map(|_| Message::Tick));
         if self.transfer.is_some() {

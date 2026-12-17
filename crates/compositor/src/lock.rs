@@ -437,6 +437,10 @@ impl State {
     /// Tears down interactive desktop state (grabs, switcher, screenshot mode,
     /// constraints, focus) when entering the locked state.
     fn tear_down_for_lock(&mut self) {
+        self.stop_key_repeat();
+        if self.qwerty {
+            self.set_qwerty(false);
+        }
         // Restore any lifted window from an in-progress drag without leaving
         // stray focus or grabs behind.
         self.cancel_gesture_silent();

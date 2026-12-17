@@ -245,22 +245,20 @@ impl State {
     /// Starts the splash, in the colors of the theme, the compositor having
     /// just started.
     pub fn start_splash(&mut self) {
-        self.splash_art
-            .set_inks(crate::splash::Inks::new(self.theme.kind, self.theme.accent));
-        self.splash = Splash::new(
-            Instant::now(),
-            self.pace,
-            &self.shell.screens,
-            &self.splash_art.scallop,
-        );
+        let art = self.splash_art.get_or_insert_default();
+        art.set_inks(crate::splash::Inks::new(self.theme.kind, self.theme.accent));
+        self.splash = Splash::new(Instant::now(), self.pace, &self.shell.screens, &art.scallop);
         if self.splash.is_some() {
             self.redraw_whole();
+        } else {
+            self.splash_art = None;
         }
     }
 
     /// The splash on a frame of `view`, its mark painted if it shows there.
     pub fn splash_layer(&mut self, view: Rect) -> Option<SplashLayer> {
         let splash = self.splash.as_ref()?;
+        let art = self.splash_art.as_mut()?;
         let look = splash.look(Instant::now());
         let layout = splash.layout();
         let screens = &self.shell.screens;
@@ -271,14 +269,13 @@ impl State {
         let scale = centre.map_or(1.0, |screen| screen.scale.get());
         let screens = screens.iter().map(|screen| screen.rect).collect();
         let marks = look.mark.map_or_else(Vec::new, |mark| {
-            self.splash_art
-                .marks(&mut self.painter, &mark, &layout, scale, view)
+            art.marks(&mut self.painter, &mark, &layout, scale, view)
         });
         Some(SplashLayer {
             look,
             screens,
             marks,
-            inks: self.splash_art.inks,
+            inks: art.inks,
         })
     }
 
@@ -324,6 +321,7 @@ impl State {
         if game || self.is_locked() {
             info!(game, "splash stopped");
             self.splash = None;
+            self.splash_art = None;
             self.redraw_whole();
             return false;
         }
@@ -343,6 +341,7 @@ impl State {
         }
         if splash.is_over(now) {
             self.splash = None;
+            self.splash_art = None;
             crate::startup::reached("splash over");
             self.redraw_whole();
             return false;

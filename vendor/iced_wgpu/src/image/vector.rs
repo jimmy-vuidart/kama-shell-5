@@ -8,7 +8,9 @@ use rustc_hash::FxHashMap;
 use std::fs;
 use std::panic;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+const TRIM_INTERVAL: Duration = Duration::from_secs(5);
 
 /// Entry in cache corresponding to an svg handle
 pub enum Svg {
@@ -41,7 +43,7 @@ pub struct Cache {
     // surface (see `raster::Cache`).
     svg_hits: FxHashMap<u64, Instant>,
     rasterized_hits: FxHashMap<(u64, u32, u32, ColorFilter), Instant>,
-    should_trim: bool,
+    last_trim: Option<Instant>,
     fontdb: Option<Arc<usvg::fontdb::Database>>,
 }
 
@@ -86,8 +88,6 @@ impl Cache {
                 }
             }
         };
-
-        self.should_trim = true;
 
         let _ = self.svgs.insert(handle.id(), svg);
         self.svgs.get(&handle.id()).unwrap()
@@ -191,7 +191,6 @@ impl Cache {
                 let _ = self.svg_hits.insert(id, Instant::now());
                 let _ = self.rasterized_hits.insert(key, Instant::now());
                 let _ = self.rasterized.insert(key, allocation);
-                self.should_trim = true;
 
                 self.rasterized.get(&key)
             }
@@ -201,15 +200,27 @@ impl Cache {
 
     /// Load svg and upload raster data
     pub fn trim(&mut self, atlas: &mut Atlas) {
-        if !self.should_trim {
+        if self.svgs.is_empty() && self.rasterized.is_empty() {
             return;
         }
+        let now = Instant::now();
+        // coquille: scan periodically even without new inserts so entries expire
+        // once `KEEP` elapses, without scanning on every frame.
+        if self
+            .last_trim
+            .is_some_and(|last| now.saturating_duration_since(last) < TRIM_INTERVAL)
+        {
+            return;
+        }
+        self.last_trim = Some(now);
 
         let svg_hits = &self.svg_hits;
         let rasterized_hits = &self.rasterized_hits;
 
         let recent = |used: Option<&Instant>| {
-            used.is_some_and(|used| used.elapsed() < crate::image::KEEP)
+            used.is_some_and(|used| {
+                now.saturating_duration_since(*used) < crate::image::KEEP
+            })
         };
         self.svgs.retain(|k, _| recent(svg_hits.get(k)));
         self.rasterized.retain(|k, entry| {
@@ -224,7 +235,6 @@ impl Cache {
         let (svgs, rasterized) = (&self.svgs, &self.rasterized);
         self.svg_hits.retain(|k, _| svgs.contains_key(k));
         self.rasterized_hits.retain(|k, _| rasterized.contains_key(k));
-        self.should_trim = false;
     }
 }
 

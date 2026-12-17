@@ -795,6 +795,11 @@ pub struct PanelMotion {
 }
 
 impl PanelMotion {
+    /// Drops metallic edge light state (e.g. after switching away from `gold`).
+    pub fn clear_lights(&mut self) {
+        self.lights.clear();
+    }
+
     /// Still coming in, or the light of its glass still gliding.
     pub fn busy(&self, now: Instant) -> bool {
         self.entry.is_some_and(|entry| !entry.done(now))
@@ -997,7 +1002,12 @@ fn panel_elements(
                     })
                     .collect()
             }
-            _ => vec![edge.light_at(shine::REST); panel.liquid.len()],
+            (_, state) => {
+                if let Some(state) = state {
+                    state.lights.clear();
+                }
+                vec![edge.light_at(shine::REST); panel.liquid.len()]
+            }
         };
         let (sx, sy) = look.scale();
         let surface_scale = (scale * sx, scale * sy);

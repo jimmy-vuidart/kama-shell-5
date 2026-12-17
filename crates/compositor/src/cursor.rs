@@ -93,10 +93,13 @@ impl CursorImages {
 }
 
 fn sprite_from(image: &Image) -> Sprite {
+    // Despite its name, `xcursor::parser::Image::pixels_rgba` stores raw
+    // Xcursor file bytes (little-endian `CARD32` `0xAARRGGBB`, i.e. BGRA8),
+    // which corresponds to `Fourcc::Argb8888`.
     Sprite {
         buffer: MemoryRenderBuffer::from_slice(
             &image.pixels_rgba,
-            Fourcc::Abgr8888,
+            Fourcc::Argb8888,
             (image.width as i32, image.height as i32),
             1,
             Transform::Normal,

@@ -583,6 +583,11 @@ impl State {
             Some(accent) => theme.with_accent(accent),
             None => theme,
         };
+        if self.theme.metal.is_none() {
+            for motion in self.panel_motions.values_mut() {
+                motion.clear_lights();
+            }
+        }
         // The default wallpaper has a night and a gold version.
         self.refresh_wallpapers();
         self.redraw_whole();

@@ -75,7 +75,6 @@ pub fn find_icon(name: &str, theme: &str) -> Option<PathBuf> {
     let path = freedesktop_icons::lookup(name)
         .with_theme(theme)
         .with_size(48)
-        .with_cache()
         .find();
     #[cfg(windows)]
     let path = crate::windows_apps::extract_icon_png(name);

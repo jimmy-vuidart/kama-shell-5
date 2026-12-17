@@ -1733,6 +1733,7 @@ impl State {
         match event {
             SessionEvent::PauseSession => {
                 info!("session paused");
+                self.stop_key_repeat();
                 let timers: Vec<RegistrationToken> = {
                     let Backend::Udev(udev) = &mut self.backend else {
                         return;

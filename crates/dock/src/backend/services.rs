@@ -296,6 +296,8 @@ async fn backlight_service(
     let mut shown = found.read();
     let _ = output.send(Update::Brightness(shown)).await;
     let mut tick = tokio::time::interval(Duration::from_secs(2));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    tick.reset();
     loop {
         tokio::select! {
             request = asked.recv() => {

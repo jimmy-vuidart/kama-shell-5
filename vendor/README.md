@@ -34,7 +34,9 @@ video memory, more once it grows), an upload thread and its own copy of the
 system fonts for SVG text. Since a surface may be drawn once a minute, an
 image is now evicted when no surface used it for 90 seconds
 (`image::KEEP`, `src/image/raster.rs`, `src/image/vector.rs`), not when the
-frame drawn last did not use it.
+frame drawn last did not use it. Trimming runs at most once every 5 seconds
+whenever the cache is non-empty (instead of only right after an insert, which
+left entries alive forever once no new image arrived).
 
 A third change, marked `coquille:` (`src/window/compositor.rs`, Windows only):
 on Windows, `wgpu` defaults DX12 swapchains to `DxgiFromHwnd`, which ignores

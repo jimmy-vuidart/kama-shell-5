@@ -3157,10 +3157,13 @@ impl Dock {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        let mut subscriptions = vec![
-            window::events().map(|(id, event)| Message::Window(id, event)),
-            window::close_events().map(Message::Closed),
-        ];
+        let mut subscriptions = vec![iced::event::listen_with(|event, _, id| match event {
+            iced::Event::Window(
+                ev @ (window::Event::Opened { .. } | window::Event::Resized(_)),
+            ) => Some(Message::Window(id, ev)),
+            iced::Event::Window(window::Event::Closed) => Some(Message::Closed(id)),
+            _ => None,
+        })];
         // The clock; with the mixer open, the made-up levels move faster.
         let simulated_levels =
             !self.options.is_real(Backend::Audio) && self.popover.as_ref().is_some_and(|p| p.mixer);
@@ -3189,7 +3192,17 @@ impl Dock {
             // Every key, the ones the search field used too: Escape closes
             // the launcher even while typing.
             subscriptions.push(iced::event::listen_with(|event, _, _| match event {
-                iced::Event::Keyboard(event) => Some(Message::Key(event)),
+                iced::Event::Keyboard(
+                    event @ keyboard::Event::KeyPressed {
+                        key:
+                            keyboard::Key::Named(
+                                keyboard::key::Named::Escape
+                                | keyboard::key::Named::PageDown
+                                | keyboard::key::Named::PageUp,
+                            ),
+                        ..
+                    },
+                ) => Some(Message::Key(event)),
                 _ => None,
             }));
         }

@@ -55,6 +55,21 @@ fn load_audio_sinks() -> Task<Message> {
     )
 }
 
+/// Loads default applications (desktop scan + `mimeapps.list`) off the UI thread.
+fn load_default_apps() -> Task<Message> {
+    Task::perform(
+        async {
+            tokio::task::spawn_blocking(DefaultApps::load)
+                .await
+                .unwrap_or_else(|error| {
+                    warn!(%error, "cannot scan default applications");
+                    DefaultApps::default()
+                })
+        },
+        Message::DefaultAppsLoaded,
+    )
+}
+
 /// Loads external-service tokens (and migrates legacy Linux entries) off the UI thread.
 fn load_tokens(config: PathBuf, legacy: Tokens) -> Task<Message> {
     Task::perform(
@@ -106,6 +121,8 @@ pub enum Message {
     IdleScreenOff(Choice),
     /// Default application changed for a MIME category.
     DefaultApp(DefaultCategory, Choice),
+    /// Default applications loaded off the UI thread at startup.
+    DefaultAppsLoaded(DefaultApps),
     /// Audio settings.
     AudioVisibility(String, bool),
     AudioNickChanged(String, String),
@@ -244,12 +261,16 @@ impl App {
             link: None,
             layouts: Layouts::load(),
             terminals: model::installed_terminals(),
-            default_apps: DefaultApps::load(),
+            default_apps: DefaultApps::default(),
             options,
         };
         (
             app,
-            Task::batch([load_audio_sinks(), load_tokens(config_path, legacy_tokens)]),
+            Task::batch([
+                load_audio_sinks(),
+                load_default_apps(),
+                load_tokens(config_path, legacy_tokens),
+            ]),
         )
     }
 
@@ -462,6 +483,9 @@ impl App {
                 self.login_error = result.err();
                 self.login = LoginScreen::load();
             }
+            Message::DefaultAppsLoaded(defaults) => {
+                self.default_apps = defaults;
+            }
             Message::AudioSinksLoaded(sinks) => {
                 self.pactl_sinks = sinks;
                 let file = self.file.clone();
@@ -539,10 +563,15 @@ impl App {
                 self.snapshot = None;
             }
             compositor::Update::Event(Event::State(snapshot)) => {
-                // The theme may have been changed from the dock, which
-                // writes it to the file as well.
+                // Only re-read `config.toml` when theme or accent changed (not
+                // on every window title or focus snapshot from the compositor).
+                let look_changed = self.snapshot.as_ref().is_none_or(|prev| {
+                    prev.theme != snapshot.theme || prev.accent != snapshot.accent
+                });
                 self.snapshot = Some(snapshot);
-                self.read_file();
+                if look_changed {
+                    self.read_file();
+                }
             }
             compositor::Update::Event(Event::ConfigChanged) => {
                 self.read_file();

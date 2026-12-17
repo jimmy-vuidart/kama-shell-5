@@ -253,7 +253,7 @@ pub struct State {
     pub panel_motions: crate::render::scene::PanelMotions,
     /// The startup splash, while it lasts (`splash.rs`).
     pub splash: Option<crate::splash::Splash>,
-    pub splash_art: crate::render::splash::SplashArt,
+    pub splash_art: Option<crate::render::splash::SplashArt>,
     pub panel_ghosts: Vec<crate::render::scene::PanelGhost>,
     /// The drop zones have been shown since then: they fade in.
     pub overlay_since: Option<Instant>,
@@ -450,7 +450,7 @@ impl State {
             pace: options.pace,
             panel_motions: HashMap::new(),
             splash: None,
-            splash_art: Default::default(),
+            splash_art: None,
             panel_ghosts: Vec::new(),
             overlay_since: None,
             wallpaper_config: options.wallpaper,
@@ -512,6 +512,7 @@ impl State {
         if self.is_locked() {
             return;
         }
+        self.stop_key_repeat();
         let freeze = crate::screenshot::freeze_screens(self);
         self.screenshot_freeze = Some(freeze);
         self.screenshot_mode = Some(ScreenshotMode::SelectingRegion);

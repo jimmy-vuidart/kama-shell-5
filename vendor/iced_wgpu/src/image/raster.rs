@@ -5,7 +5,9 @@ use crate::image::atlas::{self, Atlas};
 
 use rustc_hash::FxHashMap;
 use std::sync::{Arc, Weak};
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+const TRIM_INTERVAL: Duration = Duration::from_secs(5);
 
 pub type Image = graphics::image::Buffer;
 
@@ -58,7 +60,7 @@ pub struct Cache {
     // surface of the program (see `Engine`): an image is kept while any of
     // them used it lately, not only the surface drawn last.
     hits: FxHashMap<image::Id, Instant>,
-    should_trim: bool,
+    last_trim: Option<Instant>,
 }
 
 impl Cache {
@@ -71,8 +73,6 @@ impl Cache {
     pub fn insert(&mut self, handle: &image::Handle, memory: Memory) {
         let _ = self.map.insert(handle.id(), memory);
         let _ = self.hits.insert(handle.id(), Instant::now());
-
-        self.should_trim = true;
     }
 
     pub fn contains(&self, handle: &image::Handle) -> bool {
@@ -84,10 +84,19 @@ impl Cache {
         atlas: &mut Atlas,
         on_drop: impl Fn(Arc<wgpu::BindGroup>),
     ) {
-        // Only trim if new entries have landed in the `Cache`
-        if !self.should_trim {
+        if self.map.is_empty() {
             return;
         }
+        let now = Instant::now();
+        // coquille: scan periodically even without new inserts so entries expire
+        // once `KEEP` elapses, without scanning on every frame.
+        if self
+            .last_trim
+            .is_some_and(|last| now.saturating_duration_since(last) < TRIM_INTERVAL)
+        {
+            return;
+        }
+        self.last_trim = Some(now);
 
         let hits = &self.hits;
 
@@ -101,9 +110,9 @@ impl Cache {
                 return true;
             }
 
-            let retain = hits
-                .get(id)
-                .is_some_and(|used| used.elapsed() < crate::image::KEEP);
+            let retain = hits.get(id).is_some_and(|used| {
+                now.saturating_duration_since(*used) < crate::image::KEEP
+            });
 
             if !retain {
                 log::debug!("Dropping image allocation: {id:?}");
@@ -125,6 +134,5 @@ impl Cache {
 
         let map = &self.map;
         self.hits.retain(|id, _| map.contains_key(id));
-        self.should_trim = false;
     }
 }

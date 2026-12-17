@@ -191,6 +191,7 @@ impl Login {
                 task
             }
             Message::Service(Update::Lost) => {
+                self.requests = None;
                 self.flow.lost();
                 Task::none()
             }
@@ -209,6 +210,9 @@ impl Login {
             Message::Key(_) => Task::none(),
             Message::Tick => {
                 self.now = Local::now();
+                if self.confirming.is_some() && self.confirming().is_none() {
+                    self.confirming = None;
+                }
                 Task::none()
             }
             Message::Typed(text) => {
@@ -243,7 +247,7 @@ impl Login {
     }
 
     fn submit(&mut self) -> Task<Message> {
-        if self.password.is_empty() || self.flow.phase() != Phase::Idle {
+        if self.password.is_empty() || self.flow.phase() != Phase::Idle || self.requests.is_none() {
             return Task::none();
         }
         let Some(session) = self.session() else {
@@ -262,8 +266,14 @@ impl Login {
         for effect in effects {
             match effect {
                 Effect::Send(request) => {
-                    if let Some(requests) = &self.requests {
-                        let _ = requests.send(request);
+                    let sent = self
+                        .requests
+                        .as_ref()
+                        .is_some_and(|requests| requests.send(request).is_ok());
+                    if !sent {
+                        self.requests = None;
+                        self.flow.lost();
+                        return Task::none();
                     }
                 }
                 Effect::Finish => {

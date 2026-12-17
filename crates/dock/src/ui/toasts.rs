@@ -157,12 +157,8 @@ fn capsule<'a>(dock: &'a Dock, notice: &'a Notice, palette: Palette) -> Element<
 pub fn notice_icon<'a>(dock: &'a Dock, notice: &'a Notice, size: f32) -> Element<'a, Message> {
     let source = notice.image.as_ref().or(notice.icon.as_ref());
     match source {
-        Some(Icon::Pixels {
-            width,
-            height,
-            rgba,
-        }) => {
-            return image(image::Handle::from_rgba(*width, *height, rgba.clone()))
+        Some(Icon::Pixels { handle, .. }) => {
+            return image(handle.as_ref().clone())
                 .width(size)
                 .height(size)
                 .content_fit(ContentFit::Contain)

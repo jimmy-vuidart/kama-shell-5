@@ -23,9 +23,10 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 iced.workspace = true
+image.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-iced_layershell = "0.19.1"
+iced_layershell = { version = "0.19.1", default-features = false }
 system-tray = { version = "0.8.9", default-features = false, features = ["data"] }
 zbus = { version = "5", default-features = false, features = ["tokio"] }
 x11rb = { version = "0.13", features = ["composite", "damage"] }

@@ -92,6 +92,8 @@ fn service_windows() -> impl Stream<Item = Update> {
         }
         let _ = output.send(Update::Battery(known)).await;
         let mut tick = tokio::time::interval(Duration::from_secs(30));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        tick.reset();
         loop {
             tick.tick().await;
             let now = read_windows_battery();
@@ -129,6 +131,8 @@ fn service() -> impl Stream<Item = Update> {
             Some((child, BufReader::new(stdout).lines()))
         });
         let mut minute = tokio::time::interval(Duration::from_secs(60));
+        minute.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        minute.reset();
         loop {
             let changed = async {
                 match lines.as_mut() {

@@ -372,6 +372,7 @@ fn service() -> impl FutureStream<Item = Update> {
         let mut state = Audio::default();
         let mut stale = true;
         let mut pace = tokio::time::interval(Duration::from_millis(80));
+        pace.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             if stale && asked.is_empty() {
                 stale = false;

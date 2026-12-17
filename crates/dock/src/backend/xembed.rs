@@ -651,11 +651,7 @@ fn to_rgba(
         pixels.extend_from_slice(&[straight(r), straight(g), straight(b), a]);
     }
     let blank = pixels.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0);
-    (!blank).then_some(TrayPixmap {
-        width,
-        height,
-        pixels,
-    })
+    (!blank).then(|| TrayPixmap::new(width, height, pixels))
 }
 
 /// The icon without the transparent border around it (Wine draws one of 2
@@ -685,11 +681,7 @@ fn trim(pixmap: TrayPixmap) -> TrayPixmap {
         let start = (y * width + left) * 4;
         pixels.extend_from_slice(&pixmap.pixels[start..start + side * 4]);
     }
-    TrayPixmap {
-        width: side as u32,
-        height: side as u32,
-        pixels,
-    }
+    TrayPixmap::new(side as u32, side as u32, pixels)
 }
 
 #[cfg(test)]
@@ -705,11 +697,7 @@ mod tests {
                 pixels.extend_from_slice(&[9, 9, 9, if inside { 255 } else { 0 }]);
             }
         }
-        TrayPixmap {
-            width: size,
-            height: size,
-            pixels,
-        }
+        TrayPixmap::new(size, size, pixels)
     }
 
     #[test]

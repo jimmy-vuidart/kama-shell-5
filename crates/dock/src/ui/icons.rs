@@ -194,15 +194,11 @@ pub fn tray_icon_element<'a, Message: 'a>(
     size: f32,
 ) -> Element<'a, Message> {
     if let Some(pixmap) = &item.pixmap {
-        return image(image::Handle::from_rgba(
-            pixmap.width,
-            pixmap.height,
-            pixmap.pixels.clone(),
-        ))
-        .width(size)
-        .height(size)
-        .content_fit(ContentFit::Contain)
-        .into();
+        return image(pixmap.handle.clone())
+            .width(size)
+            .height(size)
+            .content_fit(ContentFit::Contain)
+            .into();
     }
     // The item's own folder comes first: Electron names its icons
     // `status_icon_N`, which no theme has.

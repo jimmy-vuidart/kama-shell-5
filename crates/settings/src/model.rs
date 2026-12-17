@@ -583,25 +583,17 @@ pub struct AudioDeviceCard {
     pub active: bool,
 }
 
-/// Parses the output of `pactl -f json list sinks`, with the idle HDMI
-/// outputs of `pactl -f json list cards` after them
-/// (`coquille_ui::audio`), and matches them with the current settings.
-pub fn parse_audio_sinks(
-    json: &str,
-    cards_json: &str,
-    default_sink: Option<&str>,
-    settings: &Settings,
-) -> Vec<AudioDeviceCard> {
-    let mut sinks: Vec<serde_json::Value> = serde_json::from_str(json).unwrap_or_default();
-    for idle in coquille_ui::audio::idle_outputs(cards_json) {
-        if !sinks
-            .iter()
-            .any(|sink| sink["name"].as_str() == Some(&idle.sink))
-        {
-            sinks.push(serde_json::json!({"name": idle.sink, "description": idle.description}));
-        }
-    }
-    sinks
+/// One parsed `pactl` audio output, kept independent of `config.toml` so
+/// matching with updated settings never re-parses the raw JSON output.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedSink {
+    pub name: String,
+    pub description: String,
+}
+
+fn parse_raw_sinks(json: &str, cards_json: &str) -> Vec<ParsedSink> {
+    let mut sinks: Vec<ParsedSink> = serde_json::from_str::<Vec<serde_json::Value>>(json)
+        .unwrap_or_default()
         .into_iter()
         .filter_map(|sink| {
             let name = sink["name"].as_str()?.to_owned();
@@ -610,27 +602,42 @@ pub fn parse_audio_sinks(
                 .filter(|text| !text.is_empty() && *text != "(null)");
             let nick_prop = sink["properties"]["node.nick"].as_str();
             let description = described.or(nick_prop).unwrap_or(&name).to_owned();
-            let nick = settings.audio_sink_nick(&name).map(str::to_owned);
-            let visible = settings.is_audio_sink_visible(&name);
-            let active = default_sink.is_some_and(|def| def == name);
-            Some(AudioDeviceCard {
-                name,
-                description,
-                nick,
-                visible,
-                active,
-            })
+            Some(ParsedSink { name, description })
         })
-        .collect()
+        .collect();
+    for idle in coquille_ui::audio::idle_outputs(cards_json) {
+        if !sinks.iter().any(|sink| sink.name == idle.sink) {
+            sinks.push(ParsedSink {
+                name: idle.sink,
+                description: idle.description,
+            });
+        }
+    }
+    sinks
 }
 
-/// What `pactl` says about the audio outputs, before matching with the settings.
+/// Parses the output of `pactl -f json list sinks`, with the idle HDMI
+/// outputs of `pactl -f json list cards` after them
+/// (`coquille_ui::audio`), and matches them with the current settings.
+#[cfg(test)]
+pub fn parse_audio_sinks(
+    json: &str,
+    cards_json: &str,
+    default_sink: Option<&str>,
+    settings: &Settings,
+) -> Vec<AudioDeviceCard> {
+    let parsed = PactlSinks {
+        sinks: parse_raw_sinks(json, cards_json),
+        default_sink: default_sink.map(str::to_owned),
+    };
+    parsed.cards(settings)
+}
+
+/// What `pactl` says about the audio outputs, already parsed and ready to
+/// match against `config.toml` settings.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PactlSinks {
-    /// The output of `pactl -f json list sinks`.
-    pub json: String,
-    /// The output of `pactl -f json list cards`.
-    pub cards_json: String,
+    pub sinks: Vec<ParsedSink>,
     /// The name of the default sink.
     pub default_sink: Option<String>,
 }
@@ -638,12 +645,19 @@ pub struct PactlSinks {
 impl PactlSinks {
     /// The audio outputs matched with the settings.
     pub fn cards(&self, settings: &Settings) -> Vec<AudioDeviceCard> {
-        parse_audio_sinks(
-            &self.json,
-            &self.cards_json,
-            self.default_sink.as_deref(),
-            settings,
-        )
+        self.sinks
+            .iter()
+            .map(|sink| AudioDeviceCard {
+                name: sink.name.clone(),
+                description: sink.description.clone(),
+                nick: settings.audio_sink_nick(&sink.name).map(str::to_owned),
+                visible: settings.is_audio_sink_visible(&sink.name),
+                active: self
+                    .default_sink
+                    .as_deref()
+                    .is_some_and(|def| def == sink.name),
+            })
+            .collect()
     }
 }
 
@@ -676,8 +690,7 @@ pub fn query_audio_sinks() -> PactlSinks {
             .and_then(|out| String::from_utf8(out.stdout).ok())
             .unwrap_or_default();
         PactlSinks {
-            json,
-            cards_json,
+            sinks: parse_raw_sinks(&json, &cards_json),
             default_sink,
         }
     }

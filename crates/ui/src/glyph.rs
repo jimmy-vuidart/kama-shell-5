@@ -1,10 +1,13 @@
 //! The few symbols the shell draws itself.
 
+use std::sync::OnceLock;
+
 use iced::widget::svg;
 use iced::{Color, Element};
 
 /// A symbol of the shell, drawn as strokes on a 24 × 24 grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
 pub enum Glyph {
     Launcher,
     Search,
@@ -304,7 +307,9 @@ impl Glyph {
         }
     }
 
-    fn handle(self) -> svg::Handle {
+    const COUNT: usize = Self::GdriveError as usize + 1;
+
+    fn build_handle(self) -> svg::Handle {
         if let Some(bytes) = self.raw_svg() {
             return svg::Handle::from_memory(bytes);
         }
@@ -313,6 +318,14 @@ impl Glyph {
             self.shapes()
         );
         svg::Handle::from_memory(document.into_bytes())
+    }
+
+    fn handle(self) -> svg::Handle {
+        static CACHE: [OnceLock<svg::Handle>; Glyph::COUNT] =
+            [const { OnceLock::new() }; Glyph::COUNT];
+        CACHE[self as usize]
+            .get_or_init(|| self.build_handle())
+            .clone()
     }
 }
 
@@ -358,6 +371,7 @@ mod tests {
             Glyph::MicrophoneOff,
             Glyph::Clock,
             Glyph::Brush,
+            Glyph::Picture,
             Glyph::Screens,
             Glyph::Gamepad,
             Glyph::Mouse,
@@ -410,6 +424,7 @@ mod tests {
             Glyph::GdriveDisconnected,
             Glyph::GdriveError,
         ];
+        assert_eq!(glyphs.len(), Glyph::COUNT);
         for glyph in glyphs {
             let source = match glyph.raw_svg() {
                 Some(bytes) => std::str::from_utf8(bytes).expect("embedded SVG must be UTF-8"),

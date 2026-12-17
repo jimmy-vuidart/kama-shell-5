@@ -298,6 +298,9 @@ impl State {
             time,
             |state, modifiers, handle| {
                 let keycode = handle.raw_code().raw();
+                if key_state == KeyState::Released {
+                    released = Some(keycode);
+                }
                 if state.is_locked() {
                     if key_state == KeyState::Released {
                         let before = state.suppressed_keys.len();
@@ -452,7 +455,7 @@ impl State {
         }
         // Alt + Shift, as on Windows: QWERTY for games, or the usual layout
         // back. Applied once both are up, so no modifier stays stuck.
-        if chord {
+        if chord && !self.greeter {
             self.set_qwerty(!self.qwerty);
         }
     }
@@ -475,7 +478,7 @@ impl State {
         }
     }
 
-    fn stop_key_repeat(&mut self) {
+    pub fn stop_key_repeat(&mut self) {
         if let Some((_, token)) = self.key_repeat.take() {
             self.loop_handle.remove(token);
         }

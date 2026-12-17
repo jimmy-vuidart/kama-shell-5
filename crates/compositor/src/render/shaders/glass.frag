@@ -160,7 +160,8 @@ vec4 liquid_glass(vec2 p, vec2 half_size) {
     if (liquid_tint.a >= 0.0) {
         // Brushed metal: the light gathers where it is, dimmer elsewhere.
         float along = (p.x + half_size.x) / max(2.0 * half_size.x, 1.0);
-        float near = exp(-pow((along - liquid_tint.a) / 0.22, 2.0));
+        float dx = (along - liquid_tint.a) / 0.22;
+        float near = exp(-(dx * dx));
         specular *= 0.55 + 0.9 * near;
         tint = mix(tint, liquid_peak.rgb, near);
     }

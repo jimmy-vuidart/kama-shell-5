@@ -13,13 +13,35 @@ use system_tray::menu::TrayMenu;
 #[cfg(not(target_os = "linux"))]
 pub type TrayMenu = ();
 
-/// An icon image ready to be drawn by iced, with RGBA pixels.
-#[derive(Clone, PartialEq, Eq)]
+/// An icon image ready to be drawn by iced, with RGBA pixels and a cached
+/// GPU/image handle reused across frames.
+#[derive(Clone)]
 pub struct TrayPixmap {
     pub width: u32,
     pub height: u32,
     pub pixels: Vec<u8>,
+    pub handle: iced::widget::image::Handle,
 }
+
+impl TrayPixmap {
+    pub fn new(width: u32, height: u32, pixels: Vec<u8>) -> Self {
+        let handle = iced::widget::image::Handle::from_rgba(width, height, pixels.clone());
+        Self {
+            width,
+            height,
+            pixels,
+            handle,
+        }
+    }
+}
+
+impl PartialEq for TrayPixmap {
+    fn eq(&self, other: &Self) -> bool {
+        self.width == other.width && self.height == other.height && self.pixels == other.pixels
+    }
+}
+
+impl Eq for TrayPixmap {}
 
 impl std::fmt::Debug for TrayPixmap {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -49,11 +71,7 @@ pub fn parse_pixmap(pixmap: &IconPixmap) -> Option<TrayPixmap> {
         rgba.extend_from_slice(&[r, g, b, a]);
     }
 
-    Some(TrayPixmap {
-        width,
-        height,
-        pixels: rgba,
-    })
+    Some(TrayPixmap::new(width, height, rgba))
 }
 
 /// The image named `name` in the icon folder of an item: the folder itself

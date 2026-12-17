@@ -51,6 +51,10 @@ pub struct ActivityOutcome {
     pub swallow: bool,
 }
 
+/// Minimum interval between `ext-idle-notify-v1` activity notifications while awake
+/// so high-rate pointer motion (e.g. 1 kHz) does not flood clients or timers.
+const NOTIFY_THROTTLE: Duration = Duration::from_millis(500);
+
 /// Pure state machine tracking user inactivity, inhibition, and DPMS sleep.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IdleTracker {
@@ -59,6 +63,7 @@ pub struct IdleTracker {
     inhibited: bool,
     asleep: bool,
     last_activity: Instant,
+    last_notified: Option<Instant>,
 }
 
 impl IdleTracker {
@@ -69,6 +74,7 @@ impl IdleTracker {
             inhibited: false,
             asleep: false,
             last_activity: now,
+            last_notified: None,
         }
     }
 
@@ -119,6 +125,7 @@ impl IdleTracker {
             }
             self.asleep = false;
             self.last_activity = now;
+            self.last_notified = Some(now);
             return ActivityOutcome {
                 action: IdleAction::Wake,
                 notify_clients: true,
@@ -126,9 +133,15 @@ impl IdleTracker {
             };
         }
         self.last_activity = now;
+        let notify_clients = self
+            .last_notified
+            .is_none_or(|last| now.saturating_duration_since(last) >= NOTIFY_THROTTLE);
+        if notify_clients {
+            self.last_notified = Some(now);
+        }
         ActivityOutcome {
             action: IdleAction::None,
-            notify_clients: true,
+            notify_clients,
             swallow: false,
         }
     }
@@ -193,6 +206,7 @@ impl IdleTracker {
     /// opening a laptop lid or returning to this VT).
     pub fn force_wake(&mut self, now: Instant) -> IdleAction {
         self.last_activity = now;
+        self.last_notified = Some(now);
         if self.asleep {
             self.asleep = false;
             IdleAction::Wake
@@ -765,6 +779,23 @@ mod tests {
         );
         assert!(!tracker.is_asleep());
         assert_eq!(tracker.next_deadline(), Some(t0 + Duration::from_secs(180)));
+    }
+
+    #[test]
+    fn awake_client_notifications_are_throttled() {
+        let t0 = Instant::now();
+        let mut tracker = IdleTracker::new(config(600, true), t0);
+        assert!(tracker.on_activity(ActivityKind::Motion, t0).notify_clients);
+        assert!(
+            !tracker
+                .on_activity(ActivityKind::Motion, t0 + Duration::from_millis(100))
+                .notify_clients
+        );
+        assert!(
+            tracker
+                .on_activity(ActivityKind::Motion, t0 + Duration::from_millis(500))
+                .notify_clients
+        );
     }
 
     #[test]

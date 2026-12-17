@@ -37,19 +37,61 @@ impl CloseReason {
 }
 
 /// Where the icon comes from.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum Icon {
     /// Freedesktop icon name or a path the client sent as `app_icon`.
     Named(String),
     /// A file path from `image-path` / `image_path`.
     File(String),
-    /// Decoded `image-data` (RGBA8).
+    /// Decoded `image-data` (RGBA8) with a cached `iced` handle.
     Pixels {
         width: u32,
         height: u32,
         rgba: Vec<u8>,
+        handle: Box<iced::widget::image::Handle>,
     },
 }
+
+impl Icon {
+    pub fn pixels(width: u32, height: u32, rgba: Vec<u8>) -> Self {
+        let handle = Box::new(iced::widget::image::Handle::from_rgba(
+            width,
+            height,
+            rgba.clone(),
+        ));
+        Self::Pixels {
+            width,
+            height,
+            rgba,
+            handle,
+        }
+    }
+}
+
+impl PartialEq for Icon {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Named(a), Self::Named(b)) | (Self::File(a), Self::File(b)) => a == b,
+            (
+                Self::Pixels {
+                    width: aw,
+                    height: ah,
+                    rgba: ar,
+                    ..
+                },
+                Self::Pixels {
+                    width: bw,
+                    height: bh,
+                    rgba: br,
+                    ..
+                },
+            ) => aw == bw && ah == bh && ar == br,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for Icon {}
 
 /// One notification, as the dock stores it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -687,11 +729,7 @@ pub fn pixels_from_image_data(
             rgba.push(if has_alpha { row[i + 3] } else { 255 });
         }
     }
-    Some(Icon::Pixels {
-        width,
-        height,
-        rgba,
-    })
+    Some(Icon::pixels(width, height, rgba))
 }
 
 #[cfg(test)]
@@ -901,6 +939,7 @@ mod tests {
                 width,
                 height,
                 rgba,
+                ..
             } => {
                 assert_eq!((width, height), (1, 1));
                 assert_eq!(rgba, vec![10, 20, 30, 255]);

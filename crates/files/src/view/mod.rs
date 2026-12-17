@@ -170,7 +170,7 @@ fn transfer_progress<'a>(
 }
 
 fn status_bar<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
-    let total = app.visible_entries().len();
+    let total = app.visible_entries_count();
     let sel = app.tabs.active().selected.len();
     let mut left = format!("{total} élément{}", if total > 1 { "s" } else { "" });
     if sel > 0 {

@@ -108,10 +108,7 @@ pub fn view<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
     }
 
     // While dragging a folder, show a dedicated "+ Ajouter aux signets" drop zone.
-    if app
-        .active_drag()
-        .is_some_and(|d| d.paths.iter().any(|p| p.is_dir()))
-    {
+    if app.active_drag().is_some_and(|d| d.has_dir) {
         let lit = app.is_drop_hovered(&DropTarget::Bookmark);
         let zone_bg = if lit {
             style::alpha(palette.accent, 0.22)
