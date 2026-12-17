@@ -66,7 +66,7 @@ qui le relance s'il tombe (cinq chutes d'affilée et il renonce).
 
 | Option | Effet |
 |---|---|
-| `--mock` | Simule tout : fenêtres, son, réseau, Bluetooth, luminosité, batterie, session. |
+| `--mock` | Simule tout : fenêtres, son, réseau, Bluetooth, luminosité, batterie, session. Désactive aussi l'accès au trousseau et les requêtes HTTPS distantes des cartes du lanceur. |
 | `--backends a,b,…` | Les services réels à utiliser, les autres étant simulés : `compositor`, `audio`, `network`, `bluetooth`, `brightness`, `session`, `tray`, `notifications`, `battery`, `syncthing`, `gdrive`. Sans l'option : tous. |
 | `--output NOM` | L'écran où s'afficher. Par défaut, celui que le compositeur désigne comme écran gauche. |
 | `--config FICHIER` | Fichier de configuration (défaut : `~/.config/coquille/config.toml`). |
@@ -102,11 +102,14 @@ icon_size = 24         # de 16 à 64 ; la barre fait 24 px de plus
 left = "left"          # "left" ou "right" : le bord de la barre de cet écran
 center = "left"
 right = "right"
-
-[spatial]
-tasks_token = "kama_..."    # carte « Vie quotidienne »
-foundry_token = "kma_..."   # carte « Tâches des projets »
 ```
+
+Les jetons API des cartes du lanceur (`tasks_token` pour « Vie quotidienne »,
+`foundry_token` pour « Tâches des projets ») se règlent dans **Paramètres →
+Services externes** : sous Linux ils sont enregistrés dans `coquille-keyring`
+(toute ancienne valeur encore présente dans `[spatial]` de `config.toml` est
+migrée automatiquement puis retirée du fichier) ; sous Windows ils restent dans
+la section `[spatial]` de `config.toml`.
 
 Chaque écran a sa barre, à gauche sauf si le fichier dit `right` ; une valeur
 inconnue compte pour `left`. La règle est dans `coquille-config`
@@ -124,8 +127,9 @@ partie (`nautilus` pour `org.gnome.Nautilus`), le programme qu'il lance, ou
 ce que les fenêtres annoncent (`app_id`, `WM_CLASS`).
 
 L'écran « Paramètres » écrit dans le même fichier (`theme`, `accent`,
-`[dock.screens]`, les jetons de `[spatial]`) ; le dock le relit quand le
-compositeur l'en prévient.
+`[dock.screens]`, ainsi que `[spatial]` sous Windows ; sous Linux les jetons
+passent par `coquille-keyring`) ; le dock relit la configuration et recharge les
+jetons quand le compositeur l'en prévient.
 
 Le dock **réécrit ce fichier** quand on change les favoris à la souris
 (épingler, retirer, réordonner) : seule la ligne concernée change, les

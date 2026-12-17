@@ -8,10 +8,7 @@
 
 ## Constat
 
-Les écrans ne sont trouvés qu'au démarrage (ticket 03). Un écran externe
-branché au portable en cours de session n'apparaît pas ; fermer le capot
-avec un écran externe laisse l'écran intégré allumé (logind ne met pas en
-veille quand la machine est « dockée », `HandleLidSwitchDocked=ignore`).
+La reconnexion d'un écran **connu** qui s'éteint puis se rallume est déjà implémentée (`backend/hotplug.rs`, ticket 03, en attente de vérification matériel). En revanche, un **nouvel** écran externe branché au portable en cours de session n'apparaît pas (et `Desk` n'a pas encore `add_output`/`remove_output`) ; fermer le capot avec un écran externe laisse l'écran intégré allumé (logind ne met pas en veille quand la machine est « dockée », `HandleLidSwitchDocked=ignore`).
 
 ## Piste
 

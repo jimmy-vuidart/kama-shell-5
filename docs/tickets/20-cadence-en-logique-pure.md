@@ -1,6 +1,6 @@
 # 20 — Sortir la cadence des images en logique pure
 
-- **Priorité :** architecture (à faire avant le ticket 01)
+- **Priorité :** architecture
 - **Nature :** dette, tests
 - **Zone :** `crates/compositor/src/backend/udev.rs`, `game.rs`
 - **Se vérifie :** par tests unitaires
@@ -8,9 +8,7 @@
 
 ## Constat
 
-`udev.rs` fait 798 lignes et n'a aucun test. Ses chemins d'affichage direct
-et de VRR n'ont jamais été exécutés. C'est le code le plus risqué du projet,
-et le seul que ni les tests ni le mode imbriqué ne couvrent.
+`udev.rs` fait désormais environ 1 950 lignes et ne compte que 2 tests unitaires (798 lignes et 0 test à l'ouverture du ticket). C'est le code le plus risqué du projet, et celui que ni les tests ni le mode imbriqué ne couvrent suffisamment.
 
 Une partie de ce fichier n'a pourtant rien de matériel : la machine qui
 décide quand un écran peut être redessiné. Elle tient dans l'énumération

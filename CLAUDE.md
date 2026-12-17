@@ -7,13 +7,14 @@ Ce fichier ne contient que des consignes stables. Pour le reste :
 - comportement attendu (une fenêtre par écran, mode jeu, apparence) : `docs/conception/specification.md`, plus `dock.md` ;
 - pourquoi le code est comme il est : `docs/conception/decisions-techniques.md` ; les machines visées : `docs/conception/materiel.md` ;
 - lancer, vérifier, installer : `docs/developpement.md` ;
-- ce qui reste à faire : `docs/tickets/README.md`, `docs/phase-5.md`, `docs/performance/audit.md` ;
+- ce qui reste à faire : `docs/tickets/README.md`, `docs/phase-5.md`, `docs/performance/audit.md`, `docs/audit-technique.md` ;
+- portage Windows : `docs/windows.md` ;
 - ce qui est fait : **lire le code**. `docs/etat.md` est un instantané qui peut être faux.
 
 ## Langue et conventions
 
 - Me parler en **français**. Code, identifiants, noms de crates et messages de commit en **anglais**. Textes visibles par l'utilisateur en **français**.
-- Rust stable. `cargo fmt` et `cargo clippy -- -D warnings` doivent passer sans rien signaler. Logs avec `tracing`.
+- Rust stable (MSRV 1.89). `cargo fmt` et `cargo clippy --workspace --all-targets -- -D warnings` doivent passer sans rien signaler. Logs avec `tracing`.
 - Pas de `unsafe`, sauf nécessité expliquée par un commentaire sur le bloc.
 - Chaque fichier commence par un commentaire `//!` qui dit son rôle (la recherche du graphe s'en sert).
 - CI locale : `scripts/ci.sh` (fmt, clippy, tests).
@@ -30,17 +31,20 @@ Ce fichier ne contient que des consignes stables. Pour le reste :
 - **Règle d'or de la souris** : sur une application, la souris ne fait que ce que fait l'application ; le shell n'agit que par ses propres surfaces (barre latérale, lanceur, barres de titre). Dans un jeu ancré, tous les boutons appartiennent au jeu.
 - **Le jeu passe avant tout** : un écran en plein écran est ancré (aucun geste ni décor du shell, affichage direct, VRR, ne pas déranger). Rien ne s'ouvre devant le jeu ni ne lui vole le clavier.
 - **Rien n'est mémorisé à mon insu** : une appli s'ouvre sur l'écran du pointeur, ou à côté du jeu en cours.
+- **Cadre du projet** : projet personnel et privé, **non prévu pour être publié**, pensé pour un **seul utilisateur** (pas de multi-utilisateur simultané). Le portage Windows (`crates/win`, `dock`, `settings`, `apps`) est maintenu en parallèle de Linux (`docs/windows.md`). Les URL des services externes (`home.vuidart.com`, `foundry.vuidart.com`) sont volontairement fixes ; leurs jetons vivent dans `coquille-keyring` sous Linux (via `coquille-ui`, feature `secrets`) et dans `config.toml` sous Windows.
 - **Apparence** : Fluent / verre liquide, rayon 12 px, espacement 8 px. Une refonte change les matières, **jamais les dispositions ni les métriques**. Les maquettes de `docs/maquettes/` sont à ouvrir avant de toucher au rendu (leur `README.md` dit ce qui y est encore vrai). Un troisième thème, **`gold` (« Or métallique »)**, est voulu et implémenté : y travailler est autorisé (spec `docs/nouveau_design/specification_design_coquille.md`, comportement dans `docs/conception/specification.md`, « Apparence »). Il ne reprend que les matières du nouveau design, pas sa §5 (dispositions). Seul l'ancien accent or posé sur les thèmes clair et sombre (commits `18374c1` à `1ad7eaa`) reste abandonné.
 
 ## Architecture
 
-Workspace Cargo, `crates/` :
+Workspace Cargo, 15 crates dans `crates/` :
 
 - `model` : **toute règle de placement vit ici et y est testée**, sans aucune dépendance Wayland. Le compositeur ne fait qu'appliquer ses décisions.
 - `compositor` (binaire `coquille`) : Smithay, rendu GLES, entrées, décorations, mode jeu. Les décisions pures du mode jeu sont dans `game.rs`, testées.
-- programmes du shell, écrits avec **iced** et reliés au compositeur par le socket de la crate `ipc` (JSON par lignes, état complet poussé à chaque changement) : `dock` (barre latérale de chaque écran, lanceur, notifications, centre de contrôle), `settings`, `files`, `keyring`, `polkit`, `login` (écran de connexion, greeter de greetd, sans socket du shell).
-- crates partagées : `ipc`, `config` (**seul endroit qui écrit `config.toml`**, via `toml_edit`, commentaires conservés), `theme` (jetons purs), `ui` (commun aux programmes iced), `apps` (fichiers `.desktop`, icônes).
-- `vendor/` : code tiers modifié (Smithay copié avec un correctif, iced). Voir `vendor/README.md` avant d'y toucher ou de changer de version.
+- `win` (binaire `coquille-win` et compagnons) : gestionnaire de fenêtres Windows 11 (stubs sous Linux). Voir `docs/windows.md`.
+- programmes du shell, écrits avec **iced** et reliés au compositeur par le socket de la crate `ipc` (JSON par lignes, état complet poussé à chaque changement) : `dock` (barre latérale de chaque écran, lanceur, notifications, centre de contrôle), `settings`, `files` (gestionnaire et portail `FileChooser`), `polkit`, `login` (écran de connexion, greeter de greetd, sans socket du shell).
+- `keyring` (binaire `coquille-keyring`) : démon D-Bus sans interface graphique (`org.freedesktop.secrets` et portail `Secret`).
+- crates partagées : `ipc`, `config` (**seul endroit qui écrit `config.toml`**, via `toml_edit`, commentaires conservés, écriture atomique et verrou), `theme` (jetons purs), `ui` (commun aux programmes iced, dont `secrets` derrière la feature du même nom), `apps` (fichiers `.desktop`, icônes, découverte Windows), `login-core` (comptes, sessions, connexion automatique et binaire `coquille-login-config`, sans GUI ni Wayland).
+- `vendor/` : code tiers modifié (`smithay`, `iced_wgpu`, `iced_exdevtools`). Voir `vendor/README.md` avant d'y toucher ou de changer de version.
 
 Le compositeur lit `config.toml` strictement (`deny_unknown_fields`) : tout réglage écrit par `settings` doit être accepté (un test le vérifie). Le modèle commenté est `config/config.toml`.
 

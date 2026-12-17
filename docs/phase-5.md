@@ -6,8 +6,7 @@ encore sur des services que fournissent Plasma ou GNOME, ou que personne ne
 fournit. La phase 5 les reconstruit, dans l'ordre ci-dessous, pour qu'on
 puisse retirer Plasma et GNOME sans rien perdre d'essentiel.
 
-Bilan fait le 18 octobre 2026, sur le code et les paquets installés, pas
-sur une session coquille en marche (la session du moment était Plasma).
+Bilan initial du 18 octobre 2026, mis à jour le 17 décembre 2026. Le partage d'écran (étape 5, ticket 33) reste la seule étape principale non encore implémentée.
 
 ## Déjà indépendant
 
@@ -94,9 +93,9 @@ gros morceau (la capture pour le partage d'écran) ensuite.
       touche est tenue. Restes : pastille en verre simple (pas le verre
       liquide), répétition à rythme fixe (pas celui du clavier), jamais
       essayé avec un vrai lecteur.
-- [ ] 8. **Écran de connexion.**
+- [ ] 8. **Écran de connexion.** *(implémenté, en attente de vérification matériel : ticket 39)*
       - Remplacer GDM par greetd et un greeter à nous, `coquille-login`
-        (ticket 39, maquette `docs/maquettes/connexion/`). Écrit le
+        (et `coquille-login-core`, maquette `docs/maquettes/connexion/`). Écrit le
         15 décembre 2026, à essayer sur le matériel. Le trousseau n'a plus
         besoin de PAM.
         Ne rien changer sans l'accord de Jimmy (voir « Sécurité » dans
@@ -107,15 +106,16 @@ gros morceau (la capture pour le partage d'écran) ensuite.
 
 ## Après les étapes
 
-- [ ] 9. Trousseau : n'en garder qu'un. gnome-keyring et kwallet sont
-      installés tous les deux ; gnome-keyring est léger et n'a pas besoin de
-      GNOME.
+- [x] 9. Trousseau : `coquille-keyring` (`crates/keyring`) remplace
+      gnome-keyring et KWallet comme Secret Service (`org.freedesktop.secrets`)
+      et portail `Secret` dans la session coquille.
 - [ ] 10. Agent Bluetooth dans le dock : jumeler un appareil qui demande une
       confirmation passe aujourd'hui par `bluedevil`.
 - [ ] 11. Éclairage nocturne : `wlr-gamma-control-unstable-v1`, puis la
       bascule du dock (gammastep d'abord, ou à nous).
-- [ ] 12. Presse-papiers persistant : `wl-clip-persist` fonctionne déjà
-      (data-control est implémenté), il suffit de le lancer avec la session.
+- [x] 12. Presse-papiers persistant : `coquille-clip-persist.service` est
+      installé et relié à `coquille-session.target` (étape 3) dès que
+      `wl-clip-persist` est présent.
 - [ ] 13. Agent de secrets NetworkManager (mot de passe Wi-Fi) : seulement si
       le poste passe un jour au Wi-Fi.
 
@@ -132,8 +132,8 @@ Pas indispensables, mais des applis les attendent : `wp-tearing-control`
 
 - **À garder** (pas des bureaux) : pipewire et wireplumber, networkmanager,
   bluez, udisks2, upower, power-profiles-daemon, xdg-user-dirs,
-  xdg-desktop-portal et xdg-desktop-portal-gtk, gnome-keyring, glib2 et
-  dconf, wl-clipboard, kitty.
+  xdg-desktop-portal et xdg-desktop-portal-gtk (pour `Settings` et repli `default=gtk` ; `FileChooser` est assuré par `coquille-files` avec repli `gtk`),
+  glib2 et dconf, wl-clipboard, kitty (et `greetd` pour `coquille-login`).
 - **À remplacer avant de retirer Plasma et GNOME** : plasma-login-manager,
   le démon de
   notifications de plasmashell. Et les applis du quotidien venues de KDE ou

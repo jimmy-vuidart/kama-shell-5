@@ -1,6 +1,6 @@
 # État d'avancement
 
-Instantané au 30 novembre 2026, **peut être obsolète** : le code et [`tickets/`](tickets/README.md) font foi. Chaque section distingue ce qui est vérifié en imbriqué de ce qui n'a jamais tourné sur le matériel ; corriger ou supprimer une section dès qu'elle est fausse.
+Instantané au 17 décembre 2026, **peut être obsolète** : le code et [`tickets/`](tickets/README.md) font foi. coquille tourne désormais en session réelle sur le PC de bureau ; chaque section précise néanmoins ce qui reste à vérifier sur le matériel (ou sur le portable). Corriger ou supprimer une section dès qu'elle est fausse.
 
 ## État des fenêtres
 
@@ -19,7 +19,7 @@ Fait, **vérifié en imbriqué** (essais scriptés, captures relues) et par test
 Fait mais **jamais exécuté** (backend matériel seulement, relu et compilé) :
 
 - mouvement relatif venant de libinput (deltas accélérés et bruts) : le code est celui qu'exerce `rel`, seule la source des événements diffère ;
-- **affichage direct** : sur un écran ancré seulement, plan principal seulement. L'image du jeu part telle quelle tant que rien d'autre n'est sur son écran (le pointeur reste dessiné par le compositeur : dès qu'il est visible sur le jeu, l'image est composée). Un échec fait redessiner l'image composée et coupe l'affichage direct de cet écran jusqu'à la fin de la session ;
+- **affichage direct et plan curseur** : sur un écran ancré (`ALLOW_PRIMARY_PLANE_SCANOUT | _ANY`), et plan matériel curseur (`ALLOW_CURSOR_PLANE_SCANOUT`) partout (sorties sans rotation), avec tranche dmabuf `TrancheFlags::Scanout` envoyée par feedback par surface au seul jeu ancré. Un échec fait redessiner l'image composée et coupe le raccourci concerné sur cet écran jusqu'à la fin de la session (voir audit `#14`) ;
 - **VRR** : activé quand un jeu prend l'écran, coupé quand il le quitte, là où le connecteur l'annonce utilisable sans changement de mode (le centre). Un refus du pilote ou une image qui échoue le coupe pour de bon ;
 - **flou et ombres en matériel (verre liquide)** : coût du flou sur les trois écrans réels (notamment le 3440×1440 ultra-large au centre) ; affichage direct toujours obtenu en jeu (`direct scanout: the buffer of the game is shown as it is` dans `session.log`). Une première version perdait des images sur le matériel (`BlitFramebuffer error` dans `session.log`, le 16 octobre) ; corrigée, vérifiée en imbriqué et par le chemin de capture hors écran, pas encore sur les vrais écrans : le journal ne doit plus contenir ni `BlitFramebuffer error` ni `glass: GL error`. `--probe` compile les shaders du verre sans erreur sur la RTX 4070 Ti SUPER ;
 - le journal dit, pour chaque écran allumé, ce qu'il sait faire (`vrr=…`), puis `variable refresh rate switched`, et une fois par jeu `direct scanout: the buffer of the game is shown as it is` ou `direct scanout not possible for this frame: composited`. Pour les raisons détaillées du pilote, lancer depuis un TTY avec `RUST_LOG=info,smithay::backend::drm::compositor=trace` (très bavard : avec `--exit-after`).
@@ -30,8 +30,6 @@ Limites connues :
 - ne jamais appeler `pointer.unset_grab` depuis un gestionnaire de requête client (`move_request`…) : le compositeur se bloque ;
 - une fenêtre X11 sans décoration qui couvre l'écran sans demander le plein écran (`_NET_WM_STATE_FULLSCREEN`) n'est pas reconnue comme un jeu ;
 - pas de sélection primaire (clic du milieu) ni de glisser-déposer entre X11 et Wayland ; pas de `xwayland-keyboard-grab` ;
-- pas de retour dmabuf « scanout » par surface : l'affichage direct dépend de ce que le jeu alloue de lui-même ;
-- avec le VRR, un pointeur visible qui bouge fait remonter la fréquence (il n'est pas sur un plan matériel) ;
 
 ## État de la phase 4 (dock)
 
@@ -51,7 +49,7 @@ Pas fait : les messages non lus réels ; glisser une icône du lanceur vers un �
 
 ## État de l'écran « Paramètres »
 
-Fait, **vérifié en imbriqué** (essais scriptés, captures relues en clair et en sombre) et par tests unitaires : cinq pages (Apparence, Écrans et dock, Mode jeu, Souris, Système) ; chaque changement est écrit aussitôt dans `config.toml` et appliqué à chaud (thème, accent, côté de la barre latérale par écran, vitesse du pointeur, profil d'accélération, défilement naturel, inversion des boutons, disposition du clavier) ; le thème changé depuis le dock se reflète dans la fenêtre ; hors de coquille, la fenêtre règle le fichier pour le prochain démarrage.
+Fait, **vérifié en imbriqué** et par tests unitaires : dix pages (Apparence, Fond d'écran, Écrans, Audio, Mode jeu, Souris et pavé, Raccourcis clavier, Applications par défaut, Services externes, Système) ; chaque changement est écrit aussitôt dans `config.toml` (écriture atomique en `0600` avec verrou, via `coquille-config`) et appliqué à chaud (sauf XWayland et l'échelle X11, au prochain démarrage) ; le thème changé depuis le dock se reflète dans la fenêtre ; hors de coquille, la fenêtre règle le fichier pour le prochain démarrage. Les jetons API de « Services externes » sont enregistrés dans `coquille-keyring` sous Linux (et dans `config.toml` sous Windows), via `coquille-ui` (`secrets`).
 
 Fait mais **jamais exécuté** (backend matériel) : le choix du connecteur de chaque écran (en imbriqué les écrans sont simulés, la liste est remplacée par « Écrans simulés » ; l'échange de deux connecteurs a été essayé sans compositeur et par tests) ; l'affichage direct et le VRR coupés ou remis en cours de session (`Udev::set_game`) ; les réglages libinput appliqués aux périphériques pointeur (`Udev::set_mouse`).
 
@@ -131,20 +129,31 @@ Fait le 29 novembre 2026 (tickets 03, 22, 23 et 35, détail et vérifications re
 - **Verrouillage** (`lock.rs`) : `ext-session-lock-v1` avec un locker externe (`lock_command`, sinon hyprlock puis swaylock, **aucun n'est installé ici**) ; rien du bureau n'est dessiné ni ne reçoit d'entrée ; un locker mort laisse la session verrouillée, `Mod+L` en relance un. Ne jamais démonter les saisies (`unset_grab`) dans le gestionnaire `lock` : c'est différé (`insert_idle`) ;
 - **Touches multimédia** : transmises au dock (`Event::Media`), qui pilote `pactl` et `playerctl` et affiche la pastille `coquille-osd` ; volume et luminosité se répètent quand on tient la touche (minuteur du compositeur, 400 puis 80 ms).
 
+## État du gestionnaire de fichiers (`coquille-files`)
+
+Fait (`crates/files`, détail dans `crates/files/README.md`) : gestionnaire natif en Rust pur (`iced` + `zbus`, sans GTK/Qt/GVfs) et portail XDG `FileChooser` (`--portal`, `OpenFile`/`SaveFile`/`SaveFiles`). Navigation, onglets, recherche récursive, groupement (date, type, nom, taille, extension), volumes locaux/réseau/cloud (`fstab`, `mountinfo`, UDisks2), glisser-déposer bidirectionnel, corbeille, compression/extraction (`bsdtar`). Reste à faire : virtualisation pour les très gros dossiers et remplacement du polling 5 s par `inotify` (voir [`audit-technique.md`](audit-technique.md)).
+
+## État de l'écran de connexion (`coquille-login`)
+
+Fait (`crates/login` et `crates/login-core`, détail dans `crates/login/README.md`, à vérifier sur le matériel : ticket 39) : greeter `greetd` dans le thème de la session, `coquille --greeter` (sans XWayland, sans splash, sans canal du shell, globals privilégiés filtrés), copie d'apparence nettoyée dans `/var/lib/coquille-login/appearance/<compte>.toml`, connexion automatique via `pkexec coquille-login-config`, drop-ins empêchant PipeWire/WirePlumber sous `greeter`.
+
+## État du portage Windows
+
+Maintenu en parallèle (`crates/win`, `dock`, `settings`, `apps`, `coquille-login-core`, correctif DX12 dans `vendor/iced_wgpu`). Détail et limites dans [`windows.md`](windows.md).
+
 ## État du lanceur
 
-Fait, **vérifié en imbriqué** (captures relues en clair et en sombre, barre à gauche et à droite) et par tests unitaires : recherche, quatre cartes de verre liquide (« Vie quotidienne » lue en `GET` sur l'API `home.vuidart.com` avec le jeton `[spatial] tasks_token` réglé dans « Paramètres », « Tâches des projets », « Jeux » avec la ludothèque Steam, le temps de jeu de `localconfig.vdf` et des notes gardées dans `game_notes.json`, « Agenda · 7 jours »), grille paginée des applications.
+Fait, **vérifié en imbriqué** et par tests unitaires : recherche, quatre cartes de verre liquide (« Vie quotidienne » lue sur l'API `home.vuidart.com`, « Tâches des projets » lue sur l'API `foundry.vuidart.com` — jetons stockés dans `coquille-keyring` sous Linux, ou `[spatial]` dans `config.toml` sous Windows —, « Jeux » avec la ludothèque Steam, le temps de jeu de `localconfig.vdf` et des notes gardées dans `game_notes.json`, « Agenda · 7 jours »), grille paginée des applications.
 
 Limites connues :
 
-- les cartes « Tâches des projets » et « Agenda · 7 jours » montrent des données simulées en attendant de vraies sources (« Vie quotidienne » est en lecture seule tant que l'API ne propose que `GET`) ;
-- jamais vu sur les trois écrans réels ni sur le portable.
+- la carte « Agenda · 7 jours » (et le calendrier du dock) montre encore des données simulées en attendant une vraie source (« Vie quotidienne » et « Tâches des projets » sont branchées sur leurs API) ;
 
 ## Backend matériel : ce qui est fait et ce qui ne l'est pas
 
 - Un seul GPU : celui du démarrage (la NVIDIA). Écrans et rôles fixés **au démarrage** : un écran connu qui s'éteint et se rallume (DisplayPort) est retrouvé (`backend/hotplug.rs`, ticket 03), un nouvel écran est ignoré (ticket 32).
 - Rôles des écrans : `[outputs]` du fichier de configuration, sinon le plus large au centre (un écran seul est le centre). Placés côte à côte selon leur taille logique (à leur échelle), alignés en haut. Le pointeur passe d'un écran à son voisin à la même proportion de la hauteur (`outputs::cross`) : le bas du centre (1440 px) mène au bas d'un écran latéral (1080 px), sans mur. Le chemin n'a jamais été essayé sur les vrais écrans : en imbriqué, ils ont tous la même hauteur.
-- Tout est composé par le GPU, sauf l'écran d'un jeu (affichage direct et VRR, voir l'état de la phase 3). Pas de plan matériel pour le curseur, pas de plans overlay. Synchronisation explicite activée quand le pilote la propose.
-- Je (Claude) ne peux pas tester ce backend moi-même : la session en cours possède les écrans. Seuls `--probe` et le mode imbriqué sont vérifiables sans l'utilisateur.
+- Tout est composé par le GPU, sauf l'écran d'un jeu (affichage direct et VRR, voir l'état de la phase 3) et le curseur (plan matériel curseur activé quand le pilote l'accepte). Pas de plans overlay. Synchronisation explicite activée quand le pilote la propose.
+- Un agent exécuté dans la session graphique en cours ne peut pas tester le backend matériel directement (elle possède les écrans) : seuls `--probe` et le mode imbriqué sont vérifiables sans intervention manuelle.
 
 ## Références à étudier avant de coder

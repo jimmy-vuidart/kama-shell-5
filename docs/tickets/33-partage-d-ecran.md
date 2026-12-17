@@ -13,10 +13,7 @@ d'écran du centre de contrôle (`screenshot.rs`) se fait à l'intérieur du com
 écrit un fichier ; aucun protocole de capture n'est offert (ni
 `ext-image-copy-capture-v1`, ni `wlr-screencopy`).
 
-Côté portail, `coquille-portals.conf` ne nomme que `Secret` et `Settings`.
-Pour `ScreenCast` et `Screenshot`, `xdg-desktop-portal` prend ce qu'il
-trouve : le backend GNOME exige Mutter, celui de KDE exige KWin. La demande
-échoue.
+Côté portail, `coquille-portals.conf` nomme déjà `Secret=coquille;gnome-keyring`, `FileChooser=coquille-files;gtk`, `Settings=gtk` et `default=gtk`. Pour `ScreenCast` et `Screenshot`, aucun backend compatible n'est configuré : le backend GNOME exige Mutter, celui de KDE exige KWin. La demande échoue.
 
 ## Conséquence
 

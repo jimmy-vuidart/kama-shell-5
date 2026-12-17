@@ -11,7 +11,7 @@ Tout le reste est ici. **Le code fait foi** : un document qui le contredit est
 | [`conception/specification.md`](conception/specification.md) | Usages, fenêtres et dialogues, changer d'écran, mode jeu, souris, apparence |
 | [`conception/dock.md`](conception/dock.md) | La barre latérale, le lanceur, les popovers, le mixeur, les notifications |
 | [`maquettes/`](maquettes/README.md) | Images de référence des matières |
-| [`nouveau_design/`](nouveau_design/) | **Futur thème, en préparation** : prototypes HTML et spécification (thèmes Hyperdrive et Or Métallique). Ne s'applique pas tant qu'on n'a pas commencé ce chantier |
+| [`nouveau_design/`](nouveau_design/) | Référence de matières (prototype HTML et spécification des thèmes Hyperdrive et Or métallique). Le thème `gold` est implémenté ; son comportement et ses écarts font foi dans `conception/specification.md` |
 
 ## Pourquoi le code est comme il est
 
@@ -20,6 +20,7 @@ Tout le reste est ici. **Le code fait foi** : un document qui le contredit est
 | [`conception/decisions-techniques.md`](conception/decisions-techniques.md) | Choix et pièges : Smithay vendorisé, rendu GLES, XWayland, IPC, trousseau, polkit, thème des applis, configuration |
 | [`conception/materiel.md`](conception/materiel.md) | Les deux machines visées et ce qu'elles imposent |
 | [`developpement.md`](developpement.md) | Lancer en imbriqué, vérifier sans regarder, installer, journaux |
+| [`windows.md`](windows.md) | État du portage Windows 11 (`crates/win`, `dock`, `settings`, `login-core`, correctif DX12) |
 
 ## Où on en est, ce qui reste
 
@@ -29,11 +30,13 @@ Tout le reste est ici. **Le code fait foi** : un document qui le contredit est
 | [`phase-5.md`](phase-5.md) | La phase en cours : une session qui se passe de Plasma et de GNOME |
 | [`tickets/`](tickets/README.md) | Les tâches précises : bugs, dette, évolutions, vérifications sur le matériel |
 | [`etat.md`](etat.md) | Instantané de ce qui est fait et vérifié, par fonction (peut être obsolète) |
+| [`audit-technique.md`](audit-technique.md) | Synthèse de l'audit technique (décembre 2026), décisions de cadrage, constats réglés et restes (lots 2 à 4) |
 | [`performance/audit.md`](performance/audit.md) | Audit statique des performances, à cocher au fil des corrections |
 | [`performance/benchmark-anno117.md`](performance/benchmark-anno117.md) | Protocole de mesure coquille contre GNOME (scripts dans `scripts/bench/`) |
 
 Ailleurs dans le dépôt : `crates/*/README.md` (lancer, options, limites de
-chaque programme), `vendor/README.md` (code tiers), `config/config.toml`
+chaque programme ; voir `windows.md` pour `crates/win` et `crates/login/README.md`
+pour `crates/login-core`), `vendor/README.md` (code tiers), `config/config.toml`
 (modèle commenté de la configuration).
 
 ## Règles de rangement

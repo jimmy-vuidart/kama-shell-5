@@ -10,6 +10,45 @@ Cocher `[x]` au fur et à mesure que les points sont traités. Certains points r
 
 ---
 
+## Passe du 17 décembre 2026
+
+Relu et réconcilié contre le code lors de l'audit technique complet ([`../audit-technique.md`](../audit-technique.md)), puis après le lot 1 (`a866422`). Les écarts par rapport à la passe du 29 novembre 2026 :
+
+| N° | Statut | Précision |
+|---|---|---|
+| `#4` | partiel | `Hold::Locked` et `find_panel` sont bien en place, mais il reste encore 2× `hit_test` par mouvement et jusqu'à 27× `with_renderer_surface_state` en jeu confiné. |
+| `#7` | partiel | `.with_cache()` retiré de `apps/src/icons.rs` (`a866422`, stoppe la fuite interne `freedesktop-icons` et rétablit `forget_icons()`). Restent les `stat()` sur chemins absolus et les `Mutex`/allocations en `view()`. |
+| `#9` | partiel | L'éviction 90 s de `vendor/iced_wgpu` était cassée (`should_trim` remis à `false` aussitôt) : corrigée en `a866422` via `last_trim` plafonné à 5 s tant que le cache n'est pas vide. |
+| `#10` | ouvert | Nuance : passer l'opacité des drop zones en uniform ne suffit pas seul ; dans `vendor/smithay/.../damage/mod.rs` (`L544, 699-725`), tout damage d'un `FramebufferEffect` déclenche `needs_capture = true`. |
+| `#11` | ouvert | L'UB GLSL ES 1.00 `pow(x, 2.0)` pour `x < 0` (thème `gold`) est remplacée par `dx * dx` (`a866422`). Overdraw, `discard` anticipé et centre plat restent ouverts. |
+| `#18` | **réglé** | `TrayPixmap` et `Icon` (dans `Notice`) mettent en cache leur `image::Handle` (`a866422`), plus de `Handle::from_rgba` dans `view()`. |
+| `#19` | ouvert *(aggravé)* | `dock/backend/audio.rs` lance désormais 5 `pactl` séquentiels (au lieu de 3). `MissedTickBehavior::Delay` ajouté en `a866422` (`audio`, `battery`, `services`). |
+| `#21` | partiel | `ureq::Agent` partagé en `LazyLock` pour `tasks` et `foundry` (`c13f192`). Les recalculs dans `view()` et le polling hors visibilité/en jeu restent ouverts. |
+| `#22` | **réglé** | `settings` ne relit `config.toml` sur `Event::State` que si thème ou accent changent, garde les sinks `pactl` pré-parsés et charge `DefaultApps::load()` en `spawn_blocking` (`a866422`). |
+| `#26` | partiel | `focused()` hoisté et `Shell::sync` indexé OK ; `Desk::arrangement()` reste super-linéaire et `State::manage()` l'appelle toujours 2–3×. |
+| `#28` | partiel | `xdg_activation` appelle désormais `retain_tokens()` (`c13f192`) et `Glyph::handle()` est mis en cache dans un `OnceLock` (`a866422`). Restent : zombies (ticket 10), `actions.len()`/`Icon::Pixels` 512×512, `fit_bars()`. |
+| `#31` | partiel | Correction : `Painter::fitted` **est** borné à 512 entrées ; seuls `SwashCache` et `IconCache` restent sans borne. |
+| `#32` | **réglé** | `default-features = false` sur `iced_layershell` dans `dock`, `login` et `polkit` (`a866422`) supprime effectivement `mundy`, `async-io` et le blocage 200 ms au démarrage (et `coquille-login-core` les retire aussi de `settings`). `polkit` continue de lire `theme`/`accent` sur `Event::State` (coût négligeable). |
+| `#34` | partiel | `LineBuffer::push` passe en traitement sans `drain` répété avec `shrink_to(8192)` (`c13f192`). |
+
+### Nouveaux points (décembre 2026)
+
+- **Déjà traités (`a866422` / `c13f192`)** :
+  - `IdleNotifierState::notify_activity` limité à 500 ms quand éveillé (réveil immédiat).
+  - `SplashArt` initialisé paresseusement et libéré dès la fin du splash ; `PanelMotion::lights` vidé hors thème `gold`.
+  - `files` : le survol `CursorMoved` hors drag ne réveille plus `update()`/`view()` ; `groups()` est mis en cache (`RefCell` + révision) ; `DragState::has_dir` est précalculé ; `reload_settings()` ne tourne plus que sur `ConfigChanged`.
+  - `dock` : événements fenêtre fusionnés et filtrés (`Opened | Resized | Closed`), clavier filtré (`Escape | PageDown | PageUp`), `MissedTickBehavior::Delay`.
+  - `login` : minuteur `confirming` arrêté à expiration.
+  - `keyring` : aucune écriture disque quand seule la collection éphémère `session` change.
+  - Build : `iced` passe de `"image"` à `"image-without-codecs"` (retire `rav1e`, `rayon` et les codecs inutilisés).
+- **Encore ouverts (voir Lot 3 de `docs/audit-technique.md`)** :
+  - `files` : virtualisation de `content.rs` (`C11`), remplacement du poll 5 s + `df` + `child_count` récursif par `inotify` + `statvfs` + comptage différé, réutilisation de `zbus::Connection::system()`.
+  - `dock` : chargement asynchrone de `Dock::new`, `notice_card` non virtualisées (200 entrées), `unread_for`, `syncthing`/`gdrive`/`audio_win`.
+  - `compositor` : `keep_animating()` / `switcher.rs` réveillant tous les écrans, `handle.raw_syms()` répété par frappe, `Pending` sur écran déconnecté.
+  - `login` / `win` : sondage `watch_login` 10 Hz ; `SetWinEventHook(EVENT_MIN, EVENT_MAX)` global et `mgr.snapshot()` O(W²) côté Windows.
+
+---
+
 ## Passe du 29 novembre 2026
 
 Relu contre le code de `22e87aa` (46 commits après l'audit). Les points #1 à #9
@@ -180,7 +219,7 @@ Ordre conseillé : **#13** (une ligne, bug réel), **#25** (fiabilité du dock),
   - **Impact** : Freezes complets du compositeur (50–500 ms) au changement de thème, à la capture d'écran ou à l'ouverture d'applis inconnues.
   - **Piste** : Déporter `Catalog` reload, `wallpaper` decode/scale et `screenshot` PNG sur des worker threads ; indexer `Catalog` en `HashMap` O(1) ; court-circuiter `scale_pixmap` en 1:1 et utiliser `TextureRenderElement::from_static_texture` ; utiliser `overlay_shapes` en mode freeze.
 
-- [ ] **#18 — `[Avéré]` Dock : `image::Handle::from_rgba` appelé dans `view()` → `Id::unique()` → cache miss GPU à chaque frame**
+- [x] **#18 — `[Avéré]` Dock : `image::Handle::from_rgba` appelé dans `view()` → `Id::unique()` → cache miss GPU à chaque frame**
   - **Où** : `crates/dock/src/ui/bar.rs:962-971`, `crates/dock/src/ui/toasts.rs:138-147`
   - **Cause** : `image::Handle::from_rgba` attribue un `Id::unique()` incrémental à chaque appel dans `view()`. Chaque icône tray pixmap (SNI/XEmbed Wine/Proton) et chaque notification `Icon::Pixels` (jusqu'à 1 Mo) est clonée sur le thread UI et ré-uploadée dans l'atlas GPU à chaque frame.
   - **Impact** : Thrashing continu de l'atlas VRAM et copies mémoire répétées.
@@ -271,7 +310,7 @@ Ordre conseillé : **#13** (une ligne, bug réel), **#25** (fiabilité du dock),
   - **Où** : `crates/compositor/src/decoration/paint.rs:141`, `crates/compositor/src/decoration/icons.rs:18`, `crates/compositor/src/decoration/icons.rs:45`
   - **Piste** : Borner `SwashCache.image_cache` et `IconCache.drawn` ; éviter l'allocation `name.to_owned()` sur cache hit dans `IconCache::get`.
 
-- [ ] **#32 — `[Avéré]` `coquille-polkit` abonné en permanence à tous les `Event::State` + feature `mundy` inutile sur `iced_layershell`**
+- [x] **#32 — `[Avéré]` `coquille-polkit` abonné en permanence à tous les `Event::State` + feature `mundy` inutile sur `iced_layershell`**
   - **Où** : `crates/polkit/src/app.rs:93-97`, `crates/dock/Cargo.toml:26`, `crates/polkit/Cargo.toml:16`
   - **Piste** : Désactiver `default-features` (`linux-theme-detection` / `mundy`) sur `iced_layershell` ; côté `polkit`, lire `theme`/`accent` à l'ouverture du dialogue plutôt que désérialiser chaque `Event::State`.
 

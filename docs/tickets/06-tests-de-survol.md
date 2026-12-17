@@ -8,7 +8,9 @@
 
 ## Constat
 
-Pour un seul mouvement de souris, `pointer_relative` (`input.rs:309`) appelle
+> **Mise à jour (décembre 2026) :** le commit `5566cdd` a déjà réglé `Hold::Locked` (aucun `hit_test`) et remplacé `State::panels()` par `State::find_panel()` sans allocation. Il reste toutefois jusqu'à 2 `hit_test` par mouvement hors verrouillage et jusqu'à 27× `with_renderer_surface_state` en jeu confiné (`docs/performance/audit.md`, `#4`).
+
+À l'origine, pour un seul mouvement de souris, `pointer_relative` (`input.rs:309`) appelle
 `hit_test` (`input.rs:1071`) :
 
 1. une fois pour savoir ce qui est sous le pointeur avant le mouvement ;

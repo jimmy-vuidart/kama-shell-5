@@ -1,5 +1,6 @@
 # 01 — Une image vide bloque l'écran pendant une période
 
+- **Statut :** fait pour l'essentiel (`7ef9e11`), à vérifier sur le matériel
 - **Priorité :** haute
 - **Nature :** performance (saccades en jeu)
 - **Zone :** `crates/compositor/src/backend/udev.rs`, `state.rs`, `handlers/compositor.rs`
@@ -8,7 +9,9 @@
 
 ## Constat
 
-Deux choses se combinent.
+> **Mise à jour (décembre 2026) :** le commit `7ef9e11` a déjà introduit `redraw.rs` (`Pending` par écran) et laissé l'écran ancré en `Pacing::Idle` sur image vide (minuteur séparé pour les *frame callbacks*). Reste à vérifier sur le matériel, annuler `callback_timer` lorsqu'une vraie image part, et évaluer l'estimation du prochain vblank.
+
+Deux choses se combinaient à l'origine.
 
 1. **Le besoin de redessiner est global.** `State::queue_redraw`
    (`state.rs:313`) lève un seul drapeau, `redraw_needed`. Il est levé par

@@ -18,6 +18,7 @@ jamais réutilisés : le suivant est le 40.
 
 | N° | Ticket | Nature |
 |---|---|---|
+| 01 | [Une image vide bloque l'écran pendant une période](01-cadence-image-vide.md) | performance |
 | 11 | [Les voyants du clavier ne s'allument pas](11-voyants-clavier.md) | bug |
 | 12 | [Aucun périphérique d'entrée n'est réglé](12-reglages-libinput.md) | évolution |
 | 34 | [Agent polkit : à essayer depuis l'écran de connexion](34-agent-polkit.md) | vérification |
@@ -36,7 +37,6 @@ quotidien (bilan du 26 octobre 2026 ; 03, 22, 23 et 35 sont faits le
 | N° | Ticket | Nature | Se vérifie |
 |---|---|---|---|
 | 30 | [Essayer coquille sur le portable](30-portable-sur-le-materiel.md) | vérification | portable |
-| 01 | [Une image vide bloque l'écran pendant une période](01-cadence-image-vide.md) | performance | matériel |
 | 02 | [Les fenêtres cachées ne reçoivent pas de « frame callback »](02-frame-callbacks-fenetres-cachees.md) | bug | imbriqué |
 | 04 | [XWayland n'est jamais relancé](04-relance-xwayland.md) | robustesse | imbriqué |
 | 33 | [Pas de partage d'écran](33-partage-d-ecran.md) (phase 5, étape 5) | fonction manquante | imbriqué, matériel |
@@ -72,18 +72,11 @@ quotidien (bilan du 26 octobre 2026 ; 03, 22, 23 et 35 sont faits le
 |---|---|---|---|
 | 20 | [Sortir la cadence des images en logique pure](20-cadence-en-logique-pure.md) | dette | tests |
 | 24 | [Protocole `wp_presentation`](24-presentation-time.md) | évolution | matériel |
-| 25 | [Installer coquille comme paquet AUR](25-paquet-aur.md) | évolution | chroot, session |
 
 ## Ordre conseillé
 
-1. **20 puis 01**, et **02** : le confort en jeu. Le 20 rend le 01 testable
-   sans le matériel.
-2. **07, 09, 10** : courts, sans dépendance.
-3. **05**, qui profite des drapeaux par écran du 01, puis **06**.
-4. **03 et 04**, et la vérification de **11 et 12** : demandent des essais
-   sur le matériel avec Jimmy.
-5. **35, puis 22 et 23 avec 03, puis 33** : la session de tous les
-   jours (phase 5). Le 35 d'abord, court, dont dépendent les portails du 33.
-6. Le reste selon l'envie ; **26 à 29**
-   attendent une décision de Jimmy (touche, geste, indices) ; **25** quand
-   coquille sera prête à être distribuée.
+1. **Vérifications matériel** des tickets déjà faits (**01, 03, 11, 12, 22, 23, 34, 35, 39**) et essai sur le portable (**30**).
+2. **04** et **33** (partage d'écran, étape 5 de la phase 5) : les deux plus gros manques de la session quotidienne, avec **02** (fenêtres cachées).
+3. **07** et **10** : courts, sans dépendance.
+4. **05**, **06** et **20** : propreté et testabilité du compositeur (voir aussi `docs/audit-technique.md`, lots 2 à 4).
+5. Le reste selon l'envie ; **26 à 29** attendent une décision de Jimmy (touche, geste, indices).

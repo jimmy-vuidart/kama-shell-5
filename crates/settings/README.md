@@ -43,12 +43,14 @@ Sans `--config`, les trois programmes lisent et écrivent le vrai fichier.
 | Fond d'écran | définition du fond « verre » des écrans 16:9 (automatique, 1080p, 4K), mode d'affichage, image personnalisée (rétablir le fond par défaut) | aussitôt |
 | Écrans | connecteur de chaque écran | aussitôt |
 | | mise à l'échelle de chaque écran, de 100 % à 300 % par pas de 25 % | aussitôt (applis X11 : **au prochain démarrage**) |
+| Audio | noms personnalisés et visibilité des sorties audio (`pactl` chargé en arrière-plan) | aussitôt |
 | Mode jeu | affichage direct, fréquence variable | aussitôt |
 | Souris et pavé | vitesse du pointeur, profil d'accélération, défilement naturel, inversion des boutons | aussitôt |
 | | pavé tactile (s'il y en a un, ou hors de coquille) : toucher pour cliquer, toucher puis glisser, clic droit à deux doigts ou dans le coin, défilement naturel, coupure pendant la frappe, vitesse | aussitôt |
 | Raccourcis clavier | raccourcis clavier et gestes du shell | lecture seule |
-| Services externes | clés d'accès des cartes « Vie quotidienne » (Kama-Home) et « Tâches des projets » (Kama-Foundry) du lanceur | aussitôt |
-| Système | disposition et variante du clavier, terminal | aussitôt |
+| Applications par défaut | navigateur, messagerie, éditeur, gestionnaire de fichiers, terminal, etc. (`mimeapps.list`, chargé en arrière-plan) | aussitôt |
+| Services externes | clés d'accès des cartes « Vie quotidienne » (Kama-Home) et « Tâches des projets » (Kama-Foundry) du lanceur — stockées dans `coquille-keyring` sous Linux (bandeau d'erreur si le trousseau est injoignable, sans repli en clair) et dans `[spatial]` de `config.toml` sous Windows | aussitôt |
+| Système | disposition et variante du clavier, terminal, connexion automatique (`coquille-login-core` / `pkexec`) | aussitôt |
 | | applications X11 (XWayland) | **au prochain démarrage** |
 
 - Dans coquille, la page « Écrans » ne montre que les écrans
@@ -81,7 +83,8 @@ L'écriture est faite par la crate `coquille-config`, comme pour le dock :
   `/usr/share/X11/xkb/rules/evdev.lst`, terminaux trouvés dans le `PATH`),
   le dessin des trois écrans.
 - `app.rs` : l'état et ce qui le change ; `view.rs` : les vues, avec iced.
-- Couleurs, police et lien au compositeur viennent de `coquille-ui`, comme
+- `coquille-login-core` : lecture des comptes, sessions installées et configuration de la connexion automatique (sans dépendance Wayland ni `iced_layershell`, compatible Windows).
+- Couleurs, police, lien au compositeur et accès aux secrets (`secrets`) viennent de `coquille-ui`, comme
   pour le dock : la fenêtre suit le thème et l'accent en cours.
 
 ## Limites

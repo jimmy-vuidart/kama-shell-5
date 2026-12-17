@@ -25,8 +25,7 @@ qui a été envoyé). Mais à chaque appel, quel que soit le changement, il :
 Il est appelé à chaque changement de focus, donc chaque fois qu'on change
 la fenêtre affichée d'un écran.
 
-C'est aussi le symptôme d'un `State` trop large : une quarantaine de champs,
-des blocs `impl State` dans une douzaine de fichiers.
+C'est aussi le symptôme d'un `State` trop large : une quarantaine de champs à l'origine (plus de 90 aujourd'hui), des blocs `impl State` dans 18 fichiers.
 
 ## Conséquence
 

@@ -12,10 +12,11 @@ le compositeur part avec lui, en laissant les écrans dans leurs modes.
 - `src/greetd.rs` : le protocole (JSON précédé de sa longueur) ;
 - `src/flow.rs` : la conversation, sans entrée ni sortie, testée. PAM ne
   commence rien avant la validation (`pam_faillock`) ;
-- `src/sessions.rs` : les sessions installées, coquille d'abord ;
-- `src/account.rs` : le compte proposé et la dernière session retenue ;
-- `src/autologin.rs` et `src/bin/coquille-login-config.rs` : la connexion
-  automatique, changée en root par `pkexec` depuis Paramètres ;
+- `crates/login-core` (ré-exporté par `coquille-login`, sans dépendance GUI ni
+  Wayland, partagé avec `coquille-settings`) : `sessions.rs` (sessions
+  installées, coquille d'abord), `account.rs` (compte proposé et dernière
+  session retenue), `autologin.rs` et le binaire `coquille-login-config`
+  (connexion automatique, changée en root par `pkexec` depuis Paramètres) ;
 - `src/app.rs`, `src/view.rs`, `src/service.rs` : l'écran (iced, layer-shell).
 
 Essai sans greetd (le bon mot de passe est « coquille », le compte se

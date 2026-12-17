@@ -59,9 +59,11 @@ mesures (`ui/sidebar.rs`, `model/launcher.rs`).
 - **Recherche** au centre, en haut (insensible à la casse et aux accents :
   nom, nom générique, mots-clés, identifiant ; Entrée lance le premier).
 - **Quatre cartes** de verre liquide, sur deux colonnes quand l'écran est
-  assez large : « Vie quotidienne » (tâches de l'API `home.vuidart.com`,
-  jeton `[spatial] tasks_token`), « Tâches des projets » (tickets
-  Kama-Foundry, jeton `[spatial] foundry_token`), « Jeux » (ludothèque Steam,
+  assez large : « Vie quotidienne » (tâches de l'API `home.vuidart.com`),
+  « Tâches des projets » (tickets Kama-Foundry sur `foundry.vuidart.com`) — leurs
+  jetons sont réglés dans Paramètres → Services externes et stockés dans
+  `coquille-keyring` sous Linux (ou `[spatial]` dans `config.toml` sous Windows) —,
+  « Jeux » (ludothèque Steam,
   temps de jeu lu dans `localconfig.vdf`, notes éditables gardées dans
   `~/.local/state/coquille/game_notes.json`), « Agenda · 7 jours ».
 - **Grille des applications**, de A à Z, paginée (pas de défilement) : 4, 6

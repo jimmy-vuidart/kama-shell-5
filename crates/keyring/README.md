@@ -5,11 +5,19 @@ Secret Service de freedesktop, que libsecret, Chrome, les applis Electron, `gh`
 ou JetBrains utilisent) et le portail `org.freedesktop.impl.portal.Secret`
 (un secret par appli Flatpak).
 
-Il est toujours ouvert et ne demande jamais rien. Ses secrets sont dans
-`~/.local/state/coquille/keyring.bin`, chiffrés en AES-256-GCM ; la clé est
+Il est toujours ouvert et ne demande jamais rien. Sous Linux, il stocke aussi les
+jetons API Kama-Home et Kama-Foundry utilisés par le dock et Paramètres
+(`application = "coquille"`, `service = "tasks" | "foundry"`). Ses secrets sont
+dans `~/.local/state/coquille/keyring.bin`, chiffrés en AES-256-GCM ; la clé est
 scellée dans `keyring.key` par `systemd-creds --user` (TPM2 et clé de la
-machine). Une clé perdue ou fausse le fait refuser de démarrer, sans toucher
-au fichier.
+machine) et écrite atomiquement en `0600`. Un verrou exclusif (`keyring.lock`)
+empêche deux instances concurrentes d'écraser le fichier ; toute mutation est
+effectuée sur un clone avec retour arrière en cas d'échec de sauvegarde (et les
+mutations limitées à la collection éphémère `session` n'écrivent pas sur
+disque) ; les clés, textes en clair et secrets DH sont effacés de la mémoire
+(`zeroize`). Chaque opération vérifie le propriétaire de la session D-Bus
+(`Session.owner`), et le portail vérifie l'appelant `org.freedesktop.portal.Desktop`.
+Une clé perdue ou fausse le fait refuser de démarrer, sans toucher au fichier.
 
 `coquille-session` le lance avant le compositeur (session ouverte depuis
 l'écran de connexion seulement) et l'arrête avec lui. Son journal :

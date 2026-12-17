@@ -32,10 +32,7 @@ image retarde le dessin et les entrées. Deux choses s'y font encore.
    `gsettings`. C'est fait à la première image décorée et à chaque changement
    de thème ou d'accent.
 
-Déjà réglé : avec Reversal installé (vérifié par `scripts/install.sh`,
-dépendance du futur paquet, ticket 25), `gsettings` n'est plus appelé. Le
-dock n'est pas concerné : il charge ses icônes dans `spawn_blocking`
-(`dock/src/app.rs`).
+Déjà réglé : `043a0b8` a sorti l'appel `gsettings` du chemin de rendu (lu une seule fois au démarrage puis hors des fils d'interface), et avec Reversal installé (vérifié par `scripts/install.sh`), `gsettings` n'est plus appelé. De plus, `a866422` a retiré `.with_cache()` dans `apps/src/icons.rs`. Le dock charge ses icônes dans `spawn_blocking` (`dock/src/app.rs`). Reste principalement la rastérisation asynchrone des icônes côté compositeur.
 
 ## Conséquence
 
@@ -73,6 +70,5 @@ dock n'est pas concerné : il charge ses icônes dans `spawn_blocking`
 
 ## Liens
 
-- Voisin de : 25 (Reversal devient une dépendance du paquet).
 - La phase 5 (`docs/phase-5.md`) compte le repli `gsettings` parmi les
   dépendances à un autre bureau, de priorité faible.
