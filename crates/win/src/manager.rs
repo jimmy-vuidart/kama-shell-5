@@ -14,7 +14,9 @@ use crate::win32::{
     raise_no_activate, restore_window, window_title,
 };
 use coquille_ipc::{Command, Event, Screen as IpcScreen, Snapshot, ThemeKind, Window as IpcWindow};
-use coquille_model::{AppKey, Desk, Metrics, OpenRequest, OutputId, OutputRole, Scale, WindowId};
+use coquille_model::{
+    AppKey, Desk, Metrics, OpenRequest, OutputId, OutputRole, Scale, WindowGeometry, WindowId,
+};
 use coquille_theme::Tokens;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -537,14 +539,20 @@ impl Manager {
             })
             .collect();
 
-        let arrangement = self.desk.arrangement();
+        // Indexed once: a lookup per window kept the snapshot quadratic.
+        let arrangement: HashMap<WindowId, WindowGeometry> = self
+            .desk
+            .arrangement()
+            .into_iter()
+            .map(|geometry| (geometry.id, geometry))
+            .collect();
         let focused = self.desk.focused();
         let windows = self
             .desk
             .recent_windows()
             .filter_map(|id| {
                 let rec = self.desk.window(id)?;
-                let geom = arrangement.iter().find(|g| g.id == id)?;
+                let geom = arrangement.get(&id)?;
                 let screen = self.desk.screen(geom.output)?.role();
                 Some(IpcWindow {
                     id: id.0,
