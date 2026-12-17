@@ -9,7 +9,6 @@ use coquille_config::{Array, DockPlace, PerScreen, Settings, Value, docks_for, w
 pub use coquille_config::{default_path, update};
 use coquille_ipc::ThemeKind;
 use coquille_model::OutputRole;
-use toml_edit::{DocumentMut, Item};
 
 use crate::model::Side;
 
@@ -72,8 +71,7 @@ impl std::fmt::Debug for Config {
 
 impl Config {
     pub fn icon_size(&self) -> u32 {
-        self.icon_size
-            .unwrap_or(crate::ui::sidebar::DEFAULT_ICON_SIZE)
+        self.icon_size.unwrap_or(Settings::DEFAULT_DOCK_ICON_SIZE)
     }
 
     pub fn is_audio_sink_visible(&self, name: &str) -> bool {
@@ -102,50 +100,21 @@ impl Config {
     }
 }
 
-/// Reads the configuration. A file that is not valid TOML gives the
-/// defaults: the compositor is the one that reports it.
+/// Reads the configuration (through `coquille_config::Settings`, the one
+/// reader of the file). A file that is not valid TOML gives the defaults:
+/// the compositor is the one that reports it.
 pub fn parse(text: &str) -> Config {
-    let Ok(document) = text.parse::<DocumentMut>() else {
-        return Config {
-            animations: true,
-            ..Config::default()
-        };
-    };
-    let names = |section: &str, key: &str| -> Option<Vec<String>> {
-        let array = document.get(section)?.get(key)?.as_array()?;
-        let names = array.iter().filter_map(|name| name.as_str());
-        Some(names.map(str::to_owned).collect())
-    };
-    let text_of = |key: &str| document.get(key).and_then(Item::as_str);
-    let dock_int = |key: &str| {
-        let value = document.get("dock")?.get(key)?.as_integer()?;
-        u32::try_from(value).ok()
-    };
     let settings = Settings::parse(text);
-    let favorites = names("dock", "favorites").unwrap_or_default();
-    let audio_hidden = names("audio", "hidden").unwrap_or_default();
-    let audio_nicks = document
-        .get("audio")
-        .and_then(Item::as_table)
-        .and_then(|table| table.get("nicks"))
-        .and_then(Item::as_table)
-        .map(|table| {
-            table
-                .iter()
-                .filter_map(|(k, v)| v.as_str().map(|s| (k.to_owned(), s.to_owned())))
-                .collect()
-        })
-        .unwrap_or_default();
     Config {
-        theme: text_of("theme").and_then(ThemeKind::from_name),
-        accent: text_of("accent").map(str::to_owned),
+        theme: settings.theme,
         font: settings.font(),
-        places: settings.docks,
-        icon_size: dock_int("icon_size"),
-        favorites,
-        audio_hidden,
-        audio_nicks,
+        icon_size: settings.dock_icon_size,
         animations: settings.animations(),
+        accent: settings.accent,
+        places: settings.docks,
+        favorites: settings.dock_favorites,
+        audio_hidden: settings.audio_hidden,
+        audio_nicks: settings.audio_nicks,
         tasks_token: settings.tasks_token,
         foundry_token: settings.foundry_token,
     }

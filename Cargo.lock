@@ -710,7 +710,6 @@ dependencies = [
  "serde_json",
  "system-tray",
  "tokio",
- "toml_edit",
  "tracing",
  "ureq",
  "windows 0.62.2",

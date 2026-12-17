@@ -19,9 +19,8 @@ use crate::model::syncthing::SyncthingState;
 use crate::ui::icons::{self, Glyph, tray_icon_element};
 use crate::ui::style::{self, Palette};
 
-/// The icon size of the bar when the configuration names none, and the
-/// range it is kept in.
-pub const DEFAULT_ICON_SIZE: u32 = 24;
+/// The range the icon size of the bar is kept in (its default is
+/// `coquille_config::Settings::DEFAULT_DOCK_ICON_SIZE`).
 pub const MIN_ICON_SIZE: u32 = 16;
 pub const MAX_ICON_SIZE: u32 = 64;
 

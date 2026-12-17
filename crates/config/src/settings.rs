@@ -222,6 +222,8 @@ pub struct Settings {
     /// How much bigger each screen draws everything.
     pub scales: PerScreen<Option<Scale>>,
     pub dock_icon_size: Option<u32>,
+    /// The applications of the side bars, in order (`[dock] favorites`).
+    pub dock_favorites: Vec<String>,
     pub mouse_accel_speed: Option<f64>,
     pub mouse_accel_profile: Option<MouseAccelProfile>,
     pub mouse_natural_scroll: Option<bool>,
@@ -272,6 +274,7 @@ impl fmt::Debug for Settings {
             .field("docks", &self.docks)
             .field("scales", &self.scales)
             .field("dock_icon_size", &self.dock_icon_size)
+            .field("dock_favorites", &self.dock_favorites)
             .field("mouse_accel_speed", &self.mouse_accel_speed)
             .field("mouse_accel_profile", &self.mouse_accel_profile)
             .field("mouse_natural_scroll", &self.mouse_natural_scroll)
@@ -329,16 +332,19 @@ impl Settings {
                     .or_else(|| item.as_integer().map(|i| i as f64))
             })
         };
-        let audio_hidden = item(&["audio", "hidden"])
-            .and_then(Item::as_array)
-            .map(|array| {
-                array
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default();
+        let names_of = |path: &[&str]| -> Vec<String> {
+            item(path)
+                .and_then(Item::as_array)
+                .map(|array| {
+                    array
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let audio_hidden = names_of(&["audio", "hidden"]);
         let audio_nicks = item(&["audio", "nicks"])
             .and_then(Item::as_table)
             .map(|table| {
@@ -376,6 +382,7 @@ impl Settings {
             dock_icon_size: item(&["dock", "icon_size"])
                 .and_then(Item::as_integer)
                 .and_then(|size| u32::try_from(size).ok()),
+            dock_favorites: names_of(&["dock", "favorites"]),
             mouse_accel_speed: float_of(&["mouse", "accel_speed"]),
             mouse_accel_profile: text_of(&["mouse", "accel_profile"])
                 .as_deref()
@@ -886,12 +893,16 @@ mod tests {
         assert_eq!(Settings::parse("theme = \n[dock"), Settings::default());
     }
 
+    /// The `[dock] favorites` of `config/config.toml`.
+    const SAMPLE_FAVORITES: [&str; 5] = ["firefox", "discord", "kitty", "code", "obsidian"];
+
     #[test]
-    fn the_sample_file_names_the_screens_and_nothing_else() {
+    fn the_sample_file_names_the_screens_and_favorites_only() {
         let settings = Settings::parse(SAMPLE);
 
         let expected = Settings {
             outputs: screens("HDMI-A-1", "DP-2", "DP-1"),
+            dock_favorites: SAMPLE_FAVORITES.map(str::to_owned).to_vec(),
             ..Settings::default()
         };
         assert_eq!(settings, expected);
@@ -967,6 +978,7 @@ mod tests {
                 ..PerScreen::default()
             },
             dock_icon_size: None,
+            dock_favorites: SAMPLE_FAVORITES.map(str::to_owned).to_vec(),
             mouse_accel_speed: Some(0.5),
             mouse_accel_profile: Some(MouseAccelProfile::Flat),
             mouse_natural_scroll: Some(true),
@@ -1187,6 +1199,18 @@ mod tests {
 
         assert_eq!(settings.docks, PerScreen::default());
         assert_eq!(settings.dock(OutputRole::Left), DockPlace::Left);
+    }
+
+    #[test]
+    fn dock_favorites_are_read_in_order() {
+        let settings = Settings::parse("[dock]\nfavorites = [\"firefox\", 3, \"foot\"]\n");
+        assert_eq!(settings.dock_favorites, ["firefox", "foot"]);
+        assert!(Settings::parse("").dock_favorites.is_empty());
+        assert!(
+            Settings::parse("[dock]\nfavorites = \"firefox\"\n")
+                .dock_favorites
+                .is_empty()
+        );
     }
 
     #[test]
