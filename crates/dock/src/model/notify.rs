@@ -167,7 +167,6 @@ impl Notice {
     }
 
     /// Case-insensitive match against `desktop_entry` (or its last `.`-segment) or `app`.
-    #[allow(dead_code)]
     pub fn matches_app(&self, names: &[String]) -> bool {
         names.iter().filter(|n| !n.is_empty()).any(|name| {
             let matches_app = !self.app.is_empty() && self.app.eq_ignore_ascii_case(name);
@@ -427,22 +426,14 @@ impl NotifyState {
         ids
     }
 
-    #[allow(dead_code)]
     pub fn is_unread(&self, id: u32) -> bool {
         self.unread.contains(&id)
     }
 
-    #[allow(dead_code)]
     pub fn mark_read(&mut self, id: u32) -> bool {
         self.unread.remove(&id)
     }
 
-    #[allow(dead_code)]
-    pub fn unread_count(&self) -> usize {
-        self.unread.len()
-    }
-
-    #[allow(dead_code)]
     pub fn visible_unread_count(&self, any_anchored: bool) -> usize {
         if self.effective_dnd(any_anchored) {
             0
@@ -451,7 +442,6 @@ impl NotifyState {
         }
     }
 
-    #[allow(dead_code)]
     pub fn mark_app_read(&mut self, names: &[String]) -> usize {
         let mut changed = 0;
         for notice in &self.history {
@@ -462,7 +452,6 @@ impl NotifyState {
         changed
     }
 
-    #[allow(dead_code)]
     pub fn unread_for_app(&self, names: &[String], any_anchored: bool) -> usize {
         if self.effective_dnd(any_anchored) {
             return 0;
@@ -1266,34 +1255,34 @@ mod tests {
 
         assert!(state.is_unread(10));
         assert!(state.is_unread(11));
-        assert_eq!(state.unread_count(), 2);
+        assert_eq!(state.unread.len(), 2);
         assert_eq!(state.visible_unread_count(false), 2);
         assert_eq!(state.visible_unread_count(true), 0);
 
         assert!(state.mark_read(10));
         assert!(!state.mark_read(10));
         assert!(!state.is_unread(10));
-        assert_eq!(state.unread_count(), 1);
+        assert_eq!(state.unread.len(), 1);
 
         // Replacing a read notice marks it unread again.
         state.ingest(notice(10, "first updated"), &bars, &[]);
         assert!(state.is_unread(10));
-        assert_eq!(state.unread_count(), 2);
+        assert_eq!(state.unread.len(), 2);
 
         // Closing removes from unread.
         assert!(state.close(10));
         assert!(!state.is_unread(10));
-        assert_eq!(state.unread_count(), 1);
+        assert_eq!(state.unread.len(), 1);
 
         // DND suppresses visible_unread_count.
         state.user_dnd = true;
-        assert_eq!(state.unread_count(), 1);
+        assert_eq!(state.unread.len(), 1);
         assert_eq!(state.visible_unread_count(false), 0);
         state.user_dnd = false;
 
         // Clear empties unread.
         state.clear();
-        assert_eq!(state.unread_count(), 0);
+        assert_eq!(state.unread.len(), 0);
         assert!(!state.is_unread(11));
     }
 
@@ -1328,7 +1317,7 @@ mod tests {
         assert_eq!(state.mark_app_read(&discord_names), 0);
         assert_eq!(state.unread_for_app(&discord_names, false), 0);
         assert_eq!(state.unread_for_app(&firefox_names, false), 1);
-        assert_eq!(state.unread_count(), 1);
+        assert_eq!(state.unread.len(), 1);
     }
 
     #[test]
@@ -1379,11 +1368,11 @@ mod tests {
             ToastDecision::HistoryOnly
         );
         assert!(state.history.is_empty());
-        assert_eq!(state.unread_count(), 0);
+        assert_eq!(state.unread.len(), 0);
 
         state.user_dnd = false;
         assert_eq!(state.ingest(tr, &bars, &[]), ToastDecision::Shown);
-        assert_eq!(state.unread_count(), 0);
+        assert_eq!(state.unread.len(), 0);
         state.hide_toasts();
         assert!(state.history.is_empty());
     }

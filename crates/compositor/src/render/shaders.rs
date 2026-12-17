@@ -50,6 +50,7 @@ void main() {
 // for shader compilation not exposed by Smithay.
 #[allow(unsafe_code)]
 fn compile_shader(gl: &ffi::Gles2, stage: u32, source: &str) -> Result<u32, GlesError> {
+    // SAFETY: plain GL shader compilation on the caller's current context; the source is a valid Rust string passed with its length.
     unsafe {
         let shader = gl.CreateShader(stage);
         let c_str = match std::ffi::CString::new(source) {
@@ -91,6 +92,7 @@ fn link_blur_program(
     frag_source: &str,
 ) -> Result<BlurProgram, GlesError> {
     let frag_shader = compile_shader(gl, ffi::FRAGMENT_SHADER, frag_source)?;
+    // SAFETY: plain GL program linking on the caller's current context with shaders created here.
     unsafe {
         let program = gl.CreateProgram();
         gl.AttachShader(program, vert_shader);
@@ -221,6 +223,7 @@ impl Shaders {
             ],
         )?;
 
+        // SAFETY: shader compilation on the renderer's own current context.
         let (blur_down, blur_up) = renderer.with_context(|gl| unsafe {
             let vert = compile_shader(gl, ffi::VERTEX_SHADER, BLUR_VERT)?;
             let down = link_blur_program(gl, vert, include_str!("shaders/blur_down.frag"))?;

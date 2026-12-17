@@ -1,3 +1,4 @@
+//! Layer-shell handler: maps panels (dock, launcher, notifications) and their popups onto outputs.
 use smithay::desktop::{LayerSurface, PopupKind, layer_map_for_output};
 use smithay::output::Output;
 use smithay::reexports::wayland_server::protocol::wl_output::WlOutput;

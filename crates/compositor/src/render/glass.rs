@@ -649,6 +649,7 @@ fn shared_gl(frame: &mut GlesFrame<'_, '_>) -> Result<SharedGl, GlesError> {
     if let Some(shared) = frame.egl_context().user_data().get::<SharedGl>() {
         return Ok(*shared);
     }
+    // SAFETY: read-only GL queries and object creation on the frame's current context.
     let shared = frame.with_context(|gl| unsafe {
         let mut fbo = 0;
         gl.GenFramebuffers(1, &mut fbo);
@@ -687,6 +688,7 @@ fn shared_gl(frame: &mut GlesFrame<'_, '_>) -> Result<SharedGl, GlesError> {
 #[allow(unsafe_code)]
 unsafe fn drain_gl_errors(gl: &ffi::Gles2) {
     for _ in 0..32 {
+        // SAFETY: glGetError has no preconditions beyond a current context, which the caller guarantees.
         if unsafe { gl.GetError() } == ffi::NO_ERROR {
             break;
         }
@@ -709,6 +711,7 @@ fn scratch_pool(frame: &GlesFrame<'_, '_>) -> Arc<Mutex<ScratchPool>> {
 // Unsafe: read-only GL queries.
 #[allow(unsafe_code)]
 fn current_target(frame: &mut GlesFrame<'_, '_>) -> Result<(u32, [i32; 4]), GlesError> {
+    // SAFETY: read-only GL queries on the frame's current context.
     frame.with_context(|gl| unsafe {
         if cfg!(debug_assertions) {
             drain_gl_errors(gl);
@@ -729,6 +732,7 @@ fn check_errors(frame: &mut GlesFrame<'_, '_>, cache: &mut BlurCache, what: &str
     if !cfg!(debug_assertions) {
         return true;
     }
+    // SAFETY: glGetError on the frame's current context, read-only.
     let error = frame
         .with_context(|gl| unsafe {
             let first = gl.GetError();
@@ -797,6 +801,7 @@ impl GlassElement {
         let up_program = self.shaders.blur_up;
         let strength = self.blur.strength;
 
+        // SAFETY: raw GL calls on the frame's current context; every touched binding is read first and restored before returning.
         frame.with_context(|gl| unsafe {
             let mut read_fbo = 0;
             gl.GetIntegerv(ffi::READ_FRAMEBUFFER_BINDING, &mut read_fbo);
@@ -984,6 +989,7 @@ impl GlassElement {
             return Ok(false);
         };
 
+        // SAFETY: raw GL calls on the frame's current context; every touched binding is read first and restored before returning.
         let saved = frame.with_context(|gl| unsafe {
             let mut read_fbo = 0;
             gl.GetIntegerv(ffi::READ_FRAMEBUFFER_BINDING, &mut read_fbo);
@@ -1018,6 +1024,7 @@ impl GlassElement {
             &[],
         );
 
+        // SAFETY: restores the bindings saved above on the same context.
         frame.with_context(|gl| unsafe {
             let (read_fbo, scissor) = saved;
             gl.FramebufferTexture2D(
@@ -1152,6 +1159,7 @@ impl GlassElement {
 
         let mask_id = mask.map(|mask| mask.texture.tex_id());
         if let Some(id) = mask_id {
+            // SAFETY: binds a texture owned by the mask cache to unit 1 on the frame's current context; unbound below.
             frame.with_context(|gl| unsafe {
                 gl.ActiveTexture(ffi::TEXTURE1);
                 gl.BindTexture(ffi::TEXTURE_2D, id);
@@ -1170,6 +1178,7 @@ impl GlassElement {
             &uniforms,
         );
         if mask_id.is_some() {
+            // SAFETY: restores texture unit 1 bound above, on the same context.
             frame.with_context(|gl| unsafe {
                 gl.ActiveTexture(ffi::TEXTURE1);
                 gl.BindTexture(ffi::TEXTURE_2D, 0);

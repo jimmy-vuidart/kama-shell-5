@@ -216,6 +216,7 @@ unsafe extern "system" fn enum_proc(
 
     let mut dpi_x: u32 = 96;
     let mut dpi_y: u32 = 96;
+    // SAFETY: `hmonitor` comes from the enumeration callback and both out-pointers are live stack locals.
     let _ = unsafe { GetDpiForMonitor(hmonitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) };
     let scale = (dpi_x.max(96) as f64) / 96.0;
 

@@ -187,6 +187,7 @@ mod win_main {
             match msg.message {
                 WM_HOTKEY if msg.wParam.0 as i32 == HOTKEY_EXIT_ID => {
                     info!("Emergency exit hotkey pressed");
+                    // SAFETY: posts WM_QUIT to this thread's own queue.
                     unsafe { PostQuitMessage(0) };
                 }
                 WM_SUPER_TAP => {
@@ -224,14 +225,17 @@ mod win_main {
                         }
                         if quit {
                             info!("Quit requested over IPC");
+                            // SAFETY: posts WM_QUIT to this thread's own queue.
                             unsafe { PostQuitMessage(0) };
                         }
                     }
                 }
                 WM_TIMER if deadline.is_some_and(|t| Instant::now() >= t) => {
                     info!("--exit-after timer elapsed");
+                    // SAFETY: posts WM_QUIT to this thread's own queue.
                     unsafe { PostQuitMessage(0) };
                 }
+                // SAFETY: `msg` was just filled by `GetMessageW` on this thread.
                 _ => unsafe {
                     let _ = TranslateMessage(&msg);
                     DispatchMessageW(&msg);

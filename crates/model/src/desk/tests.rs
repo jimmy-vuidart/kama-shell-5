@@ -1,3 +1,4 @@
+//! Unit tests of the desk placement rules (outputs, windows, games, floating dialogs).
 use super::*;
 use crate::geometry::{Insets, Point};
 

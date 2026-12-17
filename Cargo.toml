@@ -58,6 +58,10 @@ smithay = { path = "vendor/smithay" }
 [workspace.lints.rust]
 unsafe_code = "deny"
 
+[workspace.lints.clippy]
+# Every `unsafe` block carries a `// SAFETY:` comment (see CLAUDE.md).
+undocumented_unsafe_blocks = "warn"
+
 [profile.release]
 # Line numbers in the backtrace of a real-world crash...
 debug = "line-tables-only"

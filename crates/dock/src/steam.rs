@@ -255,7 +255,6 @@ pub fn pick_cover(files: &[PathBuf]) -> Option<PathBuf> {
 }
 
 /// Parses playtime in minutes per Steam app ID from `localconfig.vdf`.
-#[allow(dead_code)]
 pub fn parse_playtimes(vdf: &str) -> HashMap<u64, u32> {
     let mut playtimes = HashMap::new();
     let tokens = vdf_tokens(vdf);
@@ -317,7 +316,6 @@ pub fn parse_playtimes(vdf: &str) -> HashMap<u64, u32> {
     playtimes
 }
 
-#[allow(dead_code)]
 #[derive(Debug, PartialEq, Eq)]
 enum VdfToken {
     Open,
@@ -325,7 +323,6 @@ enum VdfToken {
     Text(String),
 }
 
-#[allow(dead_code)]
 fn vdf_tokens(input: &str) -> Vec<VdfToken> {
     let mut tokens = Vec::new();
     let mut chars = input.char_indices().peekable();
@@ -388,7 +385,6 @@ fn vdf_tokens(input: &str) -> Vec<VdfToken> {
 }
 
 /// Scans `<steam_root>/userdata/*/config/localconfig.vdf` and merges max playtime per app ID.
-#[allow(dead_code)]
 pub fn load_playtimes() -> HashMap<u64, u32> {
     let mut out = HashMap::new();
     let Some(root) = steam_root() else {
@@ -411,7 +407,6 @@ pub fn load_playtimes() -> HashMap<u64, u32> {
 }
 
 /// Formats a French pill for a game's last-played date and total playtime.
-#[allow(dead_code)]
 pub fn format_last_played(last_played: u64, playtime_mins: u32, now_secs: i64) -> String {
     let day_part = if last_played > 0 {
         let diff_secs = now_secs.saturating_sub(last_played as i64).max(0);

@@ -1,3 +1,4 @@
+//! XDG shell handler: toplevels, popups, grabs and client-driven move/resize/fullscreen requests.
 use coquille_model::WindowGeometry;
 use smithay::desktop::{
     PopupKeyboardGrab, PopupKind, PopupPointerGrab, PopupUngrabStrategy, Window,

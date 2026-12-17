@@ -276,8 +276,10 @@ unsafe extern "system" fn appbar_wndproc(
 ) -> LRESULT {
     match msg {
         WM_APPBAR_CALLBACK => {
+            // SAFETY: `hwnd` is the AppBar window this procedure was registered for; reading its user data has no other precondition.
             let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *const BarMeta;
             if !ptr.is_null() {
+                // SAFETY: non-null `GWLP_USERDATA` is the `Box<BarMeta>` set at creation; `Drop` clears it before freeing the box, so it is live here.
                 let meta = unsafe { &*ptr };
                 match wparam.0 as u32 {
                     ABN_POSCHANGED => {
@@ -288,6 +290,7 @@ unsafe extern "system" fn appbar_wndproc(
                     ABN_FULLSCREENAPP => {
                         let entering = lparam.0 != 0;
                         let cmd = if entering { SW_HIDE } else { SW_SHOWNOACTIVATE };
+                        // SAFETY: `hwnd` is a live window owned by this thread.
                         let _ = unsafe { ShowWindow(hwnd, cmd) };
                         PENDING_EVENTS.with(|q| {
                             q.borrow_mut().push(AppBarEvent::FullscreenApp {
@@ -307,9 +310,11 @@ unsafe extern "system" fn appbar_wndproc(
                 hWnd: hwnd,
                 ..Default::default()
             };
+            // SAFETY: `abd` is a fully initialized `APPBARDATA` with its `cbSize` set.
             unsafe {
                 SHAppBarMessage(ABM_ACTIVATE, &mut abd);
             }
+            // SAFETY: default processing of a message received for this live window.
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
         WM_WINDOWPOSCHANGED => {
@@ -318,6 +323,7 @@ unsafe extern "system" fn appbar_wndproc(
                 hWnd: hwnd,
                 ..Default::default()
             };
+            // SAFETY: `abd` is a fully initialized `APPBARDATA`; `hwnd` is a live window owned by this thread.
             unsafe {
                 SHAppBarMessage(ABM_WINDOWPOSCHANGED, &mut abd);
                 let _ = SetWindowPos(
@@ -334,9 +340,12 @@ unsafe extern "system" fn appbar_wndproc(
         }
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
+            // SAFETY: `ps` is a stack `PAINTSTRUCT` filled by `BeginPaint` for this window during `WM_PAINT`.
             let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
             // Dark smoked-glass placeholder color (#181820).
+            // SAFETY: creates a GDI brush deleted below in the same message.
             let brush = unsafe { CreateSolidBrush(COLORREF(0x0020_1818)) };
+            // SAFETY: `hdc` and `ps` come from the matching `BeginPaint` above; the brush is deleted once used.
             unsafe {
                 FillRect(hdc, &ps.rcPaint, brush);
                 let _ = DeleteObject(brush.into());
@@ -344,6 +353,7 @@ unsafe extern "system" fn appbar_wndproc(
             }
             LRESULT(0)
         }
+        // SAFETY: default processing of a message received for this live window.
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
 }
