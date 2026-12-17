@@ -97,7 +97,7 @@ impl Metrics {
             top_gap: (10.0 * scale).round(),
             taskbar_gap: (6.0 * scale).round(),
             bottom_gap: (8.0 * scale).round(),
-            clock_height: (28.0 * scale).round(),
+            clock_height: (44.0 * scale).round(),
             clock_time_size: 12.5 * text_scale,
             clock_date_size: 9.5 * text_scale,
             sep_width: (22.0 * scale).round(),
@@ -436,7 +436,16 @@ fn clock_block<'a>(
             palette,
             Radius::from(metrics.pill_radius),
         ));
-    container(clock)
+    // Same glass capsule as the tray, the layout button and the split pill.
+    let capsule = shine::button(
+        container(clock)
+            .width(metrics.btn_size)
+            .style(move |_| style::outlined(palette.card, palette.rim, metrics.pill_radius)),
+        palette,
+        metrics.pill_radius,
+        false,
+    );
+    container(capsule)
         .height(metrics.clock_height)
         .center_x(metrics.width as f32)
         .into()
