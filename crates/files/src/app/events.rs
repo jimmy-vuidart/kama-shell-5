@@ -95,7 +95,9 @@ impl App {
                 }
                 Task::none()
             }
-            Message::CursorLeft => {
+            // Alt+Tab mid-drag hides this window under the pointer without
+            // the pointer ever leaving it: hand the drag off all the same.
+            Message::CursorLeft | Message::WindowUnfocused => {
                 if self.active_drag().is_some() {
                     self.handoff_external_drag();
                 }

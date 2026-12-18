@@ -120,6 +120,10 @@ pub enum Message {
     WindowClose,
     CursorMoved(Point),
     CursorLeft,
+    /// The window lost the keyboard focus (Alt+Tab to another window):
+    /// an ongoing drag is handed to the compositor, as when the pointer
+    /// leaves the window.
+    WindowUnfocused,
     ModifiersChanged(Modifiers),
     KeyPressed(Key, Modifiers),
     MouseBack,
@@ -443,6 +447,7 @@ impl App {
             | Message::WindowClose
             | Message::CursorMoved { .. }
             | Message::CursorLeft
+            | Message::WindowUnfocused
             | Message::ModifiersChanged { .. }
             | Message::KeyPressed { .. }
             | Message::MouseBack
@@ -546,6 +551,7 @@ impl App {
                 None
             }
             iced::Event::Mouse(mouse::Event::CursorLeft) => Some(Message::CursorLeft),
+            iced::Event::Window(window::Event::Unfocused) => Some(Message::WindowUnfocused),
             iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 Some(Message::MouseLeftReleased)
             }
