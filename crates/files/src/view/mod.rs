@@ -197,9 +197,14 @@ fn status_bar<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
             .style(move |_| style::outlined(palette.card, palette.rim, 99.0));
         right = right.push(pill);
     }
-    if let Some(bytes) = app.disk_usage {
+    let usage = match (app.disk_usage, app.disk_usage_pending) {
+        (Some(bytes), _) => Some(format_bytes(bytes)),
+        (None, true) => Some(spinner_frame().to_string()),
+        (None, false) => None,
+    };
+    if let Some(value) = usage {
         right = right.push(
-            text(format!("Dossier : {}", format_bytes(bytes)))
+            text(format!("Espace utilisé par ce dossier : {value}"))
                 .size(11.5)
                 .color(palette.muted),
         );
@@ -225,4 +230,14 @@ fn status_bar<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
         .padding(Padding::from([0.0, 14.0]))
         .align_y(Alignment::Center)
         .into()
+}
+
+/// Current frame of a text spinner, advanced by wall-clock time.
+fn spinner_frame() -> &'static str {
+    // Fixed-width frames so the label does not jitter; glyphs present in any UI font.
+    const FRAMES: [&str; 4] = ["·\u{2007}\u{2007}", "··\u{2007}", "···", "\u{2007}\u{2007}\u{2007}"];
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    FRAMES[(ms / 300 % FRAMES.len() as u128) as usize]
 }

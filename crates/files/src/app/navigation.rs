@@ -245,6 +245,7 @@ impl App {
             Message::DiskUsageLoaded(seq, bytes) => {
                 if seq == self.load_seq {
                     self.disk_usage = bytes;
+                    self.disk_usage_pending = false;
                 }
                 Task::none()
             }
@@ -288,6 +289,7 @@ impl App {
         self.disk_usage_seq
             .store(seq, std::sync::atomic::Ordering::Relaxed);
         self.disk_usage = None;
+        self.disk_usage_pending = self.tabs.active().location.as_dir().is_some();
         let (load_space, load_usage) = if let Some(dir) = self.tabs.active().location.as_dir() {
             (
                 Task::perform(fs::free_space(dir.to_path_buf()), move |bytes| {

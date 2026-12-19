@@ -264,6 +264,8 @@ pub struct App {
     pub free_space: Option<u64>,
     /// Space taken on disk by the current directory (recursive).
     pub disk_usage: Option<u64>,
+    /// A disk-usage walk is running for the current directory.
+    pub disk_usage_pending: bool,
     /// Mirrors `load_seq` so a running disk-usage walk can stop early.
     pub disk_usage_seq: std::sync::Arc<std::sync::atomic::AtomicU64>,
 
@@ -379,6 +381,7 @@ impl App {
             load_seq: 1,
             free_space: None,
             disk_usage: None,
+            disk_usage_pending: false,
             disk_usage_seq: std::sync::Arc::default(),
             search_open: false,
             search_query: String::new(),
@@ -623,6 +626,10 @@ impl App {
         }
         if self.toast.is_some() {
             subs.push(iced::time::every(Duration::from_millis(300)).map(|_| Message::ToastTick));
+        }
+        if self.disk_usage_pending {
+            // Redraws the status-bar spinner.
+            subs.push(iced::time::every(Duration::from_millis(300)).map(|_| Message::Noop));
         }
 
         Subscription::batch(subs)
