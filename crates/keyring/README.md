@@ -19,8 +19,10 @@ disque) ; les clés, textes en clair et secrets DH sont effacés de la mémoire
 (`Session.owner`), et le portail vérifie l'appelant `org.freedesktop.portal.Desktop`.
 Une clé perdue ou fausse le fait refuser de démarrer, sans toucher au fichier.
 
-`coquille-session` le lance avant le compositeur (session ouverte depuis
-l'écran de connexion seulement) et l'arrête avec lui. Son journal :
+`coquille-session` le fait lancer par D-Bus avant le compositeur (session
+ouverte depuis l'écran de connexion seulement) et il s'arrête avec lui. Un
+fichier de service dans `$XDG_RUNTIME_DIR/dbus-1/services/` passe devant celui
+de gnome-keyring, qui sinon prendrait le nom en premier. Son journal :
 `~/.local/state/coquille/keyring.log`.
 
 ## L'essayer sans toucher au trousseau de la session

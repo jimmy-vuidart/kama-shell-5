@@ -12,6 +12,19 @@
 # attempt. The dock has its own, dock.log, in the same place, and so do the
 # keyring, keyring.log, and the polkit agent, polkit.log.
 
+# `coquille-session --activate-keyring PID` is not for people: it is what D-Bus
+# runs when a program asks for the Secret Service (see below). PID is the
+# session the keyring serves. Once it has ended, another desktop may be using
+# the same bus: the keyring of GNOME answers again, as if nothing was changed.
+if [ "$1" = --activate-keyring ]; then
+    if kill -0 "$2" 2>/dev/null; then
+        state="${XDG_STATE_HOME:-$HOME/.local/state}/coquille"
+        exec "$(dirname "$(readlink -f "$0")")/coquille-keyring" --until "$2" \
+            >>"$state/keyring.log" 2>&1
+    fi
+    exec /usr/bin/gnome-keyring-daemon --start --foreground --components=secrets
+fi
+
 # A display manager starts the session as a Wayland one; a login on a virtual
 # terminal does not. Only the former owns the user's session services, which
 # another graphical session may be using in the latter case.
@@ -50,12 +63,30 @@ fi
 # The keyring serves org.freedesktop.secrets for this session. The one of
 # GNOME, started by the login screen (PAM) or by systemd, would hold the name
 # and keep it locked: it is stopped for this session only, disabled nowhere.
-# The keyring is ready before the first application, and stops with the
-# compositor, which takes the PID of this script with `exec`.
+#
+# Stopping it is not enough: D-Bus starts it again for the first program that
+# asks for the name, which can be before ours has unsealed its key. So D-Bus is
+# told to start ours instead, by a service file in the runtime directory: it
+# comes before the one of /usr/share and is gone after a reboot. A program that
+# asks early then waits for our keyring. It is started at once, without waiting
+# for it, and stops with the compositor, which takes the PID of this script
+# with `exec`.
 if [ -n "$owns_services" ] && [ -x "$here/coquille-keyring" ]; then
+    services="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/dbus-1/services"
+    mkdir -p "$services"
+    cat >"$services/org.freedesktop.secrets.service" <<EOF
+[D-BUS Service]
+Name=org.freedesktop.secrets
+Exec="$here/coquille-session" --activate-keyring $$
+EOF
+    bus_call() {
+        busctl --user call org.freedesktop.DBus /org/freedesktop/DBus \
+            org.freedesktop.DBus "$@" >/dev/null 2>>"$state/keyring.log"
+    }
+    bus_call ReloadConfig
     systemctl --user stop gnome-keyring-daemon.socket gnome-keyring-daemon.service \
-        2>/dev/null
-    "$here/coquille-keyring" --until $$ >>"$state/keyring.log" 2>&1 &
+        'dbus-*org.freedesktop.secrets@*.service' 2>/dev/null
+    bus_call StartServiceByName su org.freedesktop.secrets 0 &
 fi
 # The polkit agent asks for the password of an administrator when an
 # application needs one, for this login session only: another graphical
