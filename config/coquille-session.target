@@ -9,10 +9,15 @@
 # bound to the graphical session start and stop with coquille) and
 # xdg-desktop-autostart.target (so ~/.config/autostart and /etc/xdg/autostart
 # entries filtered by XDG_CURRENT_DESKTOP=coquille launch automatically).
+#
+# Before=xdg-desktop-autostart.target is required: without it systemd orders a
+# target after everything it wants, while autostart entries wait for
+# graphical-session.target, which waits for this target. systemd breaks that
+# cycle by dropping autostart entries.
 [Unit]
 Description=coquille Wayland compositor session
 Documentation=man:systemd.special(7)
 BindsTo=graphical-session.target
-Before=graphical-session.target
+Before=graphical-session.target xdg-desktop-autostart.target
 Wants=graphical-session-pre.target xdg-desktop-autostart.target
 After=graphical-session-pre.target

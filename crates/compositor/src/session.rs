@@ -456,7 +456,12 @@ mod tests {
         const TARGET: &str = include_str!("../../../config/coquille-session.target");
         let unit = ini_section_entries(TARGET, "Unit");
         assert!(unit.contains(&("BindsTo", "graphical-session.target")));
-        assert!(unit.contains(&("Before", "graphical-session.target")));
+        // Ordering before the autostart target avoids a dependency cycle that
+        // makes systemd drop the autostart entries.
+        assert!(unit.contains(&(
+            "Before",
+            "graphical-session.target xdg-desktop-autostart.target"
+        )));
         assert!(unit.contains(&(
             "Wants",
             "graphical-session-pre.target xdg-desktop-autostart.target"
