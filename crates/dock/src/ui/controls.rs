@@ -4,7 +4,7 @@
 use iced::widget::text::Wrapping;
 use iced::widget::{
     Column, Row, button, column, container, mouse_area, pick_list, progress_bar, row, scrollable,
-    slider, space, stack, text,
+    slider, space, stack, text, tooltip,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding, mouse};
 
@@ -69,15 +69,25 @@ fn level<'a>(
         .step(0.01_f32)
         .style(move |_, _| style::slider_style(palette));
     // The wheel over a slider moves it.
-    mouse_area(slider)
-        .on_scroll(move |delta| {
-            let notches = match delta {
-                mouse::ScrollDelta::Lines { y, .. } => y,
-                mouse::ScrollDelta::Pixels { y, .. } => y / 15.0,
-            };
-            scrolled(mixer::scrolled(value, notches))
-        })
-        .into()
+    let area = mouse_area(slider).on_scroll(move |delta| {
+        let notches = match delta {
+            mouse::ScrollDelta::Lines { y, .. } => y,
+            mouse::ScrollDelta::Pixels { y, .. } => y / 15.0,
+        };
+        scrolled(mixer::scrolled(value, notches))
+    });
+    // Reading the value while the pointer is on the slider, hence while it is
+    // being dragged or scrolled.
+    let bubble = container(
+        text(format!("{}", (value * 100.0).round() as i32))
+            .size(12)
+            .font(style::medium())
+            .color(palette.text)
+            .wrapping(Wrapping::None),
+    )
+    .padding(Padding::from([4.0, 8.0]))
+    .style(move |_| style::fill(palette.card, 8.0));
+    tooltip(area, bubble, tooltip::Position::Top).gap(6).into()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
