@@ -242,6 +242,12 @@ impl App {
                 }
                 Task::none()
             }
+            Message::DiskUsageLoaded(seq, bytes) => {
+                if seq == self.load_seq {
+                    self.disk_usage = bytes;
+                }
+                Task::none()
+            }
 
             _ => Task::none(),
         }
@@ -279,15 +285,24 @@ impl App {
             Message::DirectoryLoaded(seq, loc, res)
         });
 
-        let load_space = if let Some(dir) = self.tabs.active().location.as_dir() {
-            Task::perform(fs::free_space(dir.to_path_buf()), move |bytes| {
-                Message::FreeSpaceLoaded(seq, bytes)
-            })
+        self.disk_usage_seq
+            .store(seq, std::sync::atomic::Ordering::Relaxed);
+        self.disk_usage = None;
+        let (load_space, load_usage) = if let Some(dir) = self.tabs.active().location.as_dir() {
+            (
+                Task::perform(fs::free_space(dir.to_path_buf()), move |bytes| {
+                    Message::FreeSpaceLoaded(seq, bytes)
+                }),
+                Task::perform(
+                    fs::disk_usage(dir.to_path_buf(), seq, self.disk_usage_seq.clone()),
+                    move |bytes| Message::DiskUsageLoaded(seq, bytes),
+                ),
+            )
         } else {
             self.free_space = None;
-            Task::none()
+            (Task::none(), Task::none())
         };
 
-        Task::batch([load_entries, load_space])
+        Task::batch([load_entries, load_space, load_usage])
     }
 }

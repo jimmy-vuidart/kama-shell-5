@@ -279,6 +279,50 @@ pub fn recent_dir() -> Option<PathBuf> {
     coquille_config::paths::xdg_data_home()
 }
 
+/// Disk usage (allocated blocks) of `dir` and everything below it, like `du -s`:
+/// symlinks are not followed, other filesystems are skipped, hard links count once.
+/// Returns `None` if `cancel` stops matching `seq` (a newer load started).
+pub async fn disk_usage(
+    dir: PathBuf,
+    seq: u64,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicU64>,
+) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    use std::sync::atomic::Ordering;
+    tokio::task::spawn_blocking(move || {
+        let root = std::fs::symlink_metadata(&dir).ok()?;
+        let dev = root.dev();
+        let mut seen = std::collections::HashSet::new();
+        let mut total = root.blocks() * 512;
+        let mut stack = vec![dir];
+        while let Some(d) = stack.pop() {
+            if cancel.load(Ordering::Relaxed) != seq {
+                return None;
+            }
+            let Ok(rd) = std::fs::read_dir(&d) else {
+                continue;
+            };
+            for e in rd.flatten() {
+                let Ok(m) = e.metadata() else { continue };
+                if m.dev() != dev {
+                    continue;
+                }
+                if m.nlink() > 1 && !m.is_dir() && !seen.insert(m.ino()) {
+                    continue;
+                }
+                total += m.blocks() * 512;
+                if m.is_dir() {
+                    stack.push(e.path());
+                }
+            }
+        }
+        Some(total)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 /// Computes free space in bytes for `dir` via `libc::statvfs` (no subprocess).
 pub async fn free_space(dir: PathBuf) -> Option<u64> {
     tokio::task::spawn_blocking(move || {

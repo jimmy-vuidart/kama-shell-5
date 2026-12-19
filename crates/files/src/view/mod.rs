@@ -197,6 +197,13 @@ fn status_bar<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
             .style(move |_| style::outlined(palette.card, palette.rim, 99.0));
         right = right.push(pill);
     }
+    if let Some(bytes) = app.disk_usage {
+        right = right.push(
+            text(format!("Dossier : {}", format_bytes(bytes)))
+                .size(11.5)
+                .color(palette.muted),
+        );
+    }
     if let Some(bytes) = app.free_space {
         right = right.push(
             text(format!("Libre : {}", format_bytes(bytes)))

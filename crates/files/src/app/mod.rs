@@ -163,6 +163,7 @@ pub enum Message {
     ChildCountsLoaded(u64, Vec<(PathBuf, usize)>),
     ContentScrolled(f32, f32),
     FreeSpaceLoaded(u64, Option<u64>),
+    DiskUsageLoaded(u64, Option<u64>),
     ToggleSearch,
     SearchChanged(String),
     SearchRecursiveSubmit,
@@ -261,6 +262,10 @@ pub struct App {
     pub load_error: Option<String>,
     pub load_seq: u64,
     pub free_space: Option<u64>,
+    /// Space taken on disk by the current directory (recursive).
+    pub disk_usage: Option<u64>,
+    /// Mirrors `load_seq` so a running disk-usage walk can stop early.
+    pub disk_usage_seq: std::sync::Arc<std::sync::atomic::AtomicU64>,
 
     // Search
     pub search_open: bool,
@@ -373,6 +378,8 @@ impl App {
             load_error: None,
             load_seq: 1,
             free_space: None,
+            disk_usage: None,
+            disk_usage_seq: std::sync::Arc::default(),
             search_open: false,
             search_query: String::new(),
             recursive_results: None,
@@ -478,7 +485,8 @@ impl App {
             | Message::DirectoryLoaded { .. }
             | Message::ChildCountsLoaded { .. }
             | Message::ContentScrolled { .. }
-            | Message::FreeSpaceLoaded { .. }) => self.update_navigation(message),
+            | Message::FreeSpaceLoaded { .. }
+            | Message::DiskUsageLoaded { .. }) => self.update_navigation(message),
             message @ (Message::ToggleSearch
             | Message::SearchChanged { .. }
             | Message::SearchRecursiveSubmit
