@@ -89,7 +89,11 @@ fn level<'a>(
     .padding(Padding::from([4.0, 9.0]))
     .style(move |_| container::Style {
         shadow: palette.shadow(),
-        ..style::outlined(style::alpha(palette.block, 1.0), palette.rim, 8.0)
+        ..style::outlined(
+            style::alpha(palette.glass_strong, 1.0),
+            palette.rim_bright,
+            8.0,
+        )
     });
     tooltip(area, bubble, tooltip::Position::FollowCursor)
         .gap(8)
