@@ -290,22 +290,6 @@ pub fn control_center<'a>(
         .on_press(Message::VolumeMute)
         .style(style::flat(palette.hover, 8.0));
 
-    let screens = dock.snapshot.screens.len();
-    let screens_label = match (dock.brightness, screens) {
-        (None, _) => "indisponible".to_owned(),
-        (Some(_), 1) => "1 écran".to_owned(),
-        (Some(_), count) => format!("{count} écrans"),
-    };
-    let screens_pill = container(
-        text(screens_label)
-            .size(12)
-            .font(style::medium())
-            .color(palette.text)
-            .wrapping(Wrapping::None),
-    )
-    .padding(Padding::from([6.0, 10.0]))
-    .style(move |_| style::fill(palette.card, 8.0));
-    let screens_pill = shine::button(screens_pill, palette, 8.0, false);
     let brightness: Element<'_, Message> = match dock.brightness {
         Some(value) => level(value, palette, Message::Brightness),
         None => space().width(Length::Fill).into(),
@@ -342,13 +326,17 @@ pub fn control_center<'a>(
         };
         volume = volume.push(shine::button(mixer_toggle, palette, 8.0, view.mixer_open));
     }
-    let light = row![
+    let mut light = row![
         container(icons::glyph(Glyph::Sun, 18.0, palette.text)).center_x(30),
-        brightness,
-        screens_pill
+        brightness
     ]
     .spacing(8)
     .align_y(Alignment::Center);
+    if view.show_mixer_toggle {
+        // Keep the slider as wide as the volume one: the mixer toggle's place
+        // stays empty here.
+        light = light.push(space().width(30));
+    }
 
     let foot = match (view.confirm, view.screenshot_prompt, view.note) {
         (Some(action), _, _) => confirmation(action, palette),
