@@ -235,7 +235,12 @@ fn status_bar<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
 /// Current frame of a text spinner, advanced by wall-clock time.
 fn spinner_frame() -> &'static str {
     // Fixed-width frames so the label does not jitter; glyphs present in any UI font.
-    const FRAMES: [&str; 4] = ["·\u{2007}\u{2007}", "··\u{2007}", "···", "\u{2007}\u{2007}\u{2007}"];
+    const FRAMES: [&str; 4] = [
+        "·\u{2007}\u{2007}",
+        "··\u{2007}",
+        "···",
+        "\u{2007}\u{2007}\u{2007}",
+    ];
     let ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
