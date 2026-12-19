@@ -120,6 +120,12 @@ if $do_uninstall; then
     if [[ -x "$bin" ]]; then
         "$bin" --cleanup-gtk-theme || true
     fi
+    # The read access given to Flatpak applications for the GTK4 theme.
+    flatpak_overrides="${XDG_DATA_HOME:-$HOME/.local/share}/flatpak/overrides/global"
+    if [[ -f "$flatpak_overrides" ]]; then
+        sed -i -e '/^filesystems=/{s|xdg-config/gtk-4\.0:ro;||;s|xdg-data/coquille/gtk-4\.0:ro;||}' \
+            -e '/^filesystems=$/d' "$flatpak_overrides"
+    fi
     rm -f -- "${bin:?}" "${dock_bin:?}" "${dock_watch:?}" "${settings_bin:?}" "${files_bin:?}" \
         "${session_bin:?}" "${keyring_bin:?}" "${polkit_bin:?}" "${entry:?}" "${settings_entry:?}" \
         "${files_entry:?}" "${files_dbus_service:?}" "${portals_config:?}" \

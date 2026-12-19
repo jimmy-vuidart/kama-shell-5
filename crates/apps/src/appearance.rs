@@ -27,6 +27,11 @@ pub const GOLD_GTK_THEME: &str = "Coquille-Gold";
 const ADWAITA_DARK_RESOURCE: &str =
     "resource:///org/gtk/libgtk/theme/Adwaita/gtk-contained-dark.css";
 
+/// What a Flatpak application must read of the host to wear the GTK4 theme:
+/// the `gtk.css` that imports it (Flatpak links it into the configuration
+/// directory of each application) and the stylesheet itself.
+const FLATPAK_GRANTS: [&str; 2] = ["xdg-config/gtk-4.0", "xdg-data/coquille/gtk-4.0"];
+
 const MARKER_START: &str = "/* coquille:start */";
 const MARKER_END: &str = "/* coquille:end */";
 
@@ -83,6 +88,7 @@ pub fn tell_applications(kind: ThemeKind, accent: Option<Color>, glass_blur: boo
     if let Err(error) = sync_gtk4_theme(kind, accent, glass_blur, true) {
         tracing::warn!(%error, "cannot write GTK4 theme");
     }
+    open_gtk4_theme_to_flatpak();
 
     tracing::info!(
         ?kind,
@@ -131,6 +137,65 @@ pub fn sync_gtk4_theme(
         activate_import(&user_css, &css_path)?;
     }
     Ok(css_path)
+}
+
+/// Lets the sandbox of every Flatpak application read the GTK4 theme, through
+/// the user's global overrides. They may stay outside a coquille session: only
+/// the import block in `gtk.css` activates the theme. Blocking (`flatpak`);
+/// does nothing without Flatpak.
+pub fn open_gtk4_theme_to_flatpak() {
+    let output = match std::process::Command::new("flatpak")
+        .args(["override", "--user", "--show"])
+        .output()
+    {
+        Ok(output) => output,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) => {
+            tracing::warn!(%error, "cannot run flatpak");
+            return;
+        }
+    };
+    if !output.status.success() {
+        tracing::warn!(status = %output.status, "cannot read the Flatpak overrides");
+        return;
+    }
+    let missing = missing_flatpak_grants(&String::from_utf8_lossy(&output.stdout));
+    if missing.is_empty() {
+        return;
+    }
+    let status = std::process::Command::new("flatpak")
+        .args(["override", "--user"])
+        .args(
+            missing
+                .iter()
+                .map(|grant| format!("--filesystem={grant}:ro")),
+        )
+        .status();
+    match status {
+        Ok(status) if status.success() => {
+            tracing::info!(?missing, "GTK4 theme opened to Flatpak applications");
+        }
+        Ok(status) => tracing::warn!(%status, "cannot open the GTK4 theme to Flatpak"),
+        Err(error) => tracing::warn!(%error, "cannot run flatpak"),
+    }
+}
+
+/// The grants that `overrides` (a Flatpak keyfile) does not mention. One the
+/// user set otherwise, refused (`!path`) or writable, is theirs to keep.
+fn missing_flatpak_grants(overrides: &str) -> Vec<&'static str> {
+    let mentioned: Vec<&str> = overrides
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("filesystems="))
+        .flat_map(|paths| paths.split(';'))
+        .map(|path| {
+            let path = path.trim_start_matches('!');
+            path.split_once(':').map_or(path, |(path, _mode)| path)
+        })
+        .collect();
+    FLATPAK_GRANTS
+        .into_iter()
+        .filter(|grant| !mentioned.contains(grant))
+        .collect()
 }
 
 /// Removes coquille's marked `@import` block from `~/.config/gtk-4.0/gtk.css`
@@ -613,6 +678,21 @@ mod tests {
         assert!(names_gold("[Settings]\ngtk-theme-name = Coquille-Gold\n"));
         assert!(names_gold("[Settings]\ngtk-theme-name=Coquille-Gold"));
         assert!(!names_gold("[Settings]\ngtk-theme-name=adw-gtk3-dark\n"));
+    }
+
+    #[test]
+    fn flatpak_grants_are_asked_once_and_respect_the_user() {
+        assert_eq!(missing_flatpak_grants(""), FLATPAK_GRANTS);
+        assert_eq!(
+            missing_flatpak_grants("[Context]\nfilesystems=xdg-config/gtk-4.0:ro;~/Games;\n"),
+            ["xdg-data/coquille/gtk-4.0"]
+        );
+        assert!(
+            missing_flatpak_grants(
+                "[Context]\nfilesystems=!xdg-config/gtk-4.0;xdg-data/coquille/gtk-4.0:ro;\n"
+            )
+            .is_empty()
+        );
     }
 
     #[test]

@@ -224,7 +224,8 @@ struct Cli {
     /// Installe/met à jour le thème GTK4 de coquille dans
     /// `~/.local/share/coquille/gtk-4.0/coquille.css` (et l'active dans
     /// `~/.config/gtk-4.0/gtk.css` uniquement si la session courante est
-    /// coquille), ainsi que le thème GTK 3 `Coquille-Gold`, puis quitte.
+    /// coquille), ainsi que le thème GTK 3 `Coquille-Gold`, et ouvre
+    /// le premier aux applis Flatpak, puis quitte.
     #[arg(long)]
     install_gtk_theme: bool,
 
@@ -280,6 +281,7 @@ fn main() -> anyhow::Result<()> {
         coquille_apps::sync_gtk4_theme(kind, config.accent(), config.glass.blur, activate)
             .context("cannot install GTK4 theme")?;
         coquille_apps::install_gold_gtk3_theme().context("cannot install the gold GTK 3 theme")?;
+        coquille_apps::open_gtk4_theme_to_flatpak();
         return Ok(());
     }
     if cli.share_appearance {
