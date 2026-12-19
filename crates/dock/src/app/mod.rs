@@ -257,6 +257,8 @@ pub enum Message {
     Toggle(Toggle),
     Volume(f32),
     VolumeMute,
+    /// The pointer entered a slider (its key) or left every one of them.
+    SliderHover(Option<String>),
     SelectOutput(String),
     Brightness(f32),
     StreamVolume(String, f32),
@@ -434,6 +436,8 @@ pub struct Dock {
     pub audio: Audio,
     /// When the user last moved a volume slider, to ignore stale snapshots in flight.
     audio_changed_at: Option<Instant>,
+    /// Which slider the pointer is on, if any: that one shows its value.
+    pub slider_hover: Option<String>,
     pub levels: HashMap<u32, f32>,
     volumes: Volumes,
     pub network: Switch,
@@ -594,6 +598,7 @@ impl Dock {
             osd: None,
             osd_surface: None,
             audio_changed_at: None,
+            slider_hover: None,
             levels: HashMap::new(),
             volumes,
             do_not_disturb: false,
@@ -1018,6 +1023,7 @@ impl Dock {
             | Message::Toggle { .. }
             | Message::Volume { .. }
             | Message::VolumeMute
+            | Message::SliderHover { .. }
             | Message::SelectOutput { .. }
             | Message::Brightness { .. }
             | Message::StreamVolume { .. }

@@ -38,6 +38,10 @@ impl Dock {
                 }
                 Task::none()
             }
+            Message::SliderHover(key) => {
+                self.slider_hover = key;
+                Task::none()
+            }
             Message::VolumeMute => {
                 self.request(Request::Mute(!self.audio.muted));
                 Task::none()

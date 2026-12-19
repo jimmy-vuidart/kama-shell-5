@@ -4,7 +4,7 @@
 use iced::widget::text::Wrapping;
 use iced::widget::{
     Column, Row, button, column, container, mouse_area, pick_list, progress_bar, row, scrollable,
-    slider, space, stack, text, tooltip,
+    slider, space, stack, text,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding, mouse};
 
@@ -24,6 +24,8 @@ pub const MIXER_WIDTH: f32 = 292.0;
 const BODY_LINES: f32 = 2.0;
 /// How many of its actions a notice shows as buttons.
 const ACTIONS: usize = 2;
+/// How tall a slider's box is, so that the bubble of its value fits in it.
+const BUBBLE_ROOM: f32 = 24.0;
 /// The switches of the control center go two by two.
 const SWITCHES_PER_ROW: usize = 2;
 
@@ -58,10 +60,14 @@ pub fn heading<'a>(title: &'a str, detail: String, palette: Palette) -> Row<'a, 
     .align_y(Alignment::Center)
 }
 
-/// A slider in the colors of the dock.
+/// A slider in the colors of the dock. `key` names it among the sliders of
+/// the dock, so that the one under the pointer shows its value; `hover` is
+/// the key of that one.
 fn level<'a>(
+    key: &str,
     value: f32,
     palette: Palette,
+    hover: Option<&str>,
     on_change: impl Fn(f32) -> Message + Clone + 'a,
 ) -> Element<'a, Message> {
     let scrolled = on_change.clone();
@@ -69,35 +75,54 @@ fn level<'a>(
         .step(0.01_f32)
         .style(move |_, _| style::slider_style(palette));
     // The wheel over a slider moves it.
-    let area = mouse_area(slider).on_scroll(move |delta| {
-        let notches = match delta {
-            mouse::ScrollDelta::Lines { y, .. } => y,
-            mouse::ScrollDelta::Pixels { y, .. } => y / 15.0,
-        };
-        scrolled(mixer::scrolled(value, notches))
-    });
+    let entered = key.to_owned();
+    let area = mouse_area(slider)
+        .on_enter(Message::SliderHover(Some(entered)))
+        .on_exit(Message::SliderHover(None))
+        .on_scroll(move |delta| {
+            let notches = match delta {
+                mouse::ScrollDelta::Lines { y, .. } => y,
+                mouse::ScrollDelta::Pixels { y, .. } => y / 15.0,
+            };
+            scrolled(mixer::scrolled(value, notches))
+        });
+    if hover != Some(key) {
+        return area.into();
+    }
     // Reading the value while the pointer is on the slider, hence while it is
-    // being dragged or scrolled. It follows the cursor, so it sits over the
-    // handle while dragging. Opaque, as it is drawn over whatever is above.
+    // being dragged or scrolled. It rides the handle, and is opaque because it
+    // is drawn over the track.
     let bubble = container(
         text(format!("{}", (value * 100.0).round() as i32))
-            .size(13)
+            .size(12)
             .font(style::semibold())
             .color(palette.text)
             .wrapping(Wrapping::None),
     )
-    .padding(Padding::from([4.0, 9.0]))
+    .padding(Padding::from([2.0, 7.0]))
     .style(move |_| container::Style {
         shadow: palette.shadow(),
         ..style::outlined(
             style::alpha(palette.glass_strong, 1.0),
             palette.rim_bright,
-            8.0,
+            7.0,
         )
     });
-    tooltip(area, bubble, tooltip::Position::FollowCursor)
-        .gap(8)
-        .into()
+    // The free space on each side of the bubble carries it along the track.
+    let left = (value * 1000.0).round().clamp(1.0, 999.0) as u16;
+    let riding = row![
+        space().width(Length::FillPortion(left)),
+        bubble,
+        space().width(Length::FillPortion(1000 - left))
+    ]
+    .align_y(Alignment::Center);
+    // The bubble is laid out inside the slider's own box: that box is given
+    // the height the bubble needs.
+    stack![
+        container(area).height(BUBBLE_ROOM).center_y(BUBBLE_ROOM),
+        container(riding).center_y(Length::Fill)
+    ]
+    .into()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -311,12 +336,27 @@ pub fn control_center<'a>(
         .style(style::flat(palette.hover, 8.0));
 
     let brightness: Element<'_, Message> = match dock.brightness {
-        Some(value) => level(value, palette, Message::Brightness),
+        Some(value) => level(
+            "brightness",
+            value,
+            palette,
+            dock.slider_hover.as_deref(),
+            Message::Brightness,
+        ),
         None => space().width(Length::Fill).into(),
     };
-    let mut volume = row![mute, level(dock.audio.volume, palette, Message::Volume)]
-        .spacing(8)
-        .align_y(Alignment::Center);
+    let mut volume = row![
+        mute,
+        level(
+            "volume",
+            dock.audio.volume,
+            palette,
+            dock.slider_hover.as_deref(),
+            Message::Volume
+        )
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
     if view.show_mixer_toggle {
         let (mixer_idle, mixer_fg) = if view.mixer_open {
             (palette.accent, palette.active_text())
@@ -777,9 +817,13 @@ fn mixer_lines<'a>(dock: &'a Dock, palette: Palette) -> Column<'a, Message> {
             .clip(true);
 
         let volume_key = key.clone();
-        let knob = level(line.volume, palette, move |volume| {
-            Message::StreamVolume(volume_key.clone(), volume)
-        });
+        let knob = level(
+            &key,
+            line.volume,
+            palette,
+            dock.slider_hover.as_deref(),
+            move |volume| Message::StreamVolume(volume_key.clone(), volume),
+        );
         // How loud it is right now, in green under the slider.
         let meter = progress_bar(0.0..=1.0, loudest)
             .girth(2)
@@ -827,7 +871,13 @@ pub fn mixer_panel<'a>(dock: &'a Dock, palette: Palette) -> Element<'a, Message>
             .font(style::semibold())
             .color(palette.text)
             .width(64),
-        level(dock.audio.volume, palette, Message::Volume),
+        level(
+            "volume",
+            dock.audio.volume,
+            palette,
+            dock.slider_hover.as_deref(),
+            Message::Volume
+        ),
         text(percent.to_string())
             .size(12)
             .color(palette.muted)
