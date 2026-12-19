@@ -77,17 +77,23 @@ fn level<'a>(
         scrolled(mixer::scrolled(value, notches))
     });
     // Reading the value while the pointer is on the slider, hence while it is
-    // being dragged or scrolled.
+    // being dragged or scrolled. It follows the cursor, so it sits over the
+    // handle while dragging. Opaque, as it is drawn over whatever is above.
     let bubble = container(
         text(format!("{}", (value * 100.0).round() as i32))
-            .size(12)
-            .font(style::medium())
+            .size(13)
+            .font(style::semibold())
             .color(palette.text)
             .wrapping(Wrapping::None),
     )
-    .padding(Padding::from([4.0, 8.0]))
-    .style(move |_| style::fill(palette.card, 8.0));
-    tooltip(area, bubble, tooltip::Position::Top).gap(6).into()
+    .padding(Padding::from([4.0, 9.0]))
+    .style(move |_| container::Style {
+        shadow: palette.shadow(),
+        ..style::outlined(style::alpha(palette.block, 1.0), palette.rim, 8.0)
+    });
+    tooltip(area, bubble, tooltip::Position::FollowCursor)
+        .gap(8)
+        .into()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
