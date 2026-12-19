@@ -193,12 +193,6 @@ impl App {
                 if is_move {
                     self.cut_paths.clear();
                 }
-                let label = if is_move {
-                    "Déplacement en cours…"
-                } else {
-                    "Copie en cours…"
-                };
-                self.busy_task = Some(label.to_owned());
                 let done_msg = if is_move {
                     "Déplacement terminé"
                 } else {
@@ -206,9 +200,28 @@ impl App {
                 };
                 self.start_transfer(clip.paths, dest, is_move, done_msg.to_owned(), None)
             }
+            Message::JobFinished(id, res) => {
+                if let Err(err) = &res
+                    && err != ops::CANCELLED
+                {
+                    self.show_toast(err.clone());
+                }
+                self.jobs.finish(id, res);
+                self.update(Message::Refresh)
+            }
+            Message::CancelJob(id) => {
+                self.jobs.cancel(id);
+                Task::none()
+            }
+            Message::DismissJob(id) => {
+                self.jobs.dismiss(id);
+                Task::none()
+            }
+            Message::ClearFinishedJobs => {
+                self.jobs.clear_finished();
+                Task::none()
+            }
             Message::OpFinished(ok_msg, res) => {
-                self.busy_task = None;
-                self.transfer = None;
                 match res {
                     Ok(()) => self.show_toast(ok_msg),
                     Err(err) => self.show_toast(err),
@@ -224,9 +237,11 @@ impl App {
                 if paths.is_empty() {
                     return Task::none();
                 }
-                self.busy_task = Some("Déplacement vers la corbeille…".to_owned());
-                Task::perform(ops::trash_entries(paths), |res| {
-                    Message::OpFinished("Déplacé vers la corbeille".to_owned(), res.map(|_| ()))
+                let id = self
+                    .jobs
+                    .start(JobKind::Trash, "Déplacement vers la corbeille", None);
+                Task::perform(ops::trash_entries(paths), move |res| {
+                    Message::JobFinished(id, res.map(|_| "Déplacé vers la corbeille".to_owned()))
                 })
             }
             Message::RestoreSelected => {
@@ -241,9 +256,9 @@ impl App {
                 if stems.is_empty() {
                     return Task::none();
                 }
-                self.busy_task = Some("Restauration…".to_owned());
-                Task::perform(ops::restore_from_trash(stems), |res| {
-                    Message::OpFinished("Élément(s) restauré(s)".to_owned(), res.map(|_| ()))
+                let id = self.jobs.start(JobKind::Restore, "Restauration", None);
+                Task::perform(ops::restore_from_trash(stems), move |res| {
+                    Message::JobFinished(id, res.map(|_| "Élément(s) restauré(s)".to_owned()))
                 })
             }
             Message::AskEmptyTrash => {
@@ -255,9 +270,11 @@ impl App {
                 if !matches!(self.dialog.take(), Some(Dialog::ConfirmEmptyTrash)) {
                     return Task::none();
                 }
-                self.busy_task = Some("Vidage de la corbeille…".to_owned());
-                Task::perform(ops::empty_trash(), |res| {
-                    Message::OpFinished("Corbeille vidée".to_owned(), res)
+                let id = self
+                    .jobs
+                    .start(JobKind::Trash, "Vidage de la corbeille", None);
+                Task::perform(ops::empty_trash(), move |res| {
+                    Message::JobFinished(id, res.map(|_| "Corbeille vidée".to_owned()))
                 })
             }
             Message::AskDeletePermanent => {
@@ -272,16 +289,20 @@ impl App {
                 let Some(Dialog::ConfirmDelete { paths }) = self.dialog.take() else {
                     return Task::none();
                 };
-                self.busy_task = Some("Suppression définitive…".to_owned());
-                Task::perform(ops::delete_permanently(paths), |res| {
-                    Message::OpFinished("Supprimé définitivement".to_owned(), res.map(|_| ()))
+                let id = self
+                    .jobs
+                    .start(JobKind::Delete, "Suppression définitive", None);
+                Task::perform(ops::delete_permanently(paths), move |res| {
+                    Message::JobFinished(id, res.map(|_| "Supprimé définitivement".to_owned()))
                 })
             }
             Message::ExtractArchive(archive, into_sub) => {
                 self.context_menu = None;
-                self.busy_task = Some("Extraction de l'archive…".to_owned());
-                Task::perform(ops::extract_archive(archive, into_sub), |res| {
-                    Message::OpFinished("Archive extraite".to_owned(), res.map(|_| ()))
+                let id = self
+                    .jobs
+                    .start(JobKind::Archive, "Extraction de l'archive", None);
+                Task::perform(ops::extract_archive(archive, into_sub), move |res| {
+                    Message::JobFinished(id, res.map(|_| "Archive extraite".to_owned()))
                 })
             }
             Message::CompressSelected(fmt) => {
@@ -290,9 +311,13 @@ impl App {
                 if paths.is_empty() {
                     return Task::none();
                 }
-                self.busy_task = Some(format!("Compression ({})…", fmt.extension()));
-                Task::perform(ops::compress_entries(paths, fmt), |res| {
-                    Message::OpFinished("Archive créée".to_owned(), res.map(|_| ()))
+                let id = self.jobs.start(
+                    JobKind::Archive,
+                    format!("Compression ({})…", fmt.extension()),
+                    None,
+                );
+                Task::perform(ops::compress_entries(paths, fmt), move |res| {
+                    Message::JobFinished(id, res.map(|_| "Archive créée".to_owned()))
                 })
             }
 

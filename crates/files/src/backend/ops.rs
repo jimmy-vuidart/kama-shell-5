@@ -75,6 +75,8 @@ pub struct TransferProgress {
     pub done_files: usize,
     /// Name of the file being copied.
     pub current: String,
+    /// Set by the user to stop the transfer at the next block.
+    pub cancelled: bool,
 }
 
 impl TransferProgress {
@@ -88,6 +90,13 @@ impl TransferProgress {
 }
 
 pub type ProgressHandle = Arc<Mutex<TransferProgress>>;
+
+/// Message of a transfer stopped by the user.
+pub const CANCELLED: &str = "Opération annulée";
+
+fn is_cancelled(progress: &ProgressHandle) -> bool {
+    progress.lock().map(|p| p.cancelled).unwrap_or(false)
+}
 
 fn with_progress(progress: &ProgressHandle, f: impl FnOnce(&mut TransferProgress)) {
     if let Ok(mut p) = progress.lock() {
@@ -130,6 +139,9 @@ pub async fn transfer_entries(
         });
         let mut done = 0usize;
         for (src, (files, bytes)) in sources.into_iter().zip(sizes) {
+            if is_cancelled(&progress) {
+                return Err(CANCELLED.to_owned());
+            }
             let Some(name) = src.file_name() else {
                 continue;
             };
@@ -269,6 +281,14 @@ fn copy_file(
         }
         writer.write_all(&buf[..n])?;
         with_progress(progress, |p| p.done_bytes += n as u64);
+        if is_cancelled(progress) {
+            drop(writer);
+            let _ = std::fs::remove_file(dst);
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                CANCELLED,
+            ));
+        }
     }
     writer.set_permissions(perms)?;
     Ok(())

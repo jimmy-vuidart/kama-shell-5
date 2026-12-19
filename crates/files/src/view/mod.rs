@@ -4,17 +4,17 @@
 
 mod content;
 pub mod drop_zone;
+mod jobs;
 mod overlays;
 mod picker_bar;
 mod sidebar;
 mod toolbar;
 
 use coquille_ui::style::{self, Palette};
-use iced::widget::{column, container, progress_bar, row, space, stack, text};
+use iced::widget::{column, container, row, space, stack, text};
 use iced::{Alignment, Color, Element, Length, Padding};
 
 use crate::app::{App, Message};
-use crate::backend::ops;
 use crate::model::entry::format_bytes;
 
 /// Widget id of the search field, focused when the search bar opens.
@@ -126,53 +126,6 @@ fn main_column<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
         .into()
 }
 
-/// Running copy or move: action, file in progress, bar and percentage.
-fn transfer_progress<'a>(
-    busy: &str,
-    p: &ops::TransferProgress,
-    palette: Palette,
-) -> Element<'a, Message> {
-    // « Copie » or « Déplacement », from the busy label.
-    let action = busy.split_whitespace().next().unwrap_or(busy);
-    let mut label = action.to_owned();
-    if p.total_files > 1 {
-        let n = (p.done_files + 1).min(p.total_files);
-        label.push_str(&format!(" {n}/{}", p.total_files));
-    }
-    if p.current.is_empty() {
-        label.push('…');
-    } else {
-        label.push_str(&format!(" · {}", p.current));
-    }
-    let fraction = p.fraction();
-    let bar = progress_bar(0.0..=1.0, fraction)
-        .length(140)
-        .girth(6)
-        .style(move |_| progress_bar::Style {
-            background: palette.rim.into(),
-            bar: palette.accent.into(),
-            border: iced::Border::default().rounded(3),
-        });
-    let content = row![
-        text(label)
-            .size(11.5)
-            .color(palette.text)
-            .wrapping(text::Wrapping::None)
-            .width(Length::Fixed(260.0)),
-        bar,
-        text(format!("{:.0} %", fraction * 100.0))
-            .size(11.5)
-            .color(palette.muted)
-            .width(Length::Fixed(34.0)),
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center);
-    container(content)
-        .padding(Padding::from([2.0, 10.0]))
-        .style(move |_| style::outlined(palette.card, palette.rim, 99.0))
-        .into()
-}
-
 fn status_bar<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
     let total = app.visible_entries_count();
     let sel = app.tabs.active().selected.len();
@@ -185,13 +138,7 @@ fn status_bar<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
     }
 
     let mut right = row![].spacing(12).align_y(Alignment::Center);
-    let progress = app
-        .transfer
-        .as_ref()
-        .and_then(|t| t.lock().ok().map(|p| p.clone()));
-    if let (Some(busy), Some(p)) = (&app.busy_task, progress) {
-        right = right.push(transfer_progress(busy, &p, palette));
-    } else if let Some(busy) = &app.busy_task {
+    if let Some(busy) = &app.busy_task {
         let pill = container(text(busy).size(11.5).color(palette.text))
             .padding(Padding::from([2.0, 10.0]))
             .style(move |_| style::outlined(palette.card, palette.rim, 99.0));

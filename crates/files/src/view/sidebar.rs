@@ -146,7 +146,10 @@ pub fn view<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
         .width(Length::Fill)
         .height(Length::Fill);
 
-    let body = column![header, scroll];
+    let mut body = column![header, scroll];
+    if !app.jobs.is_empty() {
+        body = body.push(super::jobs::panel(app, palette));
+    }
 
     container(body)
         .width(SIDEBAR_WIDTH)

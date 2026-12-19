@@ -198,7 +198,7 @@ impl App {
 
     /// Drops `paths` on `target`: into a folder (moved or copied), into
     /// the Trash, or among the bookmarks.
-    /// Runs a copy or move whose progress the status bar follows.
+    /// Runs a copy or move listed, with its progress, in the sidebar operations.
     pub(super) fn start_transfer(
         &mut self,
         paths: Vec<PathBuf>,
@@ -208,14 +208,28 @@ impl App {
         completion: Option<dnd::DropCompletion>,
     ) -> Task<Message> {
         let progress = ops::ProgressHandle::default();
-        self.transfer = Some(progress.clone());
+        let label = DropTarget::Directory(dest.clone()).label();
+        let count = paths.len();
+        let s = if count > 1 { "s" } else { "" };
+        let (kind, title) = if is_move {
+            (
+                JobKind::Move,
+                format!("Déplacement de {count} élément{s} vers {label}"),
+            )
+        } else {
+            (
+                JobKind::Copy,
+                format!("Copie de {count} élément{s} vers {label}"),
+            )
+        };
+        let id = self.jobs.start(kind, title, Some(progress.clone()));
         Task::perform(
             ops::transfer_entries(paths, dest, is_move, progress),
             move |r| {
                 if let Some(completion) = completion {
                     completion.finish(r.is_ok());
                 }
-                Message::OpFinished(done, r.map(|_| ()))
+                Message::JobFinished(id, r.map(|_| done))
             },
         )
     }
@@ -242,11 +256,6 @@ impl App {
                 }
                 let count = paths.len();
                 let label = DropTarget::Directory(dest.clone()).label();
-                self.busy_task = Some(if is_move {
-                    format!("Déplacement de {count} élément(s) vers {label}…")
-                } else {
-                    format!("Copie de {count} élément(s) vers {label}…")
-                });
                 let done = if is_move {
                     format!("{count} élément(s) déplacé(s) dans {label}")
                 } else {
@@ -256,14 +265,18 @@ impl App {
             }
             DropTarget::Trash => {
                 let count = paths.len();
-                self.busy_task = Some("Déplacement vers la corbeille…".to_owned());
+                let id = self.jobs.start(
+                    JobKind::Trash,
+                    format!("Mise à la corbeille de {count} élément(s)"),
+                    None,
+                );
                 Task::perform(ops::trash_entries(paths), move |r| {
                     if let Some(completion) = completion {
                         completion.finish(r.is_ok());
                     }
-                    Message::OpFinished(
-                        format!("{count} élément(s) mis à la corbeille"),
-                        r.map(|_| ()),
+                    Message::JobFinished(
+                        id,
+                        r.map(|_| format!("{count} élément(s) mis à la corbeille")),
                     )
                 })
             }

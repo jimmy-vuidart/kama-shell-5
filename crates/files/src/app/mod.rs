@@ -7,11 +7,13 @@ mod dialogs;
 mod drag;
 mod entries;
 mod events;
+pub mod jobs;
 mod keys;
 mod listing;
 mod navigation;
 
 pub use drag::{DragState, DropTarget};
+use jobs::JobKind;
 use listing::GroupsCacheKey;
 
 use std::cell::RefCell;
@@ -200,6 +202,11 @@ pub enum Message {
     Paste,
     ClipboardReadForPaste(u64, PathBuf, Option<FileClipboard>),
     OpFinished(String, Result<(), String>),
+    /// A job of the sidebar operations list ended: success or error message.
+    JobFinished(u64, Result<String, String>),
+    CancelJob(u64),
+    DismissJob(u64),
+    ClearFinishedJobs,
     TrashSelected,
     RestoreSelected,
     AskEmptyTrash,
@@ -286,8 +293,8 @@ pub struct App {
     properties_seq: u64,
     paste_seq: u64,
     pub busy_task: Option<String>,
-    /// Progress of the running copy or move, drawn in the status bar.
-    pub transfer: Option<ops::ProgressHandle>,
+    /// File operations listed at the bottom of the sidebar.
+    pub jobs: jobs::Jobs,
     pub toast: Option<(String, Instant)>,
     pub cut_paths: HashSet<PathBuf>,
     pub drag: Option<DragState>,
@@ -395,7 +402,7 @@ impl App {
             properties_seq: 0,
             paste_seq: 0,
             busy_task: None,
-            transfer: None,
+            jobs: jobs::Jobs::default(),
             toast: None,
             cut_paths: HashSet::new(),
             drag: None,
@@ -520,6 +527,10 @@ impl App {
             | Message::Paste
             | Message::ClipboardReadForPaste { .. }
             | Message::OpFinished { .. }
+            | Message::JobFinished { .. }
+            | Message::CancelJob { .. }
+            | Message::DismissJob { .. }
+            | Message::ClearFinishedJobs
             | Message::TrashSelected
             | Message::RestoreSelected
             | Message::AskEmptyTrash
@@ -620,8 +631,8 @@ impl App {
                 subs.push(iced::time::every(Duration::from_secs(30)).map(|_| Message::Tick));
             }
         }
-        if self.transfer.is_some() {
-            // Redraws the progress bar of the running transfer.
+        if self.jobs.running_count() > 0 {
+            // Redraws the progress of the running operations.
             subs.push(iced::time::every(Duration::from_millis(200)).map(|_| Message::Noop));
         }
         if self.toast.is_some() {
