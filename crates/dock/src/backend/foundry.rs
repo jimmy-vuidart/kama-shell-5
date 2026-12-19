@@ -20,7 +20,10 @@ pub const PLATFORM_URL: &str = "https://foundry.vuidart.com";
 pub const API_BASE: &str = "https://foundry.vuidart.com/api/v1";
 
 /// Active statuses fetched for the « Tâches des projets » card.
-const ACTIVE_STATUSES: &str = "waiting_human,in_progress,review,queued,todo,backlog,failed";
+///
+/// Must only hold statuses the API accepts: it rejects the whole request with
+/// HTTP 400 as soon as one value is unknown to it.
+const ACTIVE_STATUSES: &str = "waiting_human,in_progress,review,todo,backlog,failed";
 const TICKETS_LIMIT: usize = 50;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long `GET /projects` display names are reused before asking again.
