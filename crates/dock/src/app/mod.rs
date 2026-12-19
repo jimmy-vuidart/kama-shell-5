@@ -304,6 +304,8 @@ pub enum Message {
     Page(Option<OutputRole>, usize),
     /// Turn the page of the grid forward (`true`) or backward (`false`).
     TurnPage(Option<OutputRole>, bool),
+    /// The wheel or the touchpad scrolled over the grid.
+    ScrollPages(Option<OutputRole>, launcher::Scroll),
     /// Show a page of the « Jeux » or « Agenda » card of the launcher.
     CardPage(crate::ui::cards::CardKind, usize),
     /// Start or bring an application from the grid onto a screen.
@@ -454,6 +456,8 @@ pub struct Dock {
     pub editing_game: Option<(Option<OutputRole>, String, String)>,
     /// Current page of the « Jeux » card.
     pub games_page: usize,
+    /// What the wheel scrolled over the grid of applications.
+    wheel: launcher::Wheel,
     /// Current page of the « Agenda » card.
     pub calendar_page: usize,
     pub popover: Option<Popover>,
@@ -599,6 +603,7 @@ impl Dock {
             widgets,
             editing_game: None,
             games_page: 0,
+            wheel: launcher::Wheel::default(),
             calendar_page: 0,
             popover: None,
             homes: Vec::new(),
@@ -1039,6 +1044,7 @@ impl Dock {
             | Message::Page { .. }
             | Message::CardPage { .. }
             | Message::TurnPage { .. }
+            | Message::ScrollPages { .. }
             | Message::Submit { .. }
             | Message::LaunchApp { .. }
             | Message::AppMenu { .. }

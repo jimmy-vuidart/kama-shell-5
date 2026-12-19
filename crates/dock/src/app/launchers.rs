@@ -44,6 +44,10 @@ impl Dock {
                 }
                 Task::none()
             }
+            Message::ScrollPages(target, scroll) => match self.wheel.turn(scroll) {
+                Some(forward) => self.update(Message::TurnPage(target, forward)),
+                None => Task::none(),
+            },
             Message::Submit(target) => {
                 let Some((screen, query, ..)) = self.grid_of(target) else {
                     return Task::none();

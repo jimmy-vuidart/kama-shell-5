@@ -15,7 +15,8 @@ use iced::{Alignment, Border, Color, Element, Length, Padding, Size, window};
 use super::cards;
 use crate::app::{Dock, Message};
 use crate::model::launcher::{
-    self, APP_ROW_GAP, APP_TILE_HEIGHT, Layout, MAX_APPS_WIDTH, MAX_CONTENT_WIDTH, SEARCH_MAX_WIDTH,
+    self, APP_ROW_GAP, APP_TILE_HEIGHT, Layout, MAX_APPS_WIDTH, MAX_CONTENT_WIDTH,
+    SEARCH_MAX_WIDTH, Scroll,
 };
 use crate::ui::icons::{self, Glyph};
 use crate::ui::style::{self, Palette};
@@ -378,14 +379,20 @@ fn apps_section<'a>(
         }
 
         let area = container(rows).width(Length::Fill).height(grid_height);
+        let scale = dock
+            .snapshot
+            .screens
+            .iter()
+            .find(|shown| shown.role == screen)
+            .map_or(1.0, |shown| shown.scale.get() as f32);
         mouse_area(area)
             .on_scroll(move |delta| {
-                let forward = match delta {
-                    mouse::ScrollDelta::Lines { y, .. } | mouse::ScrollDelta::Pixels { y, .. } => {
-                        y < 0.0
-                    }
+                let scroll = match delta {
+                    mouse::ScrollDelta::Lines { y, .. } => Scroll::Notches(y),
+                    // iced_layershell gives physical pixels.
+                    mouse::ScrollDelta::Pixels { y, .. } => Scroll::Pixels(y / scale),
                 };
-                Message::TurnPage(target, forward)
+                Message::ScrollPages(target, scroll)
             })
             .into()
     };

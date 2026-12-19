@@ -151,6 +151,60 @@ pub fn turn_page(current: usize, count: usize, size: usize, forward: bool) -> us
     }
 }
 
+/// How far a notch of the wheel scrolls, in logical pixels.
+const WHEEL_NOTCH: f32 = 15.0;
+
+/// What a scroll event says, up when positive.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Scroll {
+    /// Whole notches of a wheel.
+    Notches(f32),
+    /// Logical pixels: a touchpad, a fraction of a notch, or the distance
+    /// of notches already told.
+    Pixels(f32),
+}
+
+/// Turns scroll events into pages, one for each notch.
+///
+/// `layershellev` does not group the events of a `wl_pointer.frame`: a
+/// single notch comes as an empty scroll (its source), then the notch, then
+/// the same distance in pixels. Only one of them may turn the page.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Wheel {
+    /// The pixels scrolled since the last page turned.
+    travel: f32,
+    /// The distance of the notch just told is still to come.
+    distance_due: bool,
+}
+
+impl Wheel {
+    /// Whether this event turns the page: forward (`true`) or backward.
+    pub fn turn(&mut self, scroll: Scroll) -> Option<bool> {
+        match scroll {
+            Scroll::Notches(y) if y != 0.0 => {
+                self.travel = 0.0;
+                self.distance_due = true;
+                Some(y < 0.0)
+            }
+            Scroll::Pixels(y) if y != 0.0 => {
+                if std::mem::take(&mut self.distance_due) {
+                    return None;
+                }
+                if self.travel * y < 0.0 {
+                    self.travel = 0.0;
+                }
+                self.travel += y;
+                if self.travel.abs() < WHEEL_NOTCH {
+                    return None;
+                }
+                self.travel %= WHEEL_NOTCH;
+                Some(y < 0.0)
+            }
+            _ => None,
+        }
+    }
+}
+
 /// The line under the title of the grid: "47 · de A à Z · page 1 sur 3".
 pub fn summary(count: usize, page: usize, size: usize) -> String {
     let pages = page_count(count, size);
@@ -301,6 +355,28 @@ mod tests {
         assert_eq!(turn_page(1, 47, PAGE, false), 0);
         assert_eq!(turn_page(0, 47, PAGE, false), 0);
         assert_eq!(turn_page(9, 47, PAGE, false), 1);
+    }
+
+    #[test]
+    fn a_notch_told_in_several_events_turns_one_page() {
+        let mut wheel = Wheel::default();
+        for (y, forward) in [(-1.0, true), (-1.0, true), (1.0, false)] {
+            assert_eq!(wheel.turn(Scroll::Pixels(-0.0)), None);
+            assert_eq!(wheel.turn(Scroll::Notches(y)), Some(forward));
+            assert_eq!(wheel.turn(Scroll::Pixels(y * 15.0)), None);
+        }
+    }
+
+    #[test]
+    fn small_scrolls_add_up_to_a_notch() {
+        let mut wheel = Wheel::default();
+        let mut turn = |y| wheel.turn(Scroll::Pixels(y));
+        assert_eq!(turn(-7.5), None);
+        assert_eq!(turn(-7.5), Some(true));
+        assert_eq!(turn(-10.0), None);
+        // Turning back starts over.
+        assert_eq!(turn(10.0), None);
+        assert_eq!(turn(5.0), Some(false));
     }
 
     #[test]
