@@ -834,16 +834,7 @@ pub fn mixer_panel<'a>(dock: &'a Dock, palette: Palette) -> Element<'a, Message>
     );
 
     let top = column![mixer_header(dock, palette), general].spacing(10);
-    let mut lines = column![top, mixer_lines(dock, palette)].spacing(10);
-
-    let note = row![
-        icons::glyph(Glyph::Clock, 14.0, palette.muted),
-        text("Chaque appli retrouve son volume à la prochaine ouverture. Molette sur une ligne pour régler.")
-            .size(11)
-            .color(palette.muted)
-    ]
-    .spacing(10);
-    lines = lines.push(rule(palette)).push(note);
+    let lines = column![top, mixer_lines(dock, palette)].spacing(10);
 
     shine::panel(
         container(lines)
