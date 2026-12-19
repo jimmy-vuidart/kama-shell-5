@@ -197,17 +197,25 @@ fn status_bar<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
             .style(move |_| style::outlined(palette.card, palette.rim, 99.0));
         right = right.push(pill);
     }
-    let usage = match (app.disk_usage, app.disk_usage_pending) {
-        (Some(bytes), _) => Some(format_bytes(bytes)),
-        (None, true) => Some(spinner_frame().to_string()),
-        (None, false) => None,
-    };
-    if let Some(value) = usage {
-        right = right.push(
-            text(format!("Espace utilisé par ce dossier : {value}"))
+    let usage_label = |value: Element<'static, Message>| {
+        row![
+            text("Espace utilisé par ce dossier :")
                 .size(11.5)
                 .color(palette.muted),
-        );
+            value,
+        ]
+        .spacing(4)
+        .align_y(Alignment::Center)
+    };
+    if let Some(bytes) = app.disk_usage {
+        right = right.push(usage_label(
+            text(format_bytes(bytes))
+                .size(11.5)
+                .color(palette.muted)
+                .into(),
+        ));
+    } else if app.disk_usage_pending {
+        right = right.push(usage_label(loader(palette.muted)));
     }
     if let Some(bytes) = app.free_space {
         right = right.push(
@@ -232,17 +240,27 @@ fn status_bar<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
         .into()
 }
 
-/// Current frame of a text spinner, advanced by wall-clock time.
-fn spinner_frame() -> &'static str {
-    // Fixed-width frames so the label does not jitter; glyphs present in any UI font.
-    const FRAMES: [&str; 4] = [
-        "·\u{2007}\u{2007}",
-        "··\u{2007}",
-        "···",
-        "\u{2007}\u{2007}\u{2007}",
-    ];
+/// Fixed-size loader: three dots whose opacity pulses in turn.
+fn loader(color: Color) -> Element<'static, Message> {
     let ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
-    FRAMES[(ms / 300 % FRAMES.len() as u128) as usize]
+    let active = (ms / 300 % 3) as usize;
+    let dots = (0..3).map(|i| {
+        let alpha = if i == active { 1.0 } else { 0.35 };
+        let c = Color {
+            a: color.a * alpha,
+            ..color
+        };
+        container(space())
+            .width(5)
+            .height(5)
+            .style(move |_| container::Style {
+                background: Some(c.into()),
+                border: iced::Border::default().rounded(99.0),
+                ..container::Style::default()
+            })
+            .into()
+    });
+    row(dots).spacing(4).align_y(Alignment::Center).into()
 }
