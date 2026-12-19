@@ -34,12 +34,13 @@ pub enum Page {
     Mouse,
     Shortcuts,
     DefaultApps,
+    Startup,
     ExternalServices,
     System,
 }
 
 impl Page {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Appearance,
         Self::Wallpaper,
         Self::Screens,
@@ -48,6 +49,7 @@ impl Page {
         Self::Mouse,
         Self::Shortcuts,
         Self::DefaultApps,
+        Self::Startup,
         Self::ExternalServices,
         Self::System,
     ];
@@ -62,9 +64,16 @@ impl Page {
             Self::Mouse => "Souris et pavé",
             Self::Shortcuts => "Raccourcis clavier",
             Self::DefaultApps => "Applications par défaut",
+            Self::Startup => "Démarrage",
             Self::ExternalServices => "Services externes",
             Self::System => "Système",
         }
+    }
+
+    /// Whether the page has something to show on this system.
+    pub fn available(self) -> bool {
+        // Autostart entries and systemd units.
+        self != Self::Startup || cfg!(target_os = "linux")
     }
 
     /// What the page is about, under its name.
@@ -87,6 +96,7 @@ impl Page {
             Self::DefaultApps => {
                 "Les applications ouvertes automatiquement pour les dossiers, liens et fichiers."
             }
+            Self::Startup => "Les applications et services lancés d'eux-mêmes, en lecture seule.",
             Self::ExternalServices => {
                 "Les clés d'accès aux services externes utilisés par le bureau."
             }

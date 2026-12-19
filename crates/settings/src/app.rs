@@ -18,6 +18,7 @@ use tracing::{info, warn};
 use crate::defaults::{DefaultApps, DefaultCategory};
 use crate::login::{self, LoginScreen};
 use crate::model::{self, Choice, Layouts, Page};
+use crate::startup::Startup;
 use crate::view;
 
 impl App {
@@ -67,6 +68,20 @@ fn load_default_apps() -> Task<Message> {
                 })
         },
         Message::DefaultAppsLoaded,
+    )
+}
+
+/// Reads what starts by itself (files and `systemctl`) off the UI thread.
+fn load_startup() -> Task<Message> {
+    Task::perform(
+        tokio::task::spawn_blocking(Startup::load),
+        |result| match result {
+            Ok(startup) => Message::StartupLoaded(Box::new(startup)),
+            Err(error) => {
+                warn!(%error, "cannot read what starts with the session");
+                Message::StartupLoaded(Box::new(Startup::unreadable(&error.to_string())))
+            }
+        },
     )
 }
 
@@ -123,6 +138,8 @@ pub enum Message {
     DefaultApp(DefaultCategory, Choice),
     /// Default applications loaded off the UI thread at startup.
     DefaultAppsLoaded(DefaultApps),
+    /// What starts by itself, read off the UI thread.
+    StartupLoaded(Box<Startup>),
     /// Audio settings.
     AudioVisibility(String, bool),
     AudioNickChanged(String, String),
@@ -190,6 +207,8 @@ pub struct App {
     pub terminals: Vec<&'static str>,
     /// Default applications per MIME category (`~/.config/mimeapps.list`).
     pub default_apps: DefaultApps,
+    /// What starts by itself, once its page has been opened.
+    pub startup: Option<Startup>,
     /// The accent as typed, which may not be a color yet.
     pub accent_text: String,
     /// Where the mouse speed slider stands (-100..=100).
@@ -237,6 +256,11 @@ impl App {
             legacy_tokens.clone()
         };
         let config_path = options.config.clone();
+        let startup = if options.page == Page::Startup {
+            load_startup()
+        } else {
+            Task::none()
+        };
         let app = Self {
             page: options.page,
             accent_text: file.accent.clone().unwrap_or_default(),
@@ -262,6 +286,7 @@ impl App {
             layouts: Layouts::load(),
             terminals: model::installed_terminals(),
             default_apps: DefaultApps::default(),
+            startup: None,
             options,
         };
         (
@@ -269,6 +294,7 @@ impl App {
             Task::batch([
                 load_audio_sinks(),
                 load_default_apps(),
+                startup,
                 load_tokens(config_path, legacy_tokens),
             ]),
         )
@@ -380,14 +406,16 @@ impl App {
         match message {
             Message::Compositor(update) => return self.compositor(update),
             Message::Page(page) => {
-                let reload = page == Page::Audio && self.page != Page::Audio;
+                let opened = page != self.page;
                 if self.page == Page::ExternalServices && page != Page::ExternalServices {
                     self.tasks_token_visible = false;
                     self.foundry_token_visible = false;
                 }
                 self.page = page;
-                if reload {
-                    return load_audio_sinks();
+                match page {
+                    Page::Audio if opened => return load_audio_sinks(),
+                    Page::Startup if opened => return load_startup(),
+                    _ => {}
                 }
             }
             Message::Change(change) => self.change(change),
@@ -486,6 +514,7 @@ impl App {
             Message::DefaultAppsLoaded(defaults) => {
                 self.default_apps = defaults;
             }
+            Message::StartupLoaded(startup) => self.startup = Some(*startup),
             Message::AudioSinksLoaded(sinks) => {
                 self.pactl_sinks = sinks;
                 let file = self.file.clone();

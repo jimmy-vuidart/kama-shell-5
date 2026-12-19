@@ -6,6 +6,7 @@ mod app;
 mod defaults;
 mod login;
 mod model;
+mod startup;
 mod view;
 
 use std::path::PathBuf;

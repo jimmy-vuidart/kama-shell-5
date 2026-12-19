@@ -7,6 +7,7 @@ mod audio;
 mod controls;
 mod input;
 mod screens;
+mod startup;
 mod system;
 
 use appearance::{appearance, external_services, wallpaper};
@@ -14,6 +15,7 @@ use audio::audio;
 use controls::{card, picker, section, segmented, setting, switch, words};
 use input::{game, mouse, shortcuts};
 use screens::screens;
+use startup::startup;
 use system::{default_apps, system};
 
 use coquille_config::UiFont;
@@ -67,7 +69,7 @@ fn sidebar<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
         .font(style::semibold())
         .color(palette.text);
     let mut pages: Column<'_, Message> = column![].spacing(4);
-    for page in Page::ALL {
+    for page in Page::ALL.into_iter().filter(|page| page.available()) {
         pages = pages.push(page_button(page, page == app.page, palette));
     }
     let note = if app.connected() {
@@ -102,6 +104,7 @@ fn page_button<'a>(page: Page, current: bool, palette: Palette) -> Element<'a, M
         Page::Mouse => Glyph::Mouse,
         Page::Shortcuts => Glyph::Keyboard,
         Page::DefaultApps => Glyph::Launcher,
+        Page::Startup => Glyph::Power,
         Page::ExternalServices => Glyph::Network,
         Page::System => Glyph::Sliders,
     };
@@ -174,6 +177,7 @@ fn page<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
         Page::Mouse => mouse(app, palette),
         Page::Shortcuts => shortcuts(palette),
         Page::DefaultApps => default_apps(app, palette),
+        Page::Startup => startup(app, palette),
         Page::ExternalServices => external_services(app, palette),
         Page::System => system(app, palette),
     };
