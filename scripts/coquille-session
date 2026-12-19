@@ -24,6 +24,12 @@ if [ "$1" = --activate-keyring ]; then
     fi
     exec /usr/bin/gnome-keyring-daemon --start --foreground --components=secrets
 fi
+# The same for the other names D-Bus starts the keyring of GNOME for: refused
+# while the session lasts.
+if [ "$1" = --refuse-gnome-keyring ]; then
+    kill -0 "$2" 2>/dev/null && exit 1
+    exec /usr/bin/gnome-keyring-daemon --start --foreground --components=secrets
+fi
 
 # A display manager starts the session as a Wayland one; a login on a virtual
 # terminal does not. Only the former owns the user's session services, which
@@ -79,13 +85,21 @@ if [ -n "$owns_services" ] && [ -x "$here/coquille-keyring" ]; then
 Name=org.freedesktop.secrets
 Exec="$here/coquille-session" --activate-keyring $$
 EOF
+    for name in org.gnome.keyring org.freedesktop.impl.portal.Secret; do
+        cat >"$services/$name.service" <<EOF
+[D-BUS Service]
+Name=$name
+Exec="$here/coquille-session" --refuse-gnome-keyring $$
+EOF
+    done
     bus_call() {
         busctl --user call org.freedesktop.DBus /org/freedesktop/DBus \
             org.freedesktop.DBus "$@" >/dev/null 2>>"$state/keyring.log"
     }
     bus_call ReloadConfig
     systemctl --user stop gnome-keyring-daemon.socket gnome-keyring-daemon.service \
-        'dbus-*org.freedesktop.secrets@*.service' 2>/dev/null
+        'dbus-*org.freedesktop.secrets@*.service' 'dbus-*org.gnome.keyring@*.service' \
+        'dbus-*org.freedesktop.impl.portal.Secret@*.service' 2>/dev/null
     bus_call StartServiceByName su org.freedesktop.secrets 0 &
 fi
 # The polkit agent asks for the password of an administrator when an
