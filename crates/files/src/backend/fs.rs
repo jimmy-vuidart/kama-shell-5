@@ -281,7 +281,7 @@ pub fn recent_dir() -> Option<PathBuf> {
 
 /// Disk usage (allocated blocks) of `dir` and everything below it, like `du -s`:
 /// symlinks are not followed, other filesystems are skipped, hard links count once.
-/// Returns `None` if `cancel` stops matching `seq` (a newer load started).
+/// Returns `None` if `cancel` stops matching `seq` (the result is no longer wanted).
 pub async fn disk_usage(
     dir: PathBuf,
     seq: u64,

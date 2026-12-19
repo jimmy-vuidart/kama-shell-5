@@ -11,7 +11,7 @@ mod sidebar;
 mod toolbar;
 
 use coquille_ui::style::{self, Palette};
-use iced::widget::{column, container, row, space, stack, text};
+use iced::widget::{button, column, container, row, space, stack, text};
 use iced::{Alignment, Color, Element, Length, Padding};
 
 use crate::app::{App, Message};
@@ -163,6 +163,17 @@ fn status_bar<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
         ));
     } else if app.disk_usage_pending {
         right = right.push(usage_label(loader(palette.muted)));
+    } else if app.tabs.active().location.as_dir().is_some() {
+        right = right.push(
+            button(
+                text("Calculer l'espace utilisé")
+                    .size(11.5)
+                    .color(palette.text),
+            )
+            .padding(Padding::from([2.0, 10.0]))
+            .on_press(Message::ComputeDiskUsage)
+            .style(style::tinted(palette.card, palette.hover, 99.0)),
+        );
     }
     if let Some(bytes) = app.free_space {
         right = right.push(

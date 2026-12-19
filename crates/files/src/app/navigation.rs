@@ -1,6 +1,8 @@
 //! Going from folder to folder: tabs, history, the path bar, the sidebar
 //! and its volumes, and loading a folder.
 
+use std::sync::atomic::Ordering;
+
 use super::*;
 
 impl App {
@@ -44,6 +46,7 @@ impl App {
             Message::Refresh => {
                 self.context_menu = None;
                 self.view_menu_open = false;
+                self.reset_disk_usage();
                 let load_dir = self.trigger_load();
                 let load_sb = self.reload_sidebar();
                 Task::batch([load_dir, load_sb])
@@ -242,8 +245,22 @@ impl App {
                 }
                 Task::none()
             }
+            Message::ComputeDiskUsage => {
+                self.reset_disk_usage();
+                let Some(dir) = self.tabs.active().location.as_dir() else {
+                    return Task::none();
+                };
+                let dir = dir.to_path_buf();
+                self.disk_usage_dir = Some(dir.clone());
+                self.disk_usage_pending = true;
+                let seq = self.disk_usage_seq.load(Ordering::Relaxed);
+                Task::perform(
+                    fs::disk_usage(dir, seq, self.disk_usage_seq.clone()),
+                    move |bytes| Message::DiskUsageLoaded(seq, bytes),
+                )
+            }
             Message::DiskUsageLoaded(seq, bytes) => {
-                if seq == self.load_seq {
+                if seq == self.disk_usage_seq.load(Ordering::Relaxed) {
                     self.disk_usage = bytes;
                     self.disk_usage_pending = false;
                 }
@@ -272,6 +289,14 @@ impl App {
         self.paste_seq = self.paste_seq.wrapping_add(1);
     }
 
+    /// Forgets the disk usage and stops the walk computing it, if any.
+    fn reset_disk_usage(&mut self) {
+        self.disk_usage_seq.fetch_add(1, Ordering::Relaxed);
+        self.disk_usage_dir = None;
+        self.disk_usage = None;
+        self.disk_usage_pending = false;
+    }
+
     pub(super) fn trigger_load(&mut self) -> Task<Message> {
         self.load_seq = self.load_seq.wrapping_add(1);
         let seq = self.load_seq;
@@ -286,25 +311,20 @@ impl App {
             Message::DirectoryLoaded(seq, loc, res)
         });
 
-        self.disk_usage_seq
-            .store(seq, std::sync::atomic::Ordering::Relaxed);
-        self.disk_usage = None;
-        self.disk_usage_pending = self.tabs.active().location.as_dir().is_some();
-        let (load_space, load_usage) = if let Some(dir) = self.tabs.active().location.as_dir() {
-            (
-                Task::perform(fs::free_space(dir.to_path_buf()), move |bytes| {
-                    Message::FreeSpaceLoaded(seq, bytes)
-                }),
-                Task::perform(
-                    fs::disk_usage(dir.to_path_buf(), seq, self.disk_usage_seq.clone()),
-                    move |bytes| Message::DiskUsageLoaded(seq, bytes),
-                ),
-            )
+        // Kept when the same directory reloads by itself: a directory written to
+        // constantly would otherwise never let the walk finish.
+        if self.disk_usage_dir.as_deref() != self.tabs.active().location.as_dir() {
+            self.reset_disk_usage();
+        }
+        let load_space = if let Some(dir) = self.tabs.active().location.as_dir() {
+            Task::perform(fs::free_space(dir.to_path_buf()), move |bytes| {
+                Message::FreeSpaceLoaded(seq, bytes)
+            })
         } else {
             self.free_space = None;
-            (Task::none(), Task::none())
+            Task::none()
         };
 
-        Task::batch([load_entries, load_space, load_usage])
+        Task::batch([load_entries, load_space])
     }
 }

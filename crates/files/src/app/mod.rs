@@ -165,6 +165,8 @@ pub enum Message {
     ChildCountsLoaded(u64, Vec<(PathBuf, usize)>),
     ContentScrolled(f32, f32),
     FreeSpaceLoaded(u64, Option<u64>),
+    /// Measures the current directory, only when asked: the walk can be long.
+    ComputeDiskUsage,
     DiskUsageLoaded(u64, Option<u64>),
     ToggleSearch,
     SearchChanged(String),
@@ -269,11 +271,13 @@ pub struct App {
     pub load_error: Option<String>,
     pub load_seq: u64,
     pub free_space: Option<u64>,
-    /// Space taken on disk by the current directory (recursive).
+    /// Directory whose disk usage was asked for.
+    pub disk_usage_dir: Option<PathBuf>,
+    /// Space taken on disk by `disk_usage_dir` (recursive).
     pub disk_usage: Option<u64>,
-    /// A disk-usage walk is running for the current directory.
+    /// A disk-usage walk is running for `disk_usage_dir`.
     pub disk_usage_pending: bool,
-    /// Mirrors `load_seq` so a running disk-usage walk can stop early.
+    /// Number of the current disk-usage request; a walk with another one stops.
     pub disk_usage_seq: std::sync::Arc<std::sync::atomic::AtomicU64>,
 
     // Search
@@ -387,6 +391,7 @@ impl App {
             load_error: None,
             load_seq: 1,
             free_space: None,
+            disk_usage_dir: None,
             disk_usage: None,
             disk_usage_pending: false,
             disk_usage_seq: std::sync::Arc::default(),
@@ -496,6 +501,7 @@ impl App {
             | Message::ChildCountsLoaded { .. }
             | Message::ContentScrolled { .. }
             | Message::FreeSpaceLoaded { .. }
+            | Message::ComputeDiskUsage
             | Message::DiskUsageLoaded { .. }) => self.update_navigation(message),
             message @ (Message::ToggleSearch
             | Message::SearchChanged { .. }
