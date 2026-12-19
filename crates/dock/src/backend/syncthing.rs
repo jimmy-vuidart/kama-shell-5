@@ -507,9 +507,14 @@ fn fetch_initial(agent: &ureq::Agent, base_url: &str, api_key: &str) -> Option<T
         });
     }
 
+    // Event ids are **per subscription**, not global: `/rest/events` without the
+    // `events=` filter is a different subscription with a different — much larger —
+    // counter. Seeding `since` from it would silently discard every filtered event
+    // (the dock then stayed stuck on its startup snapshot), so ask the very same
+    // filter used by `poll_events` for its latest id.
     let last_event_id = get_json(
         agent,
-        &format!("{base_url}/rest/events?limit=1&timeout=0"),
+        &format!("{base_url}/rest/events?events={EVENT_FILTER}&limit=1&timeout=0"),
         api_key,
     )
     .and_then(|json| serde_json::from_str::<Vec<ApiEvent>>(&json).ok())
