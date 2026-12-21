@@ -12,6 +12,7 @@
 
 mod connectors;
 mod devices;
+mod edid;
 mod render;
 mod session;
 mod setup;
@@ -61,7 +62,6 @@ use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::compositor::{TraversalAction, with_surface_tree_downward};
 use smithay::wayland::dmabuf::{DmabufFeedback, DmabufFeedbackBuilder, SurfaceDmabufFeedbackState};
 use smithay::wayland::drm_syncobj::{DrmSyncobjState, supports_syncobj_eventfd};
-use smithay_drm_extras::display_info;
 use smithay_drm_extras::drm_scanner::{DrmScanEvent, DrmScanner};
 use tracing::{debug, error, info, warn};
 

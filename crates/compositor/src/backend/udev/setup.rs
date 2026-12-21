@@ -418,7 +418,7 @@ pub(super) fn light(
 ) -> anyhow::Result<(Screen, Output)> {
     let device = manager.device();
     let connector = &found.connector;
-    let edid = display_info::for_connector(device, connector.handle());
+    let edid = super::edid::for_connector(device, connector.handle());
     let describe = |text: Option<String>| text.unwrap_or_else(|| "Unknown".into());
     let (width_mm, height_mm) = connector.size().unwrap_or((0, 0));
     let output = Output::new(
@@ -426,9 +426,9 @@ pub(super) fn light(
         PhysicalProperties {
             size: (width_mm as i32, height_mm as i32).into(),
             subpixel: connector.subpixel().into(),
-            make: describe(edid.as_ref().and_then(|edid| edid.make())),
-            model: describe(edid.as_ref().and_then(|edid| edid.model())),
-            serial_number: describe(edid.as_ref().and_then(|edid| edid.serial())),
+            make: describe(edid.as_ref().and_then(|edid| edid.make.clone())),
+            model: describe(edid.as_ref().and_then(|edid| edid.model.clone())),
+            serial_number: describe(edid.as_ref().and_then(|edid| edid.serial.clone())),
         },
     );
     let mode = OutputMode::from(found.mode);

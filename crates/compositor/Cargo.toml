@@ -49,6 +49,7 @@ features = [
 [dependencies.smithay-drm-extras]
 git = "https://github.com/Smithay/smithay.git"
 rev = "19c16d3e34172fcc8fb3d293bcae563b0a19ea70"
+default-features = false
 
 [lints]
 workspace = true
