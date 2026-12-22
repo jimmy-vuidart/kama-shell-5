@@ -61,6 +61,7 @@ impl Dock {
                 Task::none()
             }
             Message::Window(_, _) => Task::none(),
+            Message::SurfacePressed(id, captured) => self.surface_pressed(id, captured),
             Message::Closed(id) => {
                 surfaces::on_surface_closed(id);
                 self.closing_popups.retain(|(closing, _)| *closing != id);
@@ -313,8 +314,9 @@ impl Dock {
                 Task::none()
             }
             compositor::Update::Event(Event::ToggleLauncher { screen }) => {
-                self.toggle_launcher(screen)
+                self.toggle_launcher(screen, false)
             }
+            compositor::Update::Event(Event::DismissPanels) => self.dismiss_overlays(),
             compositor::Update::Event(Event::ConfigChanged) => self.reload_config(),
             compositor::Update::Event(Event::Brightness { up }) => {
                 let Some(level) = self.brightness else {
@@ -482,5 +484,51 @@ impl Dock {
             Named::PageUp => self.update(Message::TurnPage(None, false)),
             _ => Task::none(),
         }
+    }
+
+    /// Closes any open popover (`coquille-controls`) and overlay launcher
+    /// (`coquille-launcher`).
+    pub(super) fn dismiss_overlays(&mut self) -> Task<Message> {
+        let close_pop = self.close_popover();
+        close_pop.chain(self.update(Message::CloseLauncher))
+    }
+
+    /// Handles a mouse press on one of the dock's own surfaces (`captured` is
+    /// `true` when a widget inside that surface already handled the press).
+    pub(super) fn surface_pressed(&mut self, id: window::Id, captured: bool) -> Task<Message> {
+        if self.menu.as_ref().is_some_and(|(menu, ..)| *menu == id)
+            || self
+                .tray_menu
+                .as_ref()
+                .is_some_and(|(menu, ..)| *menu == id)
+        {
+            return Task::none();
+        }
+        if self.popover.as_ref().is_some_and(|p| p.id == id)
+            || self.launcher.as_ref().is_some_and(|l| l.id == id)
+        {
+            return if captured {
+                Task::none()
+            } else {
+                self.close_menu().chain(self.close_tray_menu())
+            };
+        }
+        if self.homes.iter().any(|home| home.id == id) {
+            let overlays = self.dismiss_overlays();
+            return if captured {
+                overlays
+            } else {
+                overlays
+                    .chain(self.close_menu())
+                    .chain(self.close_tray_menu())
+            };
+        }
+        if self.bar(id).is_some() && !captured {
+            return self
+                .dismiss_overlays()
+                .chain(self.close_menu())
+                .chain(self.close_tray_menu());
+        }
+        Task::none()
     }
 }

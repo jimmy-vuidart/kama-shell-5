@@ -136,16 +136,6 @@ impl Dock {
         }
     }
 
-    /// Closes the launcher when it covers bar `id`: what was clicked on the
-    /// bar it shows is what the user went for.
-    pub(super) fn leave_launcher_of(&mut self, id: window::Id) -> Task<Message> {
-        if self.covered(id) {
-            self.update(Message::CloseLauncher)
-        } else {
-            Task::none()
-        }
-    }
-
     /// The launcher of `screen` is gone without the pointer leaving the bar
     /// beside it: that bar shows no icon under the pointer any more.
     pub(super) fn forget_launcher_pointer(&mut self, screen: OutputRole) {
@@ -275,15 +265,8 @@ impl Dock {
         page.min(pages - 1)
     }
 
-    /// Opens the launcher, or closes it. It opens over the window of the
-    /// screen asked for when no game holds it, else on the first screen
-    /// with a bar no game holds. On a screen without window, the launcher
-    /// always there takes the keyboard instead.
-    pub(super) fn toggle_launcher(&mut self, asked: Option<OutputRole>) -> Task<Message> {
-        if self.launcher.is_some() {
-            return self.update(Message::CloseLauncher);
-        }
-        let close_popover = self.close_popover();
+    /// Resolves which screen the launcher should open on for `asked`.
+    fn resolve_launcher_screen(&self, asked: Option<OutputRole>) -> Option<OutputRole> {
         let held = |role| self.screen(role).is_some_and(|screen| screen.anchored);
         let docks: Vec<(OutputRole, bool)> = self
             .bars
@@ -291,17 +274,20 @@ impl Dock {
             .map(|bar| (bar.screen, held(bar.screen)))
             .collect();
         let every_screen = self.every_screen_held();
-        let screen = asked
+        asked
             .filter(|role| !held(*role) || every_screen)
             .or_else(|| bar::launcher_screen(&docks, asked, every_screen))
-            .or_else(|| self.snapshot.screens.first().map(|s| s.role));
-        let Some(screen) = screen else {
-            return close_popover;
-        };
-        if !launcher::screen_has_visible_window(&self.snapshot.windows, screen) && !held(screen) {
+            .or_else(|| self.snapshot.screens.first().map(|s| s.role))
+    }
+
+    /// Opens the launcher on `screen`, or focuses its permanent home launcher
+    /// when no window covers `screen`.
+    fn open_launcher_on(&mut self, screen: OutputRole) -> Task<Message> {
+        let held = self.screen(screen).is_some_and(|s| s.anchored);
+        if !launcher::screen_has_visible_window(&self.snapshot.windows, screen) && !held {
             let focus = operation::focus(ui::launcher::search_id(Some(screen)));
             let refresh = self.fetch_widgets_if_due(Duration::from_secs(10));
-            return Task::batch([close_popover, focus, refresh]);
+            return Task::batch([focus, refresh]);
         }
         let (id, task) = surfaces::open_surface(
             SurfaceSpec {
@@ -321,11 +307,41 @@ impl Dock {
         // The control center shows the notices: no toast over it.
         let toasts = self.sync_toasts();
         let refresh = self.fetch_widgets_if_due(Duration::from_secs(10));
-        close_popover
-            .chain(self.close_menu())
-            .chain(task)
-            .chain(toasts)
-            .chain(refresh)
+        self.close_menu().chain(task).chain(toasts).chain(refresh)
+    }
+
+    /// Opens the launcher, or closes it. It opens over the window of the
+    /// screen asked for when no game holds it, else on the first screen
+    /// with a bar no game holds. On a screen without window, the launcher
+    /// always there takes the keyboard instead.
+    ///
+    /// When `switch_screen` is `true` (clicked the launcher button of another
+    /// screen's bar), an open launcher on a different screen closes and opens
+    /// on the requested screen; when `false` (`Super` key), any open launcher
+    /// simply closes.
+    pub(super) fn toggle_launcher(
+        &mut self,
+        asked: Option<OutputRole>,
+        switch_screen: bool,
+    ) -> Task<Message> {
+        let close_popover = self.close_popover();
+        if let Some(prev_screen) = self.launcher.as_ref().map(|open| open.screen) {
+            let close = self.update(Message::CloseLauncher);
+            let target = switch_screen
+                .then(|| self.resolve_launcher_screen(asked))
+                .flatten()
+                .filter(|screen| *screen != prev_screen);
+            return match target {
+                Some(screen) => close_popover
+                    .chain(close)
+                    .chain(self.open_launcher_on(screen)),
+                None => close_popover.chain(close),
+            };
+        }
+        let Some(screen) = self.resolve_launcher_screen(asked) else {
+            return close_popover;
+        };
+        close_popover.chain(self.open_launcher_on(screen))
     }
 
     /// The size of the screen of the launcher: what its surface says, and

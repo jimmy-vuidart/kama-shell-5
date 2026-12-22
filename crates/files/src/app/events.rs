@@ -24,8 +24,12 @@ impl App {
                         self.snapshot = Some(snap);
                     }
                     compositor::Update::Event(Event::ConfigChanged) => self.reload_settings(),
-                    compositor::Update::Event(Event::Brightness { .. } | Event::Media { .. })
-                    | compositor::Update::Event(Event::ToggleLauncher { .. }) => {}
+                    compositor::Update::Event(
+                        Event::Brightness { .. }
+                        | Event::Media { .. }
+                        | Event::ToggleLauncher { .. }
+                        | Event::DismissPanels,
+                    ) => {}
                 }
                 Task::none()
             }

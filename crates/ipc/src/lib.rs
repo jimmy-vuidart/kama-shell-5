@@ -117,6 +117,9 @@ pub enum Event {
     /// A multimedia key was pressed: the dock, which holds the sound and
     /// talks to the players, acts on it.
     Media { key: MediaKey },
+    /// The user clicked outside the dock's overlay panels (on another screen
+    /// or on a window): the dock closes any open popover or overlay launcher.
+    DismissPanels,
 }
 
 /// A multimedia key of a keyboard.
@@ -433,6 +436,8 @@ mod tests {
         assert_eq!(decode::<Event>(&encode(&toggle)).unwrap(), toggle);
         let changed = Event::ConfigChanged;
         assert_eq!(decode::<Event>(&encode(&changed)).unwrap(), changed);
+        let dismiss = Event::DismissPanels;
+        assert_eq!(decode::<Event>(&encode(&dismiss)).unwrap(), dismiss);
         // An older compositor does not say where the pointer is.
         assert_eq!(
             decode::<Event>(r#"{"event":"toggle_launcher"}"#).unwrap(),

@@ -54,8 +54,8 @@ mesures (`ui/sidebar.rs`, `model/launcher.rs`).
   calque du bas) : fermer ou réduire la dernière fenêtre d'un écran le
   montre. Ailleurs, `Super` ou le bouton de la barre l'ouvre **par-dessus la
   fenêtre**, sur du verre flouté (`coquille-launcher`, calque du dessus,
-  clavier exclusif ; `Échap` le ferme). Il ne s'ouvre jamais sur l'écran
-  d'un jeu, sauf si des jeux tiennent tous les écrans.
+  clavier exclusif ; `Échap` ou un clic sur un autre écran le ferme). Il ne
+  s'ouvre jamais sur l'écran d'un jeu, sauf si des jeux tiennent tous les écrans.
 - **Recherche** au centre, en haut (insensible à la casse et aux accents :
   nom, nom générique, mots-clés, identifiant ; Entrée lance le premier).
 - **Quatre cartes** de verre liquide, sur deux colonnes quand l'écran est
@@ -73,7 +73,7 @@ mesures (`ui/sidebar.rs`, `model/launcher.rs`).
 ## Popovers
 
 À côté de la barre, sur tout l'écran derrière un voile (`coquille-controls`,
-clavier exclusif) ; un clic à côté ou `Échap` les ferme.
+clavier exclusif) ; un clic à côté, sur un autre écran ou `Échap` les ferme.
 
 - **Notifications** : une carte par notification encore ouverte, la plus
   récente en haut (icône, résumé, application et ancienneté, deux lignes du

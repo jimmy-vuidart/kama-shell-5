@@ -572,6 +572,12 @@ impl State {
         self.ipc_broadcast(&Event::Media { key });
     }
 
+    /// The user clicked outside the dock's overlays (for example on another
+    /// screen): tells the dock to close its open popover or overlay launcher.
+    pub fn dismiss_dock_panels(&mut self) {
+        self.ipc_broadcast(&Event::DismissPanels);
+    }
+
     /// Tells the programs of the shell that read the configuration file to
     /// read it again.
     pub fn config_changed(&mut self) {

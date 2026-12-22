@@ -542,6 +542,7 @@ impl State {
             return;
         }
         let serial = SERIAL_COUNTER.next_serial();
+        let was_grabbed = pointer.is_grabbed();
         let mut for_clients = true;
         let mut ended_screen_drag = false;
         self.keys.mod_tap.disturb();
@@ -553,8 +554,15 @@ impl State {
 
         match state {
             // During a grab (a popup menu, a drag) clicks belong to the grab.
-            ButtonState::Pressed if !pointer.is_grabbed() => {
+            ButtonState::Pressed if !was_grabbed => {
                 let hit = self.hit_test(location);
+                let hit_ns = hit.panel.as_ref().map(|panel| panel.namespace());
+                if crate::panels::click_dismisses_dock_panels(
+                    self.has_dismissible_dock_panel(),
+                    hit_ns,
+                ) {
+                    self.dismiss_dock_panels();
+                }
                 if let Some(window) = hit.window {
                     self.focus_window(window);
                 }
@@ -622,6 +630,24 @@ impl State {
                 },
             );
             pointer.frame(self);
+        }
+        // If a popup grab just ended because the user clicked outside the
+        // popup (for example on another screen while the launcher was also
+        // open), close the dock's overlay too and focus what was clicked.
+        if state == ButtonState::Pressed && was_grabbed && !pointer.is_grabbed() {
+            let hit = self.hit_test(location);
+            let hit_ns = hit.panel.as_ref().map(|panel| panel.namespace());
+            if crate::panels::click_dismisses_dock_panels(self.has_dismissible_dock_panel(), hit_ns)
+            {
+                self.dismiss_dock_panels();
+                if let Some(window) = hit.window {
+                    self.focus_window(window);
+                }
+                if hit.panel.is_some() || hit.window.is_some() {
+                    self.panel_focus = hit.panel.clone();
+                    self.sync_keyboard_focus();
+                }
+            }
         }
         if state == ButtonState::Pressed {
             self.refresh_constraint();

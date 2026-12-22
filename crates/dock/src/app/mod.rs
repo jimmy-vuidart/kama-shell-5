@@ -231,6 +231,9 @@ pub enum Message {
     Installed(u64, Catalog, Vec<Game>),
     Window(window::Id, window::Event),
     Closed(window::Id),
+    /// A mouse button was pressed on one of the dock's surfaces (`true` when
+    /// already handled by a widget inside it).
+    SurfacePressed(window::Id, bool),
     /// What happens on a bar says which bar.
     EntryHover(window::Id, Option<usize>),
     EntryPress(window::Id, usize),
@@ -1006,7 +1009,8 @@ impl Dock {
             | Message::Installed { .. }
             | Message::IconsLoaded { .. }
             | Message::Window { .. }
-            | Message::Closed { .. }) => self.handle_lifecycle(message),
+            | Message::Closed { .. }
+            | Message::SurfacePressed { .. }) => self.handle_lifecycle(message),
             message @ (Message::EntryHover { .. }
             | Message::EntryPress { .. }
             | Message::EntryRelease { .. }
@@ -1074,9 +1078,36 @@ impl Dock {
             Message::CloseLauncher => match self.launcher.take() {
                 Some(open) => {
                     self.forget_launcher_pointer(open.screen);
-                    // Its menus go with it.
-                    let menus = self.close_menu().chain(self.close_tray_menu());
-                    menus
+                    if self
+                        .editing_game
+                        .as_ref()
+                        .is_some_and(|(target, ..)| target.is_none())
+                    {
+                        self.editing_game = None;
+                    }
+                    // Close only menus belonging to the closing launcher (or
+                    // the bar it covered), never a menu opened on another screen.
+                    let menu_here = self.menu.as_ref().is_some_and(|(_, parent, ..)| {
+                        *parent == open.id
+                            || self
+                                .bar(*parent)
+                                .is_some_and(|bar| bar.screen == open.screen)
+                    });
+                    let tray_here = self.tray_menu.as_ref().is_some_and(|(_, bar, _)| {
+                        self.bar(*bar).is_some_and(|bar| bar.screen == open.screen)
+                    });
+                    let close_menu = if menu_here {
+                        self.close_menu()
+                    } else {
+                        Task::none()
+                    };
+                    let close_tray = if tray_here {
+                        self.close_tray_menu()
+                    } else {
+                        Task::none()
+                    };
+                    close_menu
+                        .chain(close_tray)
                         .chain(window::close(open.id))
                         .chain(self.sync_toasts())
                 }
@@ -1119,6 +1150,18 @@ impl Dock {
         if let Some(deadline) = self.notify.next_expiry() {
             subscriptions
                 .push(iced::time::every(until(now, deadline)).map(|_| Message::ExpireToasts));
+        }
+        if self.launcher.is_some()
+            || self.popover.is_some()
+            || self.menu.is_some()
+            || self.tray_menu.is_some()
+        {
+            subscriptions.push(iced::event::listen_with(|event, status, id| match event {
+                iced::Event::Mouse(iced::mouse::Event::ButtonPressed(_)) => Some(
+                    Message::SurfacePressed(id, status == iced::event::Status::Captured),
+                ),
+                _ => None,
+            }));
         }
         if self.launcher.is_some() || self.popover.is_some() || self.editing_game.is_some() {
             // Every key, the ones the search field used too: Escape closes
@@ -1457,5 +1500,214 @@ mod tests {
 
         snapshot.screens[0].anchored = true;
         assert!(!widgets_poll_allowed(&snapshot, true, true));
+    }
+
+    fn test_dock() -> Dock {
+        let options = Options {
+            real: Vec::new(),
+            output: None,
+            config: PathBuf::from("/nonexistent/coquille-test-config.toml"),
+            state_dir: PathBuf::from("/nonexistent/coquille-test-state"),
+            launcher: false,
+            mixer: false,
+        };
+        let (mut dock, _) = Dock::new(options);
+        dock.snapshot.screens = vec![
+            coquille_ipc::Screen {
+                name: "DP-1".into(),
+                role: OutputRole::Left,
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+                anchored: false,
+                scale: coquille_model::Scale::ONE,
+                pixel_width: 1920,
+                pixel_height: 1080,
+            },
+            coquille_ipc::Screen {
+                name: "DP-2".into(),
+                role: OutputRole::Center,
+                x: 1920,
+                y: 0,
+                width: 3440,
+                height: 1440,
+                anchored: false,
+                scale: coquille_model::Scale::ONE,
+                pixel_width: 3440,
+                pixel_height: 1440,
+            },
+        ];
+        dock.snapshot.windows = vec![
+            coquille_ipc::Window {
+                id: 1,
+                app: "firefox".into(),
+                title: "Firefox".into(),
+                screen: OutputRole::Left,
+                active: false,
+                minimized: false,
+            },
+            coquille_ipc::Window {
+                id: 2,
+                app: "kitty".into(),
+                title: "Kitty".into(),
+                screen: OutputRole::Center,
+                active: true,
+                minimized: false,
+            },
+        ];
+        dock.bars = vec![
+            BarState {
+                id: window::Id::unique(),
+                screen: OutputRole::Left,
+                output_name: Some("DP-1".into()),
+                side: Side::Left,
+                entries: dock.entries(),
+                size: (288, 1080),
+                hover_entry: None,
+                hover_tray: None,
+            },
+            BarState {
+                id: window::Id::unique(),
+                screen: OutputRole::Center,
+                output_name: Some("DP-2".into()),
+                side: Side::Left,
+                entries: dock.entries(),
+                size: (288, 1440),
+                hover_entry: None,
+                hover_tray: None,
+            },
+        ];
+        dock
+    }
+
+    #[test]
+    fn dismiss_panels_event_closes_popover_and_overlay_launcher() {
+        let mut dock = test_dock();
+        let _ = dock.update(Message::PopoverToggle(
+            OutputRole::Center,
+            PopoverKind::Controls,
+        ));
+        assert!(dock.popover.is_some());
+
+        let _ = dock.update(Message::Compositor(compositor::Update::Event(
+            Event::DismissPanels,
+        )));
+        assert!(dock.popover.is_none());
+
+        let _ = dock.update(Message::Launcher(Some(OutputRole::Center)));
+        assert_eq!(
+            dock.launcher.as_ref().map(|l| l.screen),
+            Some(OutputRole::Center)
+        );
+
+        let _ = dock.update(Message::Compositor(compositor::Update::Event(
+            Event::DismissPanels,
+        )));
+        assert!(dock.launcher.is_none());
+    }
+
+    #[test]
+    fn clicking_another_screens_home_or_bar_dismisses_overlays() {
+        let mut dock = test_dock();
+        let home_left = window::Id::unique();
+        dock.homes.push(Home {
+            id: home_left,
+            screen: OutputRole::Left,
+            output_name: Some("DP-1".into()),
+            query: String::new(),
+            page: 0,
+            surface: None,
+        });
+        let _ = dock.update(Message::Launcher(Some(OutputRole::Center)));
+        assert!(dock.launcher.is_some());
+
+        // Clicking an uncaptured area on Left's home closes Center's launcher.
+        let _ = dock.update(Message::SurfacePressed(home_left, false));
+        assert!(dock.launcher.is_none());
+
+        // Clicking empty space on Left's sidebar closes Center's popover.
+        let _ = dock.update(Message::PopoverToggle(
+            OutputRole::Center,
+            PopoverKind::Calendar,
+        ));
+        let left_bar = dock.bars[0].id;
+        let _ = dock.update(Message::SurfacePressed(left_bar, false));
+        assert!(dock.popover.is_none());
+    }
+
+    #[test]
+    fn opening_popover_on_another_screen_closes_launcher_and_vice_versa() {
+        let mut dock = test_dock();
+        let _ = dock.update(Message::Launcher(Some(OutputRole::Center)));
+        assert_eq!(
+            dock.launcher.as_ref().map(|l| l.screen),
+            Some(OutputRole::Center)
+        );
+
+        let _ = dock.update(Message::PopoverToggle(
+            OutputRole::Left,
+            PopoverKind::Notifications,
+        ));
+        assert!(dock.launcher.is_none());
+        assert_eq!(
+            dock.popover.as_ref().map(|p| (p.screen, p.kind)),
+            Some((OutputRole::Left, PopoverKind::Notifications))
+        );
+
+        // Clicking the launcher button on Center closes Left's popover and opens Center's launcher.
+        let _ = dock.update(Message::Launcher(Some(OutputRole::Center)));
+        assert!(dock.popover.is_none());
+        assert_eq!(
+            dock.launcher.as_ref().map(|l| l.screen),
+            Some(OutputRole::Center)
+        );
+    }
+
+    #[test]
+    fn bar_actions_on_another_screen_close_open_launcher_and_popover() {
+        let mut dock = test_dock();
+        let left_bar = dock.bars[0].id;
+
+        // Clicking a taskbar entry on Left closes Center's launcher.
+        let _ = dock.update(Message::Launcher(Some(OutputRole::Center)));
+        assert!(dock.launcher.is_some());
+        let _ = dock.update(Message::EntryRelease(left_bar, 0));
+        assert!(dock.launcher.is_none());
+
+        // Clicking the keyboard layout button closes both popover and launcher.
+        let _ = dock.update(Message::PopoverToggle(
+            OutputRole::Center,
+            PopoverKind::Controls,
+        ));
+        let _ = dock.update(Message::ToggleQwerty);
+        assert!(dock.popover.is_none());
+
+        // Bar launcher button switches screen; Super key always closes an open launcher.
+        let _ = dock.update(Message::Launcher(Some(OutputRole::Center)));
+        let _ = dock.update(Message::Launcher(Some(OutputRole::Left)));
+        assert_eq!(
+            dock.launcher.as_ref().map(|l| l.screen),
+            Some(OutputRole::Left)
+        );
+        let _ = dock.update(Message::Compositor(compositor::Update::Event(
+            Event::ToggleLauncher {
+                screen: Some(OutputRole::Center),
+            },
+        )));
+        assert!(dock.launcher.is_none());
+    }
+
+    #[test]
+    fn closing_launcher_keeps_menu_opened_on_another_screen() {
+        let mut dock = test_dock();
+        let _ = dock.update(Message::Launcher(Some(OutputRole::Center)));
+        let left_bar = dock.bars[0].id;
+        let menu_id = window::Id::unique();
+        dock.menu = Some((menu_id, left_bar, "firefox".into(), None));
+
+        let _ = dock.update(Message::CloseLauncher);
+        assert!(dock.launcher.is_none());
+        assert_eq!(dock.menu.as_ref().map(|(id, ..)| *id), Some(menu_id));
     }
 }

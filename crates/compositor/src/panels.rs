@@ -131,6 +131,24 @@ pub struct ShownPanel<'a> {
 /// launcher of the dock, the controls popover, the password asked by polkit.
 const OVER_GAME: [&str; 3] = [LAUNCHER, CONTROLS, "coquille-polkit"];
 
+/// Whether a panel namespace is a dismissible overlay of the dock (the
+/// launcher opened over a window, or a popover beside a side bar).
+pub fn is_dismissible_dock_panel(namespace: &str) -> bool {
+    matches!(namespace, LAUNCHER | CONTROLS)
+}
+
+/// Whether a pointer press that landed on `hit_namespace` (`None` for a
+/// window, title bar, or empty desktop) should ask the dock to close its
+/// open overlays (`coquille-launcher`, `coquille-controls`).
+///
+/// Clicks on those overlays themselves are handled inside them; clicks on a
+/// side bar (`coquille-dock`) are handled synchronously by the dock so
+/// opening a popover or launcher on another screen cannot race with an
+/// asynchronous dismiss event.
+pub fn click_dismisses_dock_panels(has_open_overlay: bool, hit_namespace: Option<&str>) -> bool {
+    has_open_overlay && !matches!(hit_namespace, Some(LAUNCHER | CONTROLS | BAR))
+}
+
 impl State {
     /// The panels shown, topmost first. A screen held by a game shows none,
     /// unless games hold every screen (a laptop) and the launcher (or a
@@ -216,6 +234,15 @@ impl State {
     pub fn is_anchored(&self, output: OutputId) -> bool {
         let screen = self.shell.desk.screen(output);
         screen.is_some_and(|screen| screen.anchored().is_some())
+    }
+
+    /// Whether the dock currently has a dismissible overlay (`coquille-launcher`
+    /// or `coquille-controls`) mapped on any screen.
+    pub fn has_dismissible_dock_panel(&self) -> bool {
+        self.find_panel(&[Layer::Overlay], |shown| {
+            is_dismissible_dock_panel(shown.surface.namespace()).then_some(())
+        })
+        .is_some()
     }
 
     /// Finds the launcher always there (`coquille-home`) mapped on
@@ -446,5 +473,21 @@ mod tests {
         let insets = reserved(SCREEN, Rect::new(-10, -10, 2000, 1200));
 
         assert_eq!(insets, Insets::ZERO);
+    }
+
+    #[test]
+    fn clicks_outside_dock_overlays_and_bars_dismiss_open_overlays() {
+        assert!(!click_dismisses_dock_panels(false, None));
+        assert!(!click_dismisses_dock_panels(false, Some(HOME)));
+
+        // Clicking a window, empty wallpaper, another screen's home or polkit dismisses.
+        assert!(click_dismisses_dock_panels(true, None));
+        assert!(click_dismisses_dock_panels(true, Some(HOME)));
+        assert!(click_dismisses_dock_panels(true, Some("coquille-polkit")));
+
+        // Clicking the overlay itself or any side bar is handled by the dock directly.
+        assert!(!click_dismisses_dock_panels(true, Some(LAUNCHER)));
+        assert!(!click_dismisses_dock_panels(true, Some(CONTROLS)));
+        assert!(!click_dismisses_dock_panels(true, Some(BAR)));
     }
 }

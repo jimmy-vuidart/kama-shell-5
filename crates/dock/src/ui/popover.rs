@@ -30,7 +30,9 @@ pub fn view<'a>(dock: &'a Dock, popover: &'a Popover, palette: Palette) -> Eleme
             .height(Length::Fill)
             .style(|_| style::fill(Color::TRANSPARENT, 0.0)),
     )
-    .on_press(Message::ClosePopover);
+    .on_press(Message::ClosePopover)
+    .on_right_press(Message::ClosePopover)
+    .on_middle_press(Message::ClosePopover);
 
     let body: Element<'a, Message> = match popover.kind {
         PopoverKind::Notifications => {

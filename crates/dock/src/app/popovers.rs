@@ -23,7 +23,9 @@ impl Dock {
             Message::ToggleQwerty => {
                 let on = !self.snapshot.qwerty;
                 self.send(Command::SetQwerty { on });
-                Task::none()
+                self.dismiss_overlays()
+                    .chain(self.close_menu())
+                    .chain(self.close_tray_menu())
             }
             _ => Task::none(),
         }
@@ -42,12 +44,15 @@ impl Dock {
         screen: OutputRole,
         kind: PopoverKind,
     ) -> Task<Message> {
+        let close_launcher = self.update(Message::CloseLauncher);
         let close_menus = self.close_menu().chain(self.close_tray_menu());
         if let Some(popover) = &mut self.popover
             && popover.screen == screen
         {
             if popover.kind == kind {
-                return close_menus.chain(self.close_popover());
+                return close_launcher
+                    .chain(close_menus)
+                    .chain(self.close_popover());
             }
             popover.kind = kind;
             popover.mixer = false;
@@ -56,7 +61,7 @@ impl Dock {
             popover.note = None;
             popover.month = crate::model::calendar::month_start(self.now.date_naive());
             self.request(Request::Levels(false));
-            return close_menus.chain(self.sync_toasts());
+            return close_launcher.chain(close_menus).chain(self.sync_toasts());
         }
         let close_prev = self.close_popover();
         let side = self.bar_on(screen).map_or(Side::Left, |bar| bar.side);
@@ -80,7 +85,8 @@ impl Dock {
             note: None,
             month: crate::model::calendar::month_start(self.now.date_naive()),
         });
-        close_menus
+        close_launcher
+            .chain(close_menus)
             .chain(close_prev)
             .chain(open)
             .chain(self.sync_toasts())

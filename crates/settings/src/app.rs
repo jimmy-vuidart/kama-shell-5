@@ -611,8 +611,12 @@ impl App {
                 return load_tokens(self.options.config.clone(), legacy);
             }
             // For the dock.
-            compositor::Update::Event(Event::Brightness { .. } | Event::Media { .. }) => {}
-            compositor::Update::Event(Event::ToggleLauncher { .. }) => {}
+            compositor::Update::Event(
+                Event::Brightness { .. }
+                | Event::Media { .. }
+                | Event::ToggleLauncher { .. }
+                | Event::DismissPanels,
+            ) => {}
         }
         Task::none()
     }

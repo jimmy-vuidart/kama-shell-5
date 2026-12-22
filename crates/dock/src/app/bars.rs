@@ -36,7 +36,7 @@ impl Dock {
             Message::EntryRelease(id, index) => {
                 if let Some(Drag { moved: true, .. }) = self.drag.take() {
                     self.save_favorites();
-                    return Task::none();
+                    return self.dismiss_overlays();
                 }
                 let Some((screen, entry)) = self.bar(id).and_then(|bar| {
                     bar.entries
@@ -62,17 +62,17 @@ impl Dock {
                     Click::Activate(window) => self.send(Command::Activate { window }),
                     Click::Teleport(window) => self.send(Command::MoveToScreen { window, screen }),
                     Click::ToggleLauncher => {
-                        return close_pop.chain(self.toggle_launcher(Some(screen)));
+                        return close_pop.chain(self.toggle_launcher(Some(screen), true));
                     }
                 }
-                close_pop.chain(self.leave_launcher_of(id))
+                close_pop.chain(self.update(Message::CloseLauncher))
             }
             Message::EntryMiddle(id, index) => {
                 let entry = self.bar(id).and_then(|bar| bar.entries.get(index)).cloned();
                 if let Some(window) = entry.and_then(|entry| entry.windows.first().cloned()) {
                     self.send(Command::Close { window: window.id });
                 }
-                self.leave_launcher_of(id)
+                self.dismiss_overlays()
             }
             Message::EntryMenu(id, index) => {
                 let Some(bar) = self.bar(id) else {
@@ -94,6 +94,14 @@ impl Dock {
                     side: Some(bar.side),
                 };
                 let key = entry.identity.key.clone();
+                // Keep the launcher open only when it covers this bar (the menu
+                // hangs from it); close any popover or launcher on another screen.
+                let close_pop = self.close_popover();
+                let close_other_launcher = if self.covered(id) {
+                    Task::none()
+                } else {
+                    self.update(Message::CloseLauncher)
+                };
                 let close = self.close_menu().chain(self.close_tray_menu());
                 let open = self.open_popup(PendingPopup::Entry {
                     spec,
@@ -101,7 +109,10 @@ impl Dock {
                     key,
                 });
                 self.drag = None;
-                close.chain(open)
+                close_pop
+                    .chain(close_other_launcher)
+                    .chain(close)
+                    .chain(open)
             }
             Message::TrayHover(id, hover) => {
                 let Some(bar) = self.bar_mut(id) else {
@@ -112,15 +123,13 @@ impl Dock {
             }
             Message::TrayClick(address) => {
                 let (x, y) = self.tray_pointed(&address);
-                let leave = self.leave_launcher_for_tray(&address);
                 self.request(backend::Request::TrayActivate { address, x, y });
-                leave
+                self.dismiss_overlays()
             }
             Message::TrayMiddle(address) => {
                 let (x, y) = self.tray_pointed(&address);
-                let leave = self.leave_launcher_for_tray(&address);
                 self.request(backend::Request::TraySecondary { address, x, y });
-                leave
+                self.dismiss_overlays()
             }
             Message::TrayMenu(id, index) => {
                 let Some(bar) = self.bar(id) else {
@@ -136,8 +145,11 @@ impl Dock {
                     let (x, y) = self.tray_point(id, index);
                     self.request(backend::Request::TrayContextMenu { address, x, y });
                     // The item's own menu opens under the launcher.
-                    let leave = self.leave_launcher_of(id);
-                    return self.close_tray_menu().chain(self.close_menu()).chain(leave);
+                    let dismiss = self.dismiss_overlays();
+                    return self
+                        .close_tray_menu()
+                        .chain(self.close_menu())
+                        .chain(dismiss);
                 }
                 let height = ui::tray_menu::height(item);
                 let size = (ui::tray_menu::WIDTH, height);
@@ -158,13 +170,22 @@ impl Dock {
                     side: Some(bar.side),
                 };
                 let address = item.address.clone();
+                let close_pop = self.close_popover();
+                let close_other_launcher = if self.covered(id) {
+                    Task::none()
+                } else {
+                    self.update(Message::CloseLauncher)
+                };
                 let close = self.close_tray_menu().chain(self.close_menu());
                 let open = self.open_popup(PendingPopup::Tray {
                     spec,
                     bar_id: id,
                     address,
                 });
-                close.chain(open)
+                close_pop
+                    .chain(close_other_launcher)
+                    .chain(close)
+                    .chain(open)
             }
             Message::TrayMenuItemClick {
                 address,
@@ -178,7 +199,7 @@ impl Dock {
                 });
                 self.close_tray_menu()
             }
-            Message::Launcher(asked) => self.toggle_launcher(asked),
+            Message::Launcher(asked) => self.toggle_launcher(asked, true),
             Message::Menu(action) => {
                 let Some((_, parent, key, cached)) = self.menu.clone() else {
                     return Task::none();
@@ -228,12 +249,10 @@ impl Dock {
                     MenuAction::Close(window) => self.send(Command::Close { window }),
                 }
                 self.rebuild_entries();
-                let leave = if !leaves {
-                    Task::none()
-                } else if self.launcher.is_some() {
+                let leave = if leaves {
                     self.update(Message::CloseLauncher)
                 } else {
-                    self.leave_launcher_of(parent)
+                    Task::none()
                 };
                 Task::batch([self.close_menu(), leave])
             }
@@ -297,21 +316,6 @@ impl Dock {
         );
         let (x, y, width, height) = rect;
         (launcher.id, (left + x, top + y, width, height))
-    }
-
-    /// Likewise for a click on the tray item at `address`, from whichever
-    /// bar it was made on.
-    pub(super) fn leave_launcher_for_tray(&mut self, address: &str) -> Task<Message> {
-        let index = self.tray.iter().position(|item| item.address == address);
-        let clicked = self
-            .bars
-            .iter()
-            .find(|bar| index.is_some() && bar.hover_tray == index)
-            .map(|bar| bar.id);
-        match clicked {
-            Some(id) => self.leave_launcher_of(id),
-            None => Task::none(),
-        }
     }
 
     /// Where tray item `index` of bar `id` is on the whole desktop, as X11
