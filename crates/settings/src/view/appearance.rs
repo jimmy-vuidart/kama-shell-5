@@ -521,7 +521,7 @@ pub(super) fn external_services<'a>(app: &'a App, palette: Palette) -> Element<'
 
     let home_card = service_token_section(
         "Kama-Home",
-        "Clé d'accès pour la carte « Vie quotidienne » (Entrée pour valider).",
+        "Clé d'accès pour les cartes « Vie quotidienne » et « Agenda » (Entrée pour valider).",
         "kama_…",
         &app.tasks_token_input,
         app.tokens.as_deref(Token::Tasks).unwrap_or(""),

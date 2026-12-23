@@ -34,6 +34,7 @@ use crate::surfaces::{self, OutputTarget, PopupSpec, SurfaceRole, SurfaceSpec};
 
 use crate::backend::{
     self, Audio, Backend, Request, SessionAction, Switch, compositor,
+    events::{self, EventsError},
     foundry::{self, FoundryError},
     mock, services,
     tasks::{self, TasksError},
@@ -52,8 +53,8 @@ use crate::model::osd::{self, Osd, Reading};
 use crate::model::syncthing::Syncthing;
 use crate::model::tray::TrayItem;
 use crate::model::widgets::{
-    DailyTask, DailyTasksStatus, GameNotes, ProjectTask, ProjectTasksStatus, StartedGame,
-    WidgetsState,
+    CalendarEvent, CalendarStatus, DailyTask, DailyTasksStatus, GameNotes, ProjectTask,
+    ProjectTasksStatus, StartedGame, WidgetsState,
 };
 use crate::model::{Identity, Side, identify, identify_with_game, index_games, steam_app_id};
 use crate::steam::{self, Game};
@@ -335,6 +336,17 @@ pub enum Message {
     RefreshDailyTasks,
     /// Result of fetching daily tasks from the remote API.
     DailyTasksLoaded(u64, Result<Vec<DailyTask>, TasksError>),
+    /// Refresh calendar events from Kama-Home.
+    RefreshCalendarEvents,
+    /// Result of fetching calendar events for a date range.
+    CalendarEventsLoaded(
+        u64,
+        NaiveDate,
+        NaiveDate,
+        Result<Vec<CalendarEvent>, EventsError>,
+    ),
+    /// Result of fetching calendar events for a month outside the baseline range.
+    CalendarMonthLoaded(u64, NaiveDate, Result<Vec<CalendarEvent>, EventsError>),
     /// Refresh project tickets from Kama-Foundry.
     RefreshProjectTasks,
     /// Result of fetching project tickets from Kama-Foundry.
@@ -472,6 +484,13 @@ pub struct Dock {
     pub tasks_fetching: bool,
     tasks_fetch_seq: u64,
     last_tasks_fetch: Option<Instant>,
+    pub events_fetching: bool,
+    events_fetch_seq: u64,
+    last_events_fetch: Option<Instant>,
+    calendar_fetched_range: Option<(NaiveDate, NaiveDate)>,
+    calendar_extra_month: Option<(NaiveDate, Vec<CalendarEvent>)>,
+    calendar_extra_fetch_seq: u64,
+    calendar_extra_fetching: Option<NaiveDate>,
     pub foundry_fetching: bool,
     foundry_fetch_seq: u64,
     last_foundry_fetch: Option<Instant>,
@@ -497,13 +516,20 @@ impl Dock {
             config.tasks_token = None;
             config.foundry_token = None;
         }
-        let mut widgets = WidgetsState::mock_default(GameNotes::default());
+        let now = Local::now();
+        let mut widgets = WidgetsState::mock_default(GameNotes::default(), now.date_naive());
         if real_compositor {
             widgets.daily_tasks.clear();
             widgets.daily_tasks_status = if legacy_tokens.tasks.is_some() {
                 DailyTasksStatus::Loading
             } else {
                 DailyTasksStatus::MissingToken
+            };
+            widgets.calendar_events.clear();
+            widgets.calendar_status = if legacy_tokens.tasks.is_some() {
+                CalendarStatus::Loading
+            } else {
+                CalendarStatus::MissingToken
             };
             widgets.project_tasks.clear();
             widgets.project_tasks_status = if legacy_tokens.foundry.is_some() {
@@ -592,7 +618,7 @@ impl Dock {
             glass_told: HashMap::new(),
             links: HashMap::new(),
             bars: Vec::new(),
-            now: Local::now(),
+            now,
             user: user_name(),
             drag: None,
             menu: None,
@@ -618,6 +644,13 @@ impl Dock {
             tasks_fetching: false,
             tasks_fetch_seq: 0,
             last_tasks_fetch: None,
+            events_fetching: false,
+            events_fetch_seq: 0,
+            last_events_fetch: None,
+            calendar_fetched_range: None,
+            calendar_extra_month: None,
+            calendar_extra_fetch_seq: 0,
+            calendar_extra_fetching: None,
             foundry_fetching: false,
             foundry_fetch_seq: 0,
             last_foundry_fetch: None,
@@ -764,6 +797,24 @@ impl Dock {
     /// Whether launcher widgets should show synthetic placeholder data (`--mock` only).
     pub fn use_mock_widgets(&self) -> bool {
         !self.options.is_real(Backend::Compositor)
+    }
+
+    /// Calendar events available for displaying the 42-day grid of `month`.
+    pub fn events_for_month(&self, month: NaiveDate) -> &[CalendarEvent] {
+        let month = crate::model::calendar::month_start(month);
+        let wanted = crate::model::calendar::month_grid_bounds(month);
+        if self
+            .calendar_fetched_range
+            .is_some_and(|range| crate::model::calendar::range_covers(range, wanted))
+        {
+            &self.widgets.calendar_events
+        } else if let Some((cached, items)) = &self.calendar_extra_month
+            && *cached == month
+        {
+            items.as_slice()
+        } else {
+            &self.widgets.calendar_events
+        }
     }
 
     /// A screen, as the compositor describes it.
@@ -1067,6 +1118,9 @@ impl Dock {
             | Message::LaunchGame { .. }
             | Message::RefreshDailyTasks
             | Message::DailyTasksLoaded { .. }
+            | Message::RefreshCalendarEvents
+            | Message::CalendarEventsLoaded { .. }
+            | Message::CalendarMonthLoaded { .. }
             | Message::RefreshProjectTasks
             | Message::ProjectTasksLoaded { .. }
             | Message::TokensLoaded { .. }
@@ -1709,5 +1763,144 @@ mod tests {
         let _ = dock.update(Message::CloseLauncher);
         assert!(dock.launcher.is_none());
         assert_eq!(dock.menu.as_ref().map(|(id, ..)| *id), Some(menu_id));
+    }
+
+    fn sample_event(id: &str, date: NaiveDate) -> CalendarEvent {
+        CalendarEvent {
+            id: id.into(),
+            start_date: date,
+            end_date: date,
+            start_timestamp: None,
+            end_timestamp: None,
+            all_day: true,
+            time: "Journée".into(),
+            title: id.into(),
+            accent_hex: String::new(),
+        }
+    }
+
+    #[test]
+    fn calendar_events_loaded_handles_ok_auth_and_transient_errors() {
+        let mut dock = test_dock();
+        let from = NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
+        let to = NaiveDate::from_ymd_opt(2027, 2, 7).unwrap();
+        let ev = sample_event("ev1", NaiveDate::from_ymd_opt(2026, 12, 24).unwrap());
+
+        dock.events_fetch_seq = 2;
+        dock.events_fetching = true;
+        // Stale sequence is ignored.
+        let _ = dock.update(Message::CalendarEventsLoaded(
+            1,
+            from,
+            to,
+            Ok(vec![sample_event("stale", from)]),
+        ));
+        assert!(dock.events_fetching);
+
+        let _ = dock.update(Message::CalendarEventsLoaded(
+            2,
+            from,
+            to,
+            Ok(vec![ev.clone()]),
+        ));
+        assert!(!dock.events_fetching);
+        assert_eq!(dock.widgets.calendar_events, vec![ev.clone()]);
+        assert_eq!(dock.widgets.calendar_status, CalendarStatus::Ready);
+        assert_eq!(dock.calendar_fetched_range, Some((from, to)));
+
+        // Transient failure keeps cached events and range.
+        dock.events_fetch_seq = 3;
+        let _ = dock.update(Message::CalendarEventsLoaded(
+            3,
+            from,
+            to,
+            Err(EventsError::Failed("HTTP 500".into())),
+        ));
+        assert_eq!(dock.widgets.calendar_events, vec![ev.clone()]);
+        assert_eq!(dock.calendar_fetched_range, Some((from, to)));
+        assert!(matches!(
+            dock.widgets.calendar_status,
+            CalendarStatus::Error(_)
+        ));
+
+        // 403 Forbidden clears cached events, baseline range, and extra month cache.
+        let march = NaiveDate::from_ymd_opt(2027, 3, 1).unwrap();
+        dock.calendar_extra_month = Some((march, vec![sample_event("m", march)]));
+        dock.events_fetch_seq = 4;
+        let _ = dock.update(Message::CalendarEventsLoaded(
+            4,
+            from,
+            to,
+            Err(EventsError::Forbidden),
+        ));
+        assert!(dock.widgets.calendar_events.is_empty());
+        assert_eq!(dock.calendar_fetched_range, None);
+        assert_eq!(dock.calendar_extra_month, None);
+        assert_eq!(
+            dock.widgets.calendar_status,
+            CalendarStatus::Error(EventsError::Forbidden.user_message().to_owned())
+        );
+
+        // 401 Unauthorized also clears cached events and caches.
+        dock.widgets.calendar_events = vec![ev];
+        dock.calendar_fetched_range = Some((from, to));
+        dock.calendar_extra_month = Some((march, vec![sample_event("m", march)]));
+        dock.events_fetch_seq = 5;
+        let _ = dock.update(Message::CalendarEventsLoaded(
+            5,
+            from,
+            to,
+            Err(EventsError::Unauthorized),
+        ));
+        assert!(dock.widgets.calendar_events.is_empty());
+        assert_eq!(dock.calendar_fetched_range, None);
+        assert_eq!(dock.calendar_extra_month, None);
+        assert_eq!(
+            dock.widgets.calendar_status,
+            CalendarStatus::Error(EventsError::Unauthorized.user_message().to_owned())
+        );
+    }
+
+    #[test]
+    fn events_for_month_uses_baseline_or_extra_month_cache() {
+        let mut dock = test_dock();
+        let dec = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+        let march = NaiveDate::from_ymd_opt(2027, 3, 1).unwrap();
+        let (from, to) = crate::model::calendar::baseline_fetch_range(dec);
+        let base_ev = sample_event("base", NaiveDate::from_ymd_opt(2026, 12, 10).unwrap());
+        let march_ev = sample_event("march", NaiveDate::from_ymd_opt(2027, 3, 15).unwrap());
+
+        dock.widgets.calendar_events = vec![base_ev.clone()];
+        dock.calendar_fetched_range = Some((from, to));
+        dock.calendar_extra_month = Some((march, vec![march_ev.clone()]));
+
+        assert_eq!(dock.events_for_month(dec), std::slice::from_ref(&base_ev));
+        assert_eq!(dock.events_for_month(march), &[march_ev]);
+    }
+
+    #[test]
+    fn calendar_month_loaded_ignores_stale_sequence() {
+        let mut dock = test_dock();
+        let march = NaiveDate::from_ymd_opt(2027, 3, 1).unwrap();
+        let fresh = sample_event("fresh", march);
+
+        dock.calendar_extra_fetch_seq = 2;
+        dock.calendar_extra_fetching = Some(march);
+
+        let _ = dock.update(Message::CalendarMonthLoaded(
+            1,
+            march,
+            Ok(vec![sample_event("stale", march)]),
+        ));
+        assert_eq!(dock.calendar_extra_fetching, Some(march));
+        assert_eq!(dock.calendar_extra_month, None);
+
+        let _ = dock.update(Message::CalendarMonthLoaded(
+            2,
+            march,
+            Ok(vec![fresh.clone()]),
+        ));
+        assert_eq!(dock.calendar_extra_fetching, None);
+        assert_eq!(dock.calendar_extra_month, Some((march, vec![fresh])));
     }
 }

@@ -187,8 +187,9 @@ réécrit.
   les deux secondes) sinon par `ddcutil`, la batterie par `upower`
   (`backend/battery.rs` : relue à chaque ligne de `upower --monitor` et
   chaque minute). Un outil absent laisse sa commande grisée. Les cartes du
-  lanceur lisent `backend/tasks.rs` (Kama-Home) et `backend/foundry.rs`
-  (Kama-Foundry).
+  lanceur lisent `backend/tasks.rs` et `backend/events.rs` (Kama-Home, même
+  jeton pour « Vie quotidienne », « Agenda · 7 jours » et le calendrier de la
+  barre) et `backend/foundry.rs` (Kama-Foundry).
 - **Batterie** (portable seulement) : dans la pilule de la barre et dans le
   centre de contrôle, avec le temps restant. À 10 % puis 5 % sur batterie,
   une notification du dock lui-même prévient ; la dernière passe « Ne pas

@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use chrono::{Datelike, Duration, Months, NaiveDate};
+use chrono::{DateTime, Datelike, Duration, Local, Months, NaiveDate};
 
 use super::widgets::CalendarEvent;
 
@@ -26,44 +26,105 @@ pub fn shift_month(month: NaiveDate, delta: i32) -> NaiveDate {
     shifted.unwrap_or(month)
 }
 
-/// The 42 days shown for the month of `month`, from the Monday of its first
-/// week.
-pub fn month_grid(month: NaiveDate) -> Vec<NaiveDate> {
+/// First and last day (inclusive) of the 42-day grid displayed for `month`.
+pub fn month_grid_bounds(month: NaiveDate) -> (NaiveDate, NaiveDate) {
     let first = month_start(month);
     let lead = i64::from(first.weekday().num_days_from_monday());
     let start = first - Duration::days(lead);
+    (start, start + Duration::days(GRID_DAYS as i64 - 1))
+}
+
+/// Default range fetched for the launcher and calendar popover: covers the
+/// whole 42-day grid of `today`'s month (including `today..=today+6`) and the
+/// whole 42-day grid of the next month.
+pub fn baseline_fetch_range(today: NaiveDate) -> (NaiveDate, NaiveDate) {
+    (
+        month_grid_bounds(today).0,
+        month_grid_bounds(shift_month(today, 1)).1,
+    )
+}
+
+/// Whether `fetched` completely covers `wanted` (both inclusive bounds).
+pub fn range_covers(fetched: (NaiveDate, NaiveDate), wanted: (NaiveDate, NaiveDate)) -> bool {
+    fetched.0 <= wanted.0 && fetched.1 >= wanted.1
+}
+
+/// The 42 days shown for the month of `month`, from the Monday of its first
+/// week.
+pub fn month_grid(month: NaiveDate) -> Vec<NaiveDate> {
+    let (start, _) = month_grid_bounds(month);
     (0..GRID_DAYS as i64)
         .map(|day| start + Duration::days(day))
         .collect()
 }
 
-/// The date of an event of the agenda, whose day is counted from `today`.
-pub fn event_date(event: &CalendarEvent, today: NaiveDate) -> NaiveDate {
-    today + Duration::days(event.day_offset)
+/// The days inside the 42-day grid of `month` that have at least one event.
+pub fn event_days(events: &[CalendarEvent], month: NaiveDate) -> HashSet<NaiveDate> {
+    let (grid_start, grid_end) = month_grid_bounds(month);
+    let mut days = HashSet::new();
+    for event in events {
+        if event.start_date > grid_end || event.end_date < grid_start {
+            continue;
+        }
+        let mut day = event.start_date.max(grid_start);
+        let last = event.end_date.min(grid_end);
+        while day <= last {
+            days.insert(day);
+            match day.succ_opt() {
+                Some(next) => day = next,
+                None => break,
+            }
+        }
+    }
+    days
 }
 
-/// The days that have at least one event.
-pub fn event_days(events: &[CalendarEvent], today: NaiveDate) -> HashSet<NaiveDate> {
-    events
-        .iter()
-        .map(|event| event_date(event, today))
-        .collect()
-}
-
-/// The events of the month of `month` still to come (from `today` on), in
-/// order of day, then of time.
+/// The events of the month of `month` still to come (from `now` on), in
+/// chronological order with all-day events before timed events on the same day.
 pub fn upcoming_in_month(
     events: &[CalendarEvent],
-    today: NaiveDate,
+    now: DateTime<Local>,
     month: NaiveDate,
 ) -> Vec<(NaiveDate, &CalendarEvent)> {
-    let month = month_start(month);
+    upcoming_in_month_at(events, now.date_naive(), now.timestamp(), month)
+}
+
+/// Pure version of [`upcoming_in_month`] with explicit `today` and `now_ts`.
+pub fn upcoming_in_month_at(
+    events: &[CalendarEvent],
+    today: NaiveDate,
+    now_ts: i64,
+    month: NaiveDate,
+) -> Vec<(NaiveDate, &CalendarEvent)> {
+    let month_first = month_start(month);
+    let month_last = shift_month(month_first, 1) - Duration::days(1);
     let mut found: Vec<(NaiveDate, &CalendarEvent)> = events
         .iter()
-        .map(|event| (event_date(event, today), event))
-        .filter(|(date, _)| *date >= today && month_start(*date) == month)
+        .filter(|ev| {
+            ev.is_upcoming_at(today, now_ts)
+                && ev.start_date.max(today) <= month_last
+                && ev.end_date >= month_first
+        })
+        .map(|ev| (ev.start_date.max(today).max(month_first), ev))
         .collect();
-    found.sort_by(|a, b| (a.0, &a.1.time).cmp(&(b.0, &b.1.time)));
+    found.sort_by(|a, b| {
+        (
+            a.0,
+            !a.1.all_day,
+            a.1.start_timestamp,
+            &a.1.time,
+            &a.1.title,
+            &a.1.id,
+        )
+            .cmp(&(
+                b.0,
+                !b.1.all_day,
+                b.1.start_timestamp,
+                &b.1.time,
+                &b.1.title,
+                &b.1.id,
+            ))
+    });
     found
 }
 
@@ -108,12 +169,37 @@ mod tests {
         NaiveDate::from_ymd_opt(y, m, d).unwrap()
     }
 
-    fn event(day_offset: i64, time: &str) -> CalendarEvent {
+    fn timed(
+        id: &str,
+        start_date: NaiveDate,
+        end_date: NaiveDate,
+        time: &str,
+        start_ts: i64,
+        end_ts: Option<i64>,
+    ) -> CalendarEvent {
         CalendarEvent {
-            id: format!("{day_offset}-{time}"),
-            day_offset,
+            id: id.into(),
+            start_date,
+            end_date,
+            start_timestamp: Some(start_ts),
+            end_timestamp: end_ts,
+            all_day: false,
             time: time.into(),
-            title: "x".into(),
+            title: id.into(),
+            accent_hex: "#000000".into(),
+        }
+    }
+
+    fn all_day(id: &str, start_date: NaiveDate, end_date: NaiveDate) -> CalendarEvent {
+        CalendarEvent {
+            id: id.into(),
+            start_date,
+            end_date,
+            start_timestamp: None,
+            end_timestamp: None,
+            all_day: true,
+            time: "Journée".into(),
+            title: id.into(),
             accent_hex: "#000000".into(),
         }
     }
@@ -126,6 +212,21 @@ mod tests {
         assert_eq!(grid[0], date(2016, 4, 25));
         assert_eq!(grid[6], date(2016, 5, 1));
         assert_eq!(grid[41], date(2016, 6, 5));
+        assert_eq!(
+            month_grid_bounds(date(2016, 5, 17)),
+            (date(2016, 4, 25), date(2016, 6, 5))
+        );
+    }
+
+    #[test]
+    fn baseline_fetch_range_covers_current_and_next_month_grids() {
+        let today = date(2026, 12, 28);
+        let range = baseline_fetch_range(today);
+        let cur = month_grid_bounds(today);
+        let next = month_grid_bounds(date(2027, 1, 1));
+        assert!(range_covers(range, cur));
+        assert!(range_covers(range, next));
+        assert!(!range_covers(range, month_grid_bounds(date(2027, 3, 1))));
     }
 
     #[test]
@@ -141,24 +242,69 @@ mod tests {
     }
 
     #[test]
-    fn upcoming_keeps_the_month_from_today_in_order() {
-        let today = date(2026, 12, 28);
+    fn event_days_marks_past_days_and_clamps_huge_spans_to_grid() {
+        let month = date(2026, 12, 1);
+        let (grid_start, grid_end) = month_grid_bounds(month);
         let events = [
-            event(5, "09:00"),  // 2 January: next month
-            event(-1, "10:00"), // yesterday: past
-            event(2, "08:00"),
-            event(0, "20:30"),
-            event(0, "14:00"),
+            all_day("past", date(2026, 12, 2), date(2026, 12, 3)),
+            all_day("huge", date(2020, 1, 1), date(2030, 12, 31)),
         ];
-        let found: Vec<_> = upcoming_in_month(&events, today, today)
+        let marked = event_days(&events, month);
+        assert_eq!(marked.len(), GRID_DAYS);
+        assert!(marked.contains(&grid_start));
+        assert!(marked.contains(&grid_end));
+        assert!(marked.contains(&date(2026, 12, 2)));
+        assert!(marked.contains(&date(2026, 12, 3)));
+    }
+
+    #[test]
+    fn upcoming_keeps_the_month_from_now_in_order() {
+        let today = date(2026, 12, 28);
+        let now_ts = 1_000;
+        let events = [
+            timed(
+                "next_month",
+                date(2027, 1, 2),
+                date(2027, 1, 2),
+                "09:00",
+                5_000,
+                None,
+            ),
+            timed(
+                "yesterday",
+                date(2026, 12, 27),
+                date(2026, 12, 27),
+                "10:00",
+                100,
+                Some(200),
+            ),
+            timed("finished_today", today, today, "08:00", 500, Some(900)),
+            timed("ongoing_today", today, today, "12:00", 900, Some(1_200)),
+            timed("later_today", today, today, "20:30", 2_000, None),
+            all_day("allday_today", today, today),
+            all_day("spanning", date(2026, 12, 30), date(2027, 1, 3)),
+        ];
+        let found: Vec<_> = upcoming_in_month_at(&events, today, now_ts, today)
             .into_iter()
-            .map(|(day, ev)| (day.day(), ev.time.as_str()))
+            .map(|(day, ev)| (day.day(), ev.id.as_str()))
             .collect();
-        assert_eq!(found, [(28, "14:00"), (28, "20:30"), (30, "08:00")]);
-        let next = upcoming_in_month(&events, today, shift_month(today, 1));
-        assert_eq!(next.len(), 1);
-        assert_eq!(next[0].0, date(2027, 1, 2));
-        assert!(upcoming_in_month(&events, today, shift_month(today, -1)).is_empty());
+        assert_eq!(
+            found,
+            [
+                (28, "allday_today"),
+                (28, "ongoing_today"),
+                (28, "later_today"),
+                (30, "spanning"),
+            ]
+        );
+
+        let next: Vec<_> = upcoming_in_month_at(&events, today, now_ts, shift_month(today, 1))
+            .into_iter()
+            .map(|(day, ev)| (day.day(), ev.id.as_str()))
+            .collect();
+        assert_eq!(next, [(1, "spanning"), (2, "next_month")]);
+
+        assert!(upcoming_in_month_at(&events, today, now_ts, shift_month(today, -1)).is_empty());
     }
 
     #[test]

@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use chrono::{Datelike, Duration, NaiveDate, Weekday};
+use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, Weekday};
 use serde::{Deserialize, Serialize};
 
 use crate::steam::{Game, format_last_played};
@@ -114,13 +114,72 @@ pub struct ProjectTask {
     pub url: Option<String>,
 }
 
+/// Loading state of the « Agenda · 7 jours » card and the month calendar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CalendarStatus {
+    /// No Kama-Home API token configured (shared with « Vie quotidienne »).
+    MissingToken,
+    /// Initial fetch in flight.
+    Loading,
+    /// Loaded from the API (or mock defaults).
+    Ready,
+    /// Last fetch failed with a short French explanation.
+    Error(String),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CalendarEvent {
     pub id: String,
-    pub day_offset: i64,
+    /// First local calendar date covered by the event (UTC date for `all_day`).
+    pub start_date: NaiveDate,
+    /// Last local calendar date covered by the event (inclusive; `>= start_date`).
+    pub end_date: NaiveDate,
+    /// Exact start instant (UTC epoch seconds) for timed events; `None` for `all_day` or mock events.
+    pub start_timestamp: Option<i64>,
+    /// Exact end instant (UTC epoch seconds) for timed events with an `endDate`.
+    pub end_timestamp: Option<i64>,
+    /// All-day event (stored as UTC midnight with exclusive `endDate` on the API).
+    pub all_day: bool,
+    /// Formatted start time (`"HH:MM"`) or `"Journée"` for all-day events.
     pub time: String,
     pub title: String,
+    /// Resolved `#rrggbb` stripe color, or empty string to fall back to `palette.accent`.
     pub accent_hex: String,
+}
+
+impl CalendarEvent {
+    /// Whether the event is still upcoming (or currently ongoing) at
+    /// explicit local date `today` and UTC epoch seconds `now_ts`.
+    pub fn is_upcoming_at(&self, today: NaiveDate, now_ts: i64) -> bool {
+        if self.all_day {
+            self.end_date >= today
+        } else if let Some(end_ts) = self.end_timestamp {
+            end_ts > now_ts
+        } else if let Some(start_ts) = self.start_timestamp {
+            start_ts >= now_ts
+        } else {
+            self.end_date >= today
+        }
+    }
+
+    /// Time label shown on `display_date` inside the agenda card or calendar popover.
+    pub fn time_label(&self, display_date: NaiveDate) -> String {
+        if self.all_day {
+            if self.end_date > display_date {
+                format!(
+                    "→ {} {}",
+                    self.end_date.day(),
+                    french_month(self.end_date.month())
+                )
+            } else {
+                "Journée".to_owned()
+            }
+        } else if self.start_date < display_date {
+            "En cours".to_owned()
+        } else {
+            self.time.clone()
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -182,11 +241,26 @@ pub struct WidgetsState {
     pub project_tasks: Vec<ProjectTask>,
     pub project_tasks_status: ProjectTasksStatus,
     pub calendar_events: Vec<CalendarEvent>,
+    pub calendar_status: CalendarStatus,
     pub game_notes: GameNotes,
 }
 
 impl WidgetsState {
-    pub fn mock_default(notes: GameNotes) -> Self {
+    pub fn mock_default(notes: GameNotes, today: NaiveDate) -> Self {
+        let mock_event = |id: &str, offset: i64, time: &str, title: &str, accent_hex: &str| {
+            let date = today + Duration::days(offset);
+            CalendarEvent {
+                id: id.into(),
+                start_date: date,
+                end_date: date,
+                start_timestamp: None,
+                end_timestamp: None,
+                all_day: false,
+                time: time.into(),
+                title: title.into(),
+                accent_hex: accent_hex.into(),
+            }
+        };
         Self {
             daily_tasks: vec![
                 DailyTask {
@@ -255,49 +329,20 @@ impl WidgetsState {
             ],
             project_tasks_status: ProjectTasksStatus::Ready,
             calendar_events: vec![
-                CalendarEvent {
-                    id: "cal_1".into(),
-                    day_offset: 0,
-                    time: "14:00".into(),
-                    title: "Point synchro coquille".into(),
-                    accent_hex: "#5b63e6".into(),
-                },
-                CalendarEvent {
-                    id: "cal_2".into(),
-                    day_offset: 0,
-                    time: "20:30".into(),
-                    title: "Raid MMO avec la guilde".into(),
-                    accent_hex: "#e07a5f".into(),
-                },
-                CalendarEvent {
-                    id: "cal_3".into(),
-                    day_offset: 1,
-                    time: "10:00".into(),
-                    title: "Revue d'architecture Wayland".into(),
-                    accent_hex: "#3d9970".into(),
-                },
-                CalendarEvent {
-                    id: "cal_4".into(),
-                    day_offset: 2,
-                    time: "16:30".into(),
-                    title: "Livraison colis".into(),
-                    accent_hex: "#d99b26".into(),
-                },
-                CalendarEvent {
-                    id: "cal_5".into(),
-                    day_offset: 4,
-                    time: "11:00".into(),
-                    title: "Déjeuner d'équipe".into(),
-                    accent_hex: "#5b63e6".into(),
-                },
-                CalendarEvent {
-                    id: "cal_6".into(),
-                    day_offset: 5,
-                    time: "18:00".into(),
-                    title: "Session Factorio coop".into(),
-                    accent_hex: "#3d9970".into(),
-                },
+                mock_event("cal_1", 0, "14:00", "Point synchro coquille", "#5b63e6"),
+                mock_event("cal_2", 0, "20:30", "Raid MMO avec la guilde", "#e07a5f"),
+                mock_event(
+                    "cal_3",
+                    1,
+                    "10:00",
+                    "Revue d'architecture Wayland",
+                    "#3d9970",
+                ),
+                mock_event("cal_4", 2, "16:30", "Livraison colis", "#d99b26"),
+                mock_event("cal_5", 4, "11:00", "Déjeuner d'équipe", "#5b63e6"),
+                mock_event("cal_6", 5, "18:00", "Session Factorio coop", "#3d9970"),
             ],
+            calendar_status: CalendarStatus::Ready,
             game_notes: notes,
         }
     }
@@ -426,21 +471,61 @@ fn mock_games(notes: &GameNotes) -> Vec<StartedGame> {
         .collect()
 }
 
-/// Formats a day offset relative to `today` in French (`"Aujourd'hui"`,
-/// `"Demain"`, or e.g. `"sam 29 nov"`).
-pub fn day_label(day_offset: i64, today: NaiveDate) -> String {
-    match day_offset {
+/// Returns the upcoming (or ongoing) events overlapping the 7-day window
+/// starting at `now`'s local date, paired with their display date and sorted
+/// chronologically with all-day events before timed events on the same day.
+pub fn upcoming_seven_days(
+    events: &[CalendarEvent],
+    now: DateTime<Local>,
+) -> Vec<(NaiveDate, &CalendarEvent)> {
+    upcoming_seven_days_at(events, now.date_naive(), now.timestamp())
+}
+
+/// Pure version of [`upcoming_seven_days`] with explicit `today` and `now_ts`.
+pub fn upcoming_seven_days_at(
+    events: &[CalendarEvent],
+    today: NaiveDate,
+    now_ts: i64,
+) -> Vec<(NaiveDate, &CalendarEvent)> {
+    let window_end = today + Duration::days(6);
+    let mut found: Vec<(NaiveDate, &CalendarEvent)> = events
+        .iter()
+        .filter(|ev| ev.is_upcoming_at(today, now_ts) && ev.start_date <= window_end)
+        .map(|ev| (ev.start_date.max(today), ev))
+        .collect();
+    found.sort_by(|a, b| {
+        (
+            a.0,
+            !a.1.all_day,
+            a.1.start_timestamp,
+            &a.1.time,
+            &a.1.title,
+            &a.1.id,
+        )
+            .cmp(&(
+                b.0,
+                !b.1.all_day,
+                b.1.start_timestamp,
+                &b.1.time,
+                &b.1.title,
+                &b.1.id,
+            ))
+    });
+    found
+}
+
+/// Formats a date relative to `today` in French (`"Aujourd'hui"`, `"Demain"`,
+/// or e.g. `"dim 29 nov"`).
+pub fn day_label(date: NaiveDate, today: NaiveDate) -> String {
+    match (date - today).num_days() {
         0 => "Aujourd'hui".to_owned(),
         1 => "Demain".to_owned(),
-        _ => {
-            let date = today + Duration::days(day_offset);
-            format!(
-                "{} {} {}",
-                french_weekday(date.weekday()),
-                date.day(),
-                french_month(date.month())
-            )
-        }
+        _ => format!(
+            "{} {} {}",
+            french_weekday(date.weekday()),
+            date.day(),
+            french_month(date.month())
+        ),
     }
 }
 
@@ -521,7 +606,8 @@ mod tests {
 
     #[test]
     fn toggle_daily_task_updates_remaining_count() {
-        let mut state = WidgetsState::mock_default(GameNotes::default());
+        let today = NaiveDate::from_ymd_opt(2026, 11, 27).unwrap();
+        let mut state = WidgetsState::mock_default(GameNotes::default(), today);
         assert_eq!(state.remaining_daily_tasks(), 2);
 
         state.toggle_daily_task("daily_1");
@@ -533,10 +619,11 @@ mod tests {
 
     #[test]
     fn started_games_prefers_steam_and_applies_custom_notes() {
+        let today = NaiveDate::from_ymd_opt(2026, 11, 27).unwrap();
         let mut notes = GameNotes::default();
         notes.set("steam_42".into(), "Finir le chapitre 3".into());
         notes.set("ffxiv".into(), "Note personnalisée".into());
-        let state = WidgetsState::mock_default(notes);
+        let state = WidgetsState::mock_default(notes, today);
 
         let now = 1_732_700_000i64;
         let steam_games = vec![
@@ -576,10 +663,193 @@ mod tests {
     #[test]
     fn day_and_range_labels_format_in_french() {
         let today = NaiveDate::from_ymd_opt(2026, 11, 27).unwrap();
-        assert_eq!(day_label(0, today), "Aujourd'hui");
-        assert_eq!(day_label(1, today), "Demain");
-        assert_eq!(day_label(2, today), "dim 29 nov");
-        assert_eq!(day_label(5, today), "mer 2 déc");
+        assert_eq!(day_label(today, today), "Aujourd'hui");
+        assert_eq!(day_label(today + Duration::days(1), today), "Demain");
+        assert_eq!(day_label(today + Duration::days(2), today), "dim 29 nov");
+        assert_eq!(day_label(today + Duration::days(5), today), "mer 2 déc");
         assert_eq!(range_label(today), "27 nov — 3 déc");
+    }
+
+    #[test]
+    fn calendar_event_upcoming_and_time_labels() {
+        let d = |y, m, day| NaiveDate::from_ymd_opt(y, m, day).unwrap();
+        let today = d(2026, 12, 24);
+        let now_ts = 1_000;
+
+        let single_all_day = CalendarEvent {
+            id: "a".into(),
+            start_date: today,
+            end_date: today,
+            start_timestamp: None,
+            end_timestamp: None,
+            all_day: true,
+            time: "Journée".into(),
+            title: "Veille".into(),
+            accent_hex: String::new(),
+        };
+        assert!(single_all_day.is_upcoming_at(today, now_ts));
+        assert!(!single_all_day.is_upcoming_at(d(2026, 12, 25), now_ts));
+        assert_eq!(single_all_day.time_label(today), "Journée");
+
+        let multi_all_day = CalendarEvent {
+            id: "b".into(),
+            start_date: d(2026, 12, 23),
+            end_date: d(2026, 12, 26),
+            start_timestamp: None,
+            end_timestamp: None,
+            all_day: true,
+            time: "Journée".into(),
+            title: "Voyage".into(),
+            accent_hex: String::new(),
+        };
+        assert!(multi_all_day.is_upcoming_at(today, now_ts));
+        assert_eq!(multi_all_day.time_label(today), "→ 26 déc");
+        assert_eq!(multi_all_day.time_label(d(2026, 12, 26)), "Journée");
+
+        let finished_timed = CalendarEvent {
+            id: "c".into(),
+            start_date: today,
+            end_date: today,
+            start_timestamp: Some(500),
+            end_timestamp: Some(900),
+            all_day: false,
+            time: "09:00".into(),
+            title: "Fini".into(),
+            accent_hex: String::new(),
+        };
+        assert!(!finished_timed.is_upcoming_at(today, now_ts));
+
+        let ongoing_overnight = CalendarEvent {
+            id: "d".into(),
+            start_date: d(2026, 12, 23),
+            end_date: today,
+            start_timestamp: Some(500),
+            end_timestamp: Some(1_500),
+            all_day: false,
+            time: "22:00".into(),
+            title: "Nuit".into(),
+            accent_hex: String::new(),
+        };
+        assert!(ongoing_overnight.is_upcoming_at(today, now_ts));
+        assert_eq!(ongoing_overnight.time_label(d(2026, 12, 23)), "22:00");
+        assert_eq!(ongoing_overnight.time_label(today), "En cours");
+
+        let no_end_timed = CalendarEvent {
+            id: "e".into(),
+            start_date: today,
+            end_date: today,
+            start_timestamp: Some(1_000),
+            end_timestamp: None,
+            all_day: false,
+            time: "14:00".into(),
+            title: "Exact".into(),
+            accent_hex: String::new(),
+        };
+        assert!(no_end_timed.is_upcoming_at(today, 1_000));
+        assert!(!no_end_timed.is_upcoming_at(today, 1_001));
+
+        let mock_event = CalendarEvent {
+            id: "m".into(),
+            start_date: today,
+            end_date: today,
+            start_timestamp: None,
+            end_timestamp: None,
+            all_day: false,
+            time: "15:00".into(),
+            title: "Mock".into(),
+            accent_hex: String::new(),
+        };
+        assert!(mock_event.is_upcoming_at(today, now_ts));
+        assert!(!mock_event.is_upcoming_at(d(2026, 12, 25), now_ts));
+    }
+
+    #[test]
+    fn upcoming_seven_days_filters_and_sorts_all_day_first() {
+        let d = |y, m, day| NaiveDate::from_ymd_opt(y, m, day).unwrap();
+        let today = d(2026, 12, 24);
+        let now_ts = 1_000;
+
+        let events = [
+            CalendarEvent {
+                id: "later".into(),
+                start_date: d(2026, 12, 31), // day +7: excluded
+                end_date: d(2026, 12, 31),
+                start_timestamp: Some(9_000),
+                end_timestamp: None,
+                all_day: false,
+                time: "10:00".into(),
+                title: "Trop loin".into(),
+                accent_hex: String::new(),
+            },
+            CalendarEvent {
+                id: "done".into(),
+                start_date: today,
+                end_date: today,
+                start_timestamp: Some(200),
+                end_timestamp: Some(800),
+                all_day: false,
+                time: "08:00".into(),
+                title: "Terminé".into(),
+                accent_hex: String::new(),
+            },
+            CalendarEvent {
+                id: "timed_today".into(),
+                start_date: today,
+                end_date: today,
+                start_timestamp: Some(2_000),
+                end_timestamp: Some(3_000),
+                all_day: false,
+                time: "16:00".into(),
+                title: "Après-midi".into(),
+                accent_hex: String::new(),
+            },
+            CalendarEvent {
+                id: "ongoing".into(),
+                start_date: d(2026, 12, 23),
+                end_date: today,
+                start_timestamp: Some(500),
+                end_timestamp: Some(1_500),
+                all_day: false,
+                time: "22:00".into(),
+                title: "En cours".into(),
+                accent_hex: String::new(),
+            },
+            CalendarEvent {
+                id: "allday_today".into(),
+                start_date: d(2026, 12, 22),
+                end_date: d(2026, 12, 25),
+                start_timestamp: None,
+                end_timestamp: None,
+                all_day: true,
+                time: "Journée".into(),
+                title: "Vacances".into(),
+                accent_hex: String::new(),
+            },
+            CalendarEvent {
+                id: "edge".into(),
+                start_date: d(2026, 12, 30), // day +6: included
+                end_date: d(2026, 12, 30),
+                start_timestamp: Some(8_000),
+                end_timestamp: None,
+                all_day: false,
+                time: "09:00".into(),
+                title: "Jour 6".into(),
+                accent_hex: String::new(),
+            },
+        ];
+
+        let ids: Vec<(&str, NaiveDate)> = upcoming_seven_days_at(&events, today, now_ts)
+            .into_iter()
+            .map(|(day, ev)| (ev.id.as_str(), day))
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                ("allday_today", today),
+                ("ongoing", today),
+                ("timed_today", today),
+                ("edge", d(2026, 12, 30)),
+            ]
+        );
     }
 }

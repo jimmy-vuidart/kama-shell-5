@@ -18,7 +18,7 @@ use zeroize::Zeroize;
 /// Identifies one of the launcher's external-service API tokens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Token {
-    /// Kama-Home (`Vie quotidienne`).
+    /// Kama-Home (`Vie quotidienne` and `Agenda`).
     Tasks,
     /// Kama-Foundry (`Tâches des projets`).
     Foundry,
@@ -38,7 +38,7 @@ impl Token {
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Tasks => "Coquille — Vie quotidienne",
+            Self::Tasks => "Coquille — Kama-Home",
             Self::Foundry => "Coquille — Kama-Foundry",
         }
     }

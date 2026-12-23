@@ -65,7 +65,9 @@ mesures (`ui/sidebar.rs`, `model/launcher.rs`).
   `coquille-keyring` sous Linux (ou `[spatial]` dans `config.toml` sous Windows) —,
   « Jeux » (ludothèque Steam,
   temps de jeu lu dans `localconfig.vdf`, notes éditables gardées dans
-  `~/.local/state/coquille/game_notes.json`), « Agenda · 7 jours ».
+  `~/.local/state/coquille/game_notes.json`), « Agenda · 7 jours » (événements
+  de l'API `home.vuidart.com`, même jeton Kama-Home que « Vie quotidienne »,
+  partagés avec le calendrier du mois ouvert depuis l'horloge).
 - **Grille des applications**, de A à Z, paginée (pas de défilement) : 4, 6
   ou 8 colonnes et 1 à 5 lignes selon la place ; boutons de pages,
   molette et `Page préc. / suiv.`.

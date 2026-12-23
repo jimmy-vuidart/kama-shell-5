@@ -11,7 +11,7 @@ use crate::app::{Dock, Message};
 use crate::model::calendar::{
     self, WEEKDAY_INITIALS, event_days, month_grid, month_name, upcoming_in_month, weekday_name,
 };
-use crate::model::widgets::CalendarEvent;
+use crate::model::widgets::{CalendarEvent, CalendarStatus};
 
 /// Side of a day cell of the grid.
 const CELL: f32 = 36.0;
@@ -23,10 +23,22 @@ const GRID_HEIGHT: f32 = 6.0 * CELL;
 /// The calendar showing the month that begins on `month`.
 pub fn calendar<'a>(dock: &'a Dock, month: NaiveDate, palette: Palette) -> Element<'a, Message> {
     let today = dock.now.date_naive();
-    let events = &dock.widgets.calendar_events;
-    let upcoming = upcoming_in_month(events, today, month);
+    let events = dock.events_for_month(month);
+    let upcoming = upcoming_in_month(events, dock.now, month);
     let month_view = month_block(today, month, events, palette);
     if upcoming.is_empty() {
+        if events.is_empty()
+            && let CalendarStatus::Error(err) = &dock.widgets.calendar_status
+        {
+            return column![
+                month_view,
+                container(text(err).size(11.5).color(palette.muted))
+                    .width(7.0 * CELL)
+                    .padding(Padding::from([0.0, 4.0])),
+            ]
+            .spacing(8)
+            .into();
+        }
         return month_view;
     }
     let divider = container(space().width(1).height(Length::Fill))
@@ -103,7 +115,7 @@ fn month_block<'a>(
         .into()
     }));
 
-    let marked = event_days(events, today);
+    let marked = event_days(events, month);
     let days = month_grid(month);
     let mut grid = Column::new();
     for week in days.chunks(7) {
@@ -232,7 +244,7 @@ fn event_line<'a>(
     let top = row![
         text(when).size(11).font(style::semibold()).color(day_color),
         space().width(Length::Fill),
-        text(&event.time).size(11).color(palette.muted),
+        text(event.time_label(day)).size(11).color(palette.muted),
     ]
     .align_y(Alignment::Center);
     let title = text(&event.title)

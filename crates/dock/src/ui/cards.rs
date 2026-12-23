@@ -16,8 +16,8 @@ use iced::{
 
 use crate::app::{Dock, Message};
 use crate::model::widgets::{
-    CalendarEvent, DailyTask, DailyTasksStatus, ProjectStatus, ProjectTask, ProjectTasksStatus,
-    StartedGame, day_label, range_label,
+    CalendarEvent, CalendarStatus, DailyTask, DailyTasksStatus, ProjectStatus, ProjectTask,
+    ProjectTasksStatus, StartedGame, day_label, range_label, upcoming_seven_days,
 };
 use crate::ui::icons::{self, Glyph};
 use crate::ui::style::{self, Palette};
@@ -793,39 +793,145 @@ pub fn calendar_card<'a>(
     palette: Palette,
 ) -> Element<'a, Message> {
     let today = dock.now.date_naive();
-    let meta = range_label(today);
+    let status = &dock.widgets.calendar_status;
+    let all_events = &dock.widgets.calendar_events;
     let columns = columns.max(1);
-    let mut events: Vec<&CalendarEvent> = dock
-        .widgets
-        .calendar_events
-        .iter()
-        .filter(|ev| (0..7).contains(&ev.day_offset))
-        .collect();
-    events.sort_by(|a, b| {
-        a.day_offset
-            .cmp(&b.day_offset)
-            .then_with(|| a.time.cmp(&b.time))
-            .then_with(|| a.title.cmp(&b.title))
+    let meta = match status {
+        CalendarStatus::MissingToken if all_events.is_empty() => "Non configuré".to_owned(),
+        CalendarStatus::Loading if all_events.is_empty() => "Chargement…".to_owned(),
+        CalendarStatus::Error(_) if all_events.is_empty() => "Erreur".to_owned(),
+        _ => range_label(today),
+    };
+
+    let refresh = dock.config.tasks_token.as_ref().map(|_| {
+        let color = if dock.events_fetching {
+            style::alpha(palette.muted, 0.5)
+        } else {
+            palette.muted
+        };
+        let btn = button(container(icons::glyph(Glyph::Restart, 12.0, color)).center(Length::Fill))
+            .width(22)
+            .height(22)
+            .padding(0)
+            .style(style::flat(palette.hover, 7.0));
+        if dock.events_fetching {
+            btn.into()
+        } else {
+            btn.on_press(Message::RefreshCalendarEvents).into()
+        }
     });
-    let (events, page, pages) = paginate(events, dock.calendar_page, columns * CALENDAR_ROWS);
-    let cells: Vec<Element<'a, Message>> = events
-        .into_iter()
-        .enumerate()
-        .map(|(index, ev)| calendar_event_tile(ev, today, page == 0 && index == 0, palette))
-        .collect();
-    let body = grid(cells, columns, 8.0);
-    let pager = card_pager(CardKind::Calendar, page, pages, palette);
-    glass_card("AGENDA · 7 JOURS", meta, pager, body, fill_height, palette)
+
+    let (body, pager): (Element<'a, Message>, Option<Element<'a, Message>>) = match status {
+        CalendarStatus::MissingToken if all_events.is_empty() => (
+            container(
+                text("Configurez votre token d'API dans Paramètres → Services externes.")
+                    .size(12.5)
+                    .color(palette.muted),
+            )
+            .padding(Padding::from([8.0, 2.0]))
+            .into(),
+            None,
+        ),
+        CalendarStatus::Loading if all_events.is_empty() => (
+            container(
+                text("Chargement de l'agenda…")
+                    .size(12.5)
+                    .color(palette.muted),
+            )
+            .padding(Padding::from([8.0, 2.0]))
+            .into(),
+            None,
+        ),
+        CalendarStatus::Error(err) if all_events.is_empty() => (
+            container(text(err).size(12.5).color(palette.muted))
+                .padding(Padding::from([8.0, 2.0]))
+                .into(),
+            None,
+        ),
+        _ => {
+            let upcoming = upcoming_seven_days(all_events, dock.now);
+            if upcoming.is_empty() {
+                (
+                    container(
+                        text("Aucun événement dans les 7 prochains jours.")
+                            .size(12.5)
+                            .color(palette.muted),
+                    )
+                    .padding(Padding::from([8.0, 2.0]))
+                    .into(),
+                    None,
+                )
+            } else {
+                let (events, page, pages) =
+                    paginate(upcoming, dock.calendar_page, columns * CALENDAR_ROWS);
+                let cells: Vec<Element<'a, Message>> = events
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (display_date, ev))| {
+                        calendar_event_tile(
+                            display_date,
+                            ev,
+                            today,
+                            page == 0 && index == 0,
+                            palette,
+                        )
+                    })
+                    .collect();
+                (
+                    grid(cells, columns, 8.0),
+                    card_pager(CardKind::Calendar, page, pages, palette),
+                )
+            }
+        }
+    };
+
+    let mut header_items: Vec<Element<'a, Message>> = Vec::new();
+    if let Some(pager) = pager {
+        header_items.push(pager);
+    }
+    if matches!(status, CalendarStatus::Error(_)) {
+        header_items.push(
+            container(icons::glyph(Glyph::Warning, 13.0, WARNING_COLOR))
+                .width(20)
+                .height(22)
+                .center_x(20)
+                .center_y(22)
+                .into(),
+        );
+    }
+    if let Some(btn) = refresh {
+        header_items.push(btn);
+    }
+    header_items.push(external_link_button(
+        crate::backend::tasks::PLATFORM_URL,
+        palette,
+    ));
+    let actions = Some(
+        Row::with_children(header_items)
+            .spacing(4)
+            .align_y(Alignment::Center)
+            .into(),
+    );
+
+    glass_card(
+        "AGENDA · 7 JOURS",
+        meta,
+        actions,
+        body,
+        fill_height,
+        palette,
+    )
 }
 
 /// `next`: the next event to come, lit on metal (the « hero » tile).
 fn calendar_event_tile<'a>(
+    display_date: chrono::NaiveDate,
     ev: &'a CalendarEvent,
     today: chrono::NaiveDate,
     next: bool,
     palette: Palette,
 ) -> Element<'a, Message> {
-    let is_today = ev.day_offset == 0;
+    let is_today = display_date == today;
     let border_color = if is_today {
         style::alpha(palette.accent, 0.45)
     } else {
@@ -841,19 +947,26 @@ fn calendar_event_tile<'a>(
         palette.muted
     };
     let top = row![
-        text(day_label(ev.day_offset, today))
+        text(day_label(display_date, today))
             .size(11)
             .font(style::semibold())
             .color(day_color),
         space().width(Length::Fill),
-        text(&ev.time).size(11).color(palette.muted),
+        text(ev.time_label(display_date))
+            .size(11)
+            .color(palette.muted),
     ]
     .align_y(Alignment::Center);
 
-    let title = text(&ev.title)
-        .size(12.5)
-        .font(style::semibold())
-        .color(palette.text);
+    let title = container(
+        text(&ev.title)
+            .size(12.5)
+            .font(style::semibold())
+            .color(palette.text)
+            .wrapping(Wrapping::None),
+    )
+    .width(Length::Fill)
+    .clip(true);
 
     let details = column![top, title].spacing(2).width(Length::Fill);
 

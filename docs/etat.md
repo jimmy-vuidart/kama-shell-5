@@ -143,11 +143,7 @@ Maintenu en parallèle (`crates/win`, `dock`, `settings`, `apps`, `coquille-logi
 
 ## État du lanceur
 
-Fait, **vérifié en imbriqué** et par tests unitaires : recherche, quatre cartes de verre liquide (« Vie quotidienne » lue sur l'API `home.vuidart.com`, « Tâches des projets » lue sur l'API `foundry.vuidart.com` — jetons stockés dans `coquille-keyring` sous Linux, ou `[spatial]` dans `config.toml` sous Windows —, « Jeux » avec la ludothèque Steam, le temps de jeu de `localconfig.vdf` et des notes gardées dans `game_notes.json`, « Agenda · 7 jours »), grille paginée des applications.
-
-Limites connues :
-
-- la carte « Agenda · 7 jours » (et le calendrier du dock) montre encore des données simulées en attendant une vraie source (« Vie quotidienne » et « Tâches des projets » sont branchées sur leurs API) ;
+Fait, **vérifié en imbriqué** et par tests unitaires : recherche, quatre cartes de verre liquide (« Vie quotidienne » et « Agenda · 7 jours » — ainsi que le calendrier du dock — lues sur l'API `home.vuidart.com`, « Tâches des projets » lue sur l'API `foundry.vuidart.com` — jetons stockés dans `coquille-keyring` sous Linux, ou `[spatial]` dans `config.toml` sous Windows —, « Jeux » avec la ludothèque Steam, le temps de jeu de `localconfig.vdf` et des notes gardées dans `game_notes.json`), grille paginée des applications.
 
 ## Backend matériel : ce qui est fait et ce qui ne l'est pas
 

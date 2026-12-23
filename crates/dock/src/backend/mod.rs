@@ -9,6 +9,7 @@ pub mod backlight;
 pub mod battery;
 pub mod clock;
 pub mod compositor;
+pub mod events;
 pub mod foundry;
 pub mod gdrive;
 pub mod installed;
