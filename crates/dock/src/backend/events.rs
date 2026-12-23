@@ -96,11 +96,14 @@ fn agent() -> &'static ureq::Agent {
 
 /// Builds the query URL covering `from..=to`, padded to stay safe across all
 /// UTC offsets and inclusive/exclusive server range handling.
+///
+/// Omits `upcoming` intentionally: the server interprets `upcoming=false` as
+/// past events only, while omitting it returns both past and future events.
 pub fn build_query_url(from: NaiveDate, to: NaiveDate) -> String {
     let api_from = from - ChronoDuration::days(1);
     let api_to = to + ChronoDuration::days(2);
     format!(
-        "{EVENTS_ENDPOINT}?upcoming=false&from={:04}-{:02}-{:02}&to={:04}-{:02}-{:02}&limit={EVENTS_LIMIT}",
+        "{EVENTS_ENDPOINT}?from={:04}-{:02}-{:02}&to={:04}-{:02}-{:02}&limit={EVENTS_LIMIT}",
         api_from.year(),
         api_from.month(),
         api_from.day(),
@@ -446,7 +449,7 @@ mod tests {
         let url = build_query_url(d(2026, 12, 1), d(2026, 12, 31));
         assert_eq!(
             url,
-            "https://home.vuidart.com/api/kama/public/events?upcoming=false&from=2026-11-30&to=2027-01-02&limit=500"
+            "https://home.vuidart.com/api/kama/public/events?from=2026-11-30&to=2027-01-02&limit=500"
         );
     }
 }
