@@ -86,6 +86,8 @@ impl<'de> Deserialize<'de> for Ignored {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct GameConfig {
+    /// Additional Wayland app IDs or X11 window classes.
+    pub extra_games: Vec<coquille_model::AppKey>,
     /// Hardware backend: show the buffer of the game as it is, without
     /// drawing it again, when nothing else is on its screen. On unless this
     /// says otherwise.
@@ -571,6 +573,7 @@ mod tests {
         assert_eq!(config.keyboard.layout.as_deref(), Some("fr"));
         assert_eq!(config.game.direct_scanout, Some(true));
         assert_eq!(config.game.vrr, Some(true));
+        assert_eq!(config.game.extra_games[0].as_str(), "example.exe");
         assert_eq!(config.idle.screen_off_secs, Some(600));
         assert_eq!(config.idle.wake_on_motion, Some(true));
         assert_eq!(config.mouse.accel_speed, Some(0.0));

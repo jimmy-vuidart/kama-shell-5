@@ -164,6 +164,7 @@ pub struct Desk {
     focus_order: Vec<WindowId>,
     /// Windows hidden by the user, the one hidden last at the end.
     minimized: Vec<WindowId>,
+    extra_games: Vec<AppKey>,
     last_side: Option<OutputId>,
     /// Screens asked for the next window of an application, once each. An
     /// application is asked for under every name its windows may bear.
@@ -207,6 +208,7 @@ impl Desk {
             focus_order: Vec::new(),
             minimized: Vec::new(),
             last_side: None,
+            extra_games: Vec::new(),
             asked: Vec::new(),
             over_game: Vec::new(),
             of_game: BTreeMap::new(),
@@ -319,7 +321,7 @@ impl Desk {
             Some(self.asked.remove(index).1)
         });
         let asked = asked.and_then(|output| self.screen_index(output).ok());
-        let is_game = app.as_ref().is_some_and(AppKey::is_game);
+        let is_game = app.as_ref().is_some_and(|app| self.is_game(app));
         let center = || {
             let is_center = |screen: &Screen| screen.role() == OutputRole::Center;
             self.screens.iter().position(is_center)
@@ -932,6 +934,15 @@ impl Desk {
         })
     }
 
+    /// Replace the extra Wayland app IDs and X11 classes treated as games.
+    pub fn set_extra_games(&mut self, games: Vec<AppKey>) {
+        self.extra_games = games;
+    }
+
+    fn is_game(&self, app: &AppKey) -> bool {
+        app.is_game() || self.extra_games.iter().any(|game| game.same_app(app))
+    }
+
     /// A game is never sent to another screen by the shell: it anchors
     /// its screen, or its application is a game. Moving one breaks its
     /// display mode (resolution, direct scanout, VRR).
@@ -944,7 +955,7 @@ impl Desk {
         anchors
             || record
                 .and_then(|record| record.app.as_ref())
-                .is_some_and(AppKey::is_game)
+                .is_some_and(|app| self.is_game(app))
     }
 
     /// The window of `app` that anchors a screen, if any.

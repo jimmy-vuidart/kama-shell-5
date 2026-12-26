@@ -1131,6 +1131,41 @@ fn a_game_opens_at_the_center_wherever_the_pointer_is() {
 }
 
 #[test]
+fn ffxiv_stays_at_the_center_when_wine_requests_fullscreen_without_an_output() {
+    let mut desk = desk();
+    assert_eq!(
+        open(&mut desk, 1, "XIVLauncher", RIGHT),
+        Placement::Maximized(RIGHT)
+    );
+    assert_eq!(
+        open(&mut desk, 2, "ffxiv_dx11.exe", RIGHT),
+        Placement::Maximized(CENTER)
+    );
+    desk.set_fullscreen(WindowId(2), None).unwrap();
+    assert_eq!(desk.game_in_play(), Some(CENTER));
+}
+
+#[test]
+fn extra_games_match_exact_names_ignoring_case_and_can_be_reloaded() {
+    let mut desk = desk();
+    desk.set_extra_games(vec![AppKey::new("Example.exe")]);
+    assert_eq!(
+        open(&mut desk, 1, "example.exe.helper", RIGHT),
+        Placement::Maximized(RIGHT)
+    );
+    assert_eq!(
+        open(&mut desk, 2, "example.exe", RIGHT),
+        Placement::Maximized(CENTER)
+    );
+    assert!(desk.move_to_screen(WindowId(2), RIGHT).is_err());
+    desk.set_extra_games(vec![]);
+    assert_eq!(
+        open(&mut desk, 3, "example.exe", RIGHT),
+        Placement::Maximized(RIGHT)
+    );
+}
+
+#[test]
 fn a_second_game_opens_beside_the_one_being_played() {
     let mut desk = desk();
     open(&mut desk, 1, "steam_app_7", CENTER);

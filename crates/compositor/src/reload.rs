@@ -34,6 +34,9 @@ impl State {
         self.restyle(kind, config.accent());
         self.terminal = config.terminal.clone().unwrap_or_else(default_terminal);
         self.lock_command = config.lock_command.clone();
+        self.shell
+            .desk
+            .set_extra_games(config.game.extra_games.clone());
         self.set_idle_config(config.idle);
         if !self.keyboard_pinned {
             let keyboard = &config.keyboard;

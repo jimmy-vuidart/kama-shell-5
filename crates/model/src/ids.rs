@@ -33,12 +33,13 @@ impl AppKey {
         self.0.eq_ignore_ascii_case(&other.0)
     }
 
-    /// The application is a game: a title started by Steam, whose windows
-    /// are all named after its number. Games open at the center.
+    /// Built-in game identifiers, independent of the user's extra games.
     pub fn is_game(&self) -> bool {
-        self.0
-            .strip_prefix("steam_app_")
-            .is_some_and(|title| !title.is_empty())
+        self.0.eq_ignore_ascii_case("ffxiv_dx11.exe")
+            || self
+                .0
+                .strip_prefix("steam_app_")
+                .is_some_and(|title| !title.is_empty())
     }
 }
 

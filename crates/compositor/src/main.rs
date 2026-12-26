@@ -379,6 +379,10 @@ fn main() -> anyhow::Result<()> {
             options,
         )
     })?;
+    state
+        .shell
+        .desk
+        .set_extra_games(config.game.extra_games.clone());
     if !cli.no_splash && !cli.greeter {
         state.start_splash();
     }
