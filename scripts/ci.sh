@@ -14,3 +14,4 @@ fi
 cargo fmt --all -- --check
 "${cargo[@]}" clippy --workspace --all-targets -- -D warnings
 "${cargo[@]}" test --workspace
+python3 -B -m unittest discover -s scripts/bench -p 'test_*.py'

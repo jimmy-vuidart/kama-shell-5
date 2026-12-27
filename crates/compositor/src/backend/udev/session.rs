@@ -20,6 +20,7 @@ impl State {
                     udev.screens
                         .iter_mut()
                         .flat_map(|screen| {
+                            screen.scanout_stats.finish(&screen.name);
                             screen.pacer.stop();
                             [screen.frame_timer.take(), screen.callback_timer.take()]
                         })

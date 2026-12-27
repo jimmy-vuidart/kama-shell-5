@@ -3,6 +3,9 @@
 //! cycle (the decisions themselves are in `backend::pacing`).
 
 use super::*;
+use smithay::backend::renderer::element::{
+    RenderElementPresentationState, RenderElementStates, RenderingReason,
+};
 
 /// Per-batch scene data shared across every output rendered in one `redraw_screens`
 /// cycle so `refresh_chrome`, `refresh_switcher`, `panels` and `wallpapers` run once.
@@ -199,6 +202,14 @@ impl State {
             return false;
         };
         let scale = scale.get();
+        let window = self
+            .shell
+            .desk
+            .screen(id)
+            .and_then(|model| model.anchored())
+            .filter(|_| !locked);
+        screen.scanout_stats.set_window(&screen.name, window);
+        let scene_start = window.map(|_| Instant::now());
 
         let mut elements = if locked {
             scene::build_locked(
@@ -253,14 +264,15 @@ impl State {
             elements.insert(0, element);
         }
         let Screen {
-            id,
             crtc,
+            name,
             surface: Some(surface),
             pacer,
             frame_timer,
             callback_timer,
             frame,
             boost,
+            scanout_stats,
             vrr_on,
             feedback,
             fed,
@@ -270,7 +282,6 @@ impl State {
         else {
             return false;
         };
-        let id = *id;
         let crtc = *crtc;
         let frame_duration = *frame;
         // Game mode: a screen held by a fullscreen window may show the
@@ -278,23 +289,15 @@ impl State {
         // screen is composited, as it always was. While locked, direct
         // scanout and VRR are bypassed so the lock surface / black screen is
         // always composited.
-        let anchored = !locked
-            && self
-                .shell
-                .desk
-                .screen(id)
-                .is_some_and(|model| model.anchored().is_some());
+        let anchored = window.is_some();
+        let scene_us = scene_start.map_or(0, |start| scanout::micros(start.elapsed()));
         // The game hears which buffers the screen shows as they are; a
         // window that stopped being the game hears the usual again.
-        let game = self
-            .shell
-            .desk
-            .screen(id)
-            .and_then(|model| model.anchored())
+        let game = window
             .and_then(|window| self.shell.by_id(window))
             .and_then(|managed| managed.window.wl_surface())
             .map(|surface| surface.into_owned())
-            .filter(|_| !locked && boost.scanout(true));
+            .filter(|_| boost.scanout(true));
         if *fed != game {
             if let Some(feedback) = feedback {
                 if let Some(old) = fed.take().filter(|old| old.alive()) {
@@ -329,30 +332,53 @@ impl State {
         } else {
             self.theme.backdrop.premultiplied()
         };
-        let scanout = !locked && boost.scanout(anchored) && self.screenshot_mode.is_none();
+        let composition = if !anchored {
+            Some(Composition::Desktop)
+        } else if !udev.game.direct_scanout() {
+            Some(Composition::Disabled)
+        } else if !boost.scanout(true) {
+            Some(Composition::DisabledAfterError)
+        } else if self.screenshot_mode.is_some() {
+            Some(Composition::Capture)
+        } else {
+            None
+        };
+        let scanout = composition.is_none();
         // The game's buffer on the primary plane whatever its format (10
         // bits, with alpha…), and the pointer on the cursor plane, so that a
         // game showing a pointer is still shown as it is. Whatever the
         // driver refuses is composited instead.
         let flags = frame_flags(scanout, *cursor_plane);
-        let mut draw = |flags| {
+        let mut draw = |flags, composition: Option<Composition>| {
             surface
                 .render_frame(&mut udev.renderer, &elements, clear, flags)
                 .map(|frame| {
-                    let direct = matches!(frame.primary_element, PrimaryPlaneElement::Element(_));
-                    (frame.is_empty, direct)
+                    let path = match frame.primary_element {
+                        PrimaryPlaneElement::Element(_) => FramePath::Direct,
+                        PrimaryPlaneElement::Swapchain(_) => FramePath::Composited(
+                            composition.unwrap_or_else(|| refusal_reason(&frame.states)),
+                        ),
+                    };
+                    (frame.is_empty, path)
                 })
                 .map_err(|error| error.to_string())
         };
-        let mut rendered = draw(flags);
+        let render_start = window.map(|_| Instant::now());
+        let mut rendered = draw(flags, composition);
+        let plane_error = rendered.is_err() && !flags.is_empty();
         let mut gave_up = false;
-        if let (Err(error), false) = (&rendered, flags.is_empty()) {
+        if let Err(error) = &rendered
+            && plane_error
+        {
             // Whatever went wrong, the composited path is known to work.
             warn!(
                 ?crtc,
-                error, scanout, "a frame with planes failed: this screen is composited from now on"
+                output = name.as_str(),
+                error,
+                direct_scanout_disabled = scanout,
+                "rendering with KMS planes failed, retrying with composition"
             );
-            rendered = draw(FrameFlags::empty());
+            rendered = draw(FrameFlags::empty(), Some(Composition::PlaneRenderFailed));
             if scanout {
                 gave_up = boost.scanout_failed();
             }
@@ -360,40 +386,34 @@ impl State {
                 gave_up = true;
             }
         }
-        let direct = matches!(rendered, Ok((_, true)));
-        match boost.frame_shown(anchored, direct) {
-            Some(FrameNote::Direct) => {
-                info!(
-                    ?crtc,
-                    "direct scanout: the buffer of the game is shown as it is"
-                );
+        let render_us = render_start.map_or(0, |start| scanout::micros(start.elapsed()));
+        let (queued, attempt) = match rendered {
+            Ok((true, path)) => (Ok(false), Some(Attempt::Unchanged(path))),
+            Ok((false, path)) => {
+                let frame = scanout_stats.frame(path);
+                match surface.queue_frame(frame) {
+                    Ok(()) => (Ok(true), frame.map(Attempt::Submitted)),
+                    Err(error) => (Err(error.to_string()), Some(Attempt::SubmitFailed(path))),
+                }
             }
-            Some(FrameNote::Composited) => info!(
-                ?crtc,
-                elements = elements.len(),
-                "direct scanout not possible for this frame: composited \
-                 (more than one element means something else is on the screen, \
-                 one element that the driver or the buffer format did not allow it)"
-            ),
-            None => {}
-        }
-        let queued = match rendered {
-            Ok((true, _)) => Ok(false),
-            Ok((false, _)) => surface
-                .queue_frame(())
-                .map(|()| true)
-                .map_err(|error| error.to_string()),
-            Err(error) => Err(error),
+            Err(error) => (Err(error), Some(Attempt::RenderFailed)),
         };
+        if let Some(attempt) = attempt {
+            scanout_stats.rendered(name, attempt, scanout, plane_error, scene_us, render_us);
+        }
         if matches!(queued, Ok(true)) {
             for panel in &scene.share_panels {
                 panel.presented_in(view);
             }
         }
-        if queued.is_err() && direct && boost.scanout_failed() {
+        if let (Err(error), Some(Attempt::SubmitFailed(FramePath::Direct))) = (&queued, attempt)
+            && boost.scanout_failed()
+        {
             warn!(
                 ?crtc,
-                "a directly shown frame was refused: this screen is composited from now on"
+                output = name.as_str(),
+                error,
+                "direct scanout submission failed: this screen is composited from now on"
             );
             gave_up = true;
         }
@@ -478,9 +498,15 @@ impl State {
                         crate::startup::reached(&format!("first frame shown on {}", screen.name));
                     }
                     let submitted = match surface.frame_submitted() {
-                        Ok(Some(_)) => true,
+                        Ok(Some(frame)) => {
+                            if let Some(frame) = frame {
+                                screen.scanout_stats.presented(&screen.name, frame);
+                            }
+                            true
+                        }
                         Ok(None) => false,
                         Err(error) => {
+                            screen.scanout_stats.abandon(&screen.name);
                             debug!(?crtc, %error, "frame not acknowledged");
                             false
                         }
@@ -561,4 +587,23 @@ impl State {
             self.redraw_one_screen(index);
         }
     }
+}
+
+/// Smithay only provides some reasons. A swapchain with no reason can mean no
+/// primary plane assignment was attempted at all (for example, another
+/// visible element needed composition). The cursor may have its own plane.
+fn refusal_reason(states: &RenderElementStates) -> Composition {
+    let mut cause = Composition::NoPrimaryAssignment;
+    for state in states.states.values() {
+        match state.presentation_state {
+            RenderElementPresentationState::Rendering {
+                reason: Some(RenderingReason::FormatUnsupported),
+            } => return Composition::FormatUnsupported,
+            RenderElementPresentationState::Rendering {
+                reason: Some(RenderingReason::ScanoutFailed),
+            } => cause = Composition::ScanoutFailed,
+            _ => {}
+        }
+    }
+    cause
 }

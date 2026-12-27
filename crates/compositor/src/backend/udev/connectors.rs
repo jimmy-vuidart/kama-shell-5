@@ -213,6 +213,7 @@ impl State {
         {
             set_feedback(&old, &feedback.usual);
         }
+        screen.scanout_stats.finish(&screen.name);
         screen.surface = None;
         screen.connection = Connection::Interrupted(now);
         screen.pacer.restart();

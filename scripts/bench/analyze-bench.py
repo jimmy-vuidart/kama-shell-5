@@ -7,10 +7,38 @@ import argparse
 import csv
 import json
 import math
+import re
 import statistics
 import sys
 from dataclasses import dataclass, asdict
 from pathlib import Path
+
+
+SCANOUT_COUNTERS = {
+    "attempts": "Tentatives de rendu",
+    "eligible": "Tentatives avec affichage direct autorisé",
+    "normal_composition": "Compositions sans tentative de direct",
+    "refused": "Choix du tampon du compositeur malgré le direct autorisé",
+    "plane_render_failed": "Erreurs de rendu avec plans autorisés",
+    "unchanged": "Images inchangées",
+    "render_failed": "Échecs de rendu sans image",
+    "submit_failed": "Échecs de soumission",
+    "submitted_direct": "Soumissions avec plan primaire direct",
+    "submitted_composited": "Soumissions avec plan primaire composé",
+    "presented_direct": "Présentations confirmées avec plan primaire direct",
+    "presented_composited": "Présentations confirmées avec plan primaire composé",
+    "abandoned": "Soumissions abandonnées faute de confirmation",
+    "scene_us": "Construction des scènes par sortie (µs cumulées)",
+    "render_us": "Rendu (µs cumulées)",
+    "queue_to_flip_us": "De la soumission au traitement du VBlank (µs cumulées)",
+}
+SCANOUT_FIELDS = re.compile(r'\b(\w+)=(?:"([^"\\]*)"|(\d+))(?=\s|$)')
+
+
+@dataclass
+class CoquilleEvents:
+    scanout: dict[str, dict[str, int]] | None = None
+    vrr_switches: int | None = None
 
 
 @dataclass
@@ -41,9 +69,7 @@ class RunMetrics:
     gpu_clock_avg_mhz: float | None = None
     vram_avg_mib: float | None = None
     gpu_power_avg_w: float | None = None
-    scanout_active: int = 0
-    scanout_failed: int = 0
-    vrr_switches: int = 0
+    coquille_events: CoquilleEvents | None = None
 
 
 def percentile(sorted_vals: list[float], pct: float) -> float:
@@ -151,22 +177,52 @@ def parse_system_metrics(sys_csv: Path) -> dict[str, float | str]:
     }
 
 
-def parse_coquille_events(log_path: Path) -> tuple[int, int, int]:
+def parse_coquille_events(log_path: Path) -> CoquilleEvents:
+    events = CoquilleEvents()
     if not log_path.is_file():
-        return (0, 0, 0)
-    active = 0
-    failed = 0
+        return events
+    previous: dict[str, tuple[int, dict[str, int]]] = {}
+    totals: dict[str, dict[str, int]] = {}
     vrr = 0
     with log_path.open("r", encoding="utf-8", errors="replace") as fh:
         for line in fh:
-            low = line.lower()
-            if "direct scanout: the buffer of the game is shown as it is" in low:
-                active += 1
-            elif "direct scanout failed" in low:
-                failed += 1
-            elif "variable refresh rate switched" in low:
+            if "variable refresh rate switched" in line:
                 vrr += 1
-    return (active, failed, vrr)
+            _, marker, payload = line.partition("scanout counters v1 ")
+            if not marker:
+                continue
+            fields = {
+                key: string or number for key, string, number in SCANOUT_FIELDS.findall(payload)
+            }
+            try:
+                output, event = fields["output"], fields["event"]
+                window = int(fields["window"])
+                counters = {key: int(fields[key]) for key in SCANOUT_COUNTERS}
+            except (KeyError, ValueError):
+                continue
+            if event == "begin":
+                previous[output] = (window, counters)
+                continue
+            if event not in ("sample", "end"):
+                continue
+            # Only intervals bounded by two snapshots inside the capture count.
+            baseline = previous.get(output)
+            if event == "end":
+                previous.pop(output, None)
+            else:
+                previous[output] = (window, counters)
+            if baseline is None or baseline[0] != window:
+                continue
+            delta = {key: value - baseline[1][key] for key, value in counters.items()}
+            if min(delta.values()) < 0:
+                continue
+            total = totals.setdefault(output, dict.fromkeys(SCANOUT_COUNTERS, 0))
+            for key, value in delta.items():
+                total[key] += value
+    events.scanout = totals or None
+    if vrr or totals:
+        events.vrr_switches = vrr
+    return events
 
 
 def compute_run_metrics(csv_path: Path) -> RunMetrics | None:
@@ -197,7 +253,7 @@ def compute_run_metrics(csv_path: Path) -> RunMetrics | None:
     over_33ms_pct = 100.0 * sum(1 for ft in frametimes if ft > 33.33) / len(frametimes)
 
     sys_info = parse_system_metrics(csv_path.parent / "system-metrics.csv")
-    scan_ok, scan_fail, vrr_sw = parse_coquille_events(csv_path.parent / "coquille-game-events.log")
+    events = parse_coquille_events(csv_path.parent / "coquille-game-events.log")
 
     return RunMetrics(
         name=f"{csv_path.parent.name}/{csv_path.name}",
@@ -226,9 +282,7 @@ def compute_run_metrics(csv_path: Path) -> RunMetrics | None:
         gpu_clock_avg_mhz=sys_info.get("gpu_clock_avg_mhz"),  # type: ignore[arg-type]
         vram_avg_mib=sys_info.get("vram_avg_mib"),  # type: ignore[arg-type]
         gpu_power_avg_w=sys_info.get("gpu_power_avg_w"),  # type: ignore[arg-type]
-        scanout_active=scan_ok,
-        scanout_failed=scan_fail,
-        vrr_switches=vrr_sw,
+        coquille_events=events,
     )
 
 
@@ -242,15 +296,20 @@ def find_mangohud_csvs(root: Path) -> list[Path]:
     return csvs
 
 
-def aggregate_runs(label: str, root: Path) -> tuple[list[RunMetrics], dict[str, float]]:
+def aggregate_runs(
+    label: str, root: Path
+) -> tuple[list[RunMetrics], dict[str, float], dict[Path, CoquilleEvents]]:
     runs: list[RunMetrics] = []
+    events_by_capture: dict[Path, CoquilleEvents] = {}
     for csv_path in find_mangohud_csvs(root):
         m = compute_run_metrics(csv_path)
         if m is not None:
             runs.append(m)
+            if m.coquille_events is not None:
+                events_by_capture[csv_path.parent] = m.coquille_events
 
     if not runs:
-        return ([], {})
+        return ([], {}, {})
 
     def avg_attr(attr: str) -> float:
         vals = [getattr(r, attr) for r in runs if getattr(r, attr) is not None]
@@ -276,11 +335,21 @@ def aggregate_runs(label: str, root: Path) -> tuple[list[RunMetrics], dict[str, 
         "gpu_clock_avg_mhz": avg_attr("gpu_clock_avg_mhz"),
         "vram_avg_mib": avg_attr("vram_avg_mib"),
         "gpu_power_avg_w": avg_attr("gpu_power_avg_w"),
-        "scanout_active": float(sum(r.scanout_active for r in runs)),
-        "scanout_failed": float(sum(r.scanout_failed for r in runs)),
-        "vrr_switches": float(sum(r.vrr_switches for r in runs)),
     }
-    return (runs, summary)
+    return (runs, summary, events_by_capture)
+
+
+def summarize_coquille_events(captures: dict[Path, CoquilleEvents]) -> CoquilleEvents:
+    totals: dict[str, dict[str, int]] = {}
+    switches = []
+    for events in captures.values():
+        if events.vrr_switches is not None:
+            switches.append(events.vrr_switches)
+        for output, counters in (events.scanout or {}).items():
+            total = totals.setdefault(output, dict.fromkeys(SCANOUT_COUNTERS, 0))
+            for key, value in counters.items():
+                total[key] += value
+    return CoquilleEvents(totals or None, sum(switches) if switches else None)
 
 
 def format_delta(base: float, target: float, higher_is_better: bool) -> str:
@@ -298,6 +367,7 @@ def render_markdown(
     base_sum: dict[str, float],
     tgt_label: str,
     tgt_sum: dict[str, float],
+    captures: dict[Path, CoquilleEvents],
 ) -> str:
     rows = [
         ("Runs", "runs", "{:.0f}", None),
@@ -330,13 +400,28 @@ def render_markdown(
         delta = "-" if hib is None else format_delta(b, t, hib)
         lines.append(f"| {title} | {fmt.format(b)} | {fmt.format(t)} | {delta} |")
 
+    events = summarize_coquille_events(captures)
+    vrr = "non mesuré" if events.vrr_switches is None else str(events.vrr_switches)
     lines.extend([
         "",
         f"## Diagnostic Coquille ({tgt_label})",
-        f"- Direct scanout activé (événements) : {int(tgt_sum.get('scanout_active', 0))}",
-        f"- Direct scanout échoué (événements) : {int(tgt_sum.get('scanout_failed', 0))}",
-        f"- Commutations VRR : {int(tgt_sum.get('vrr_switches', 0))}",
+        "",
+        f"- Commutations VRR observées : {vrr}",
     ])
+    if events.scanout is None:
+        lines.append("- Présentations DRM en plein écran : non mesurées")
+    else:
+        measured = sum(capture.scanout is not None for capture in captures.values())
+        outputs = sorted(events.scanout)
+        lines.extend([
+            f"- Compteurs DRM en plein écran, {measured}/{len(captures)} captures mesurées",
+            "",
+            "| Compteur | " + " | ".join(outputs) + " |",
+            "|---|" + "---:|" * len(outputs),
+        ])
+        for key, title in SCANOUT_COUNTERS.items():
+            values = [str(events.scanout[output][key]) for output in outputs]
+            lines.append(f"| {title} | " + " | ".join(values) + " |")
     return "\n".join(lines) + "\n"
 
 
@@ -350,8 +435,8 @@ def main() -> int:
     parser.add_argument("--json", type=Path, help="Write raw JSON summary to path")
     args = parser.parse_args()
 
-    base_runs, base_sum = aggregate_runs(args.baseline_label, args.baseline)
-    tgt_runs, tgt_sum = aggregate_runs(args.target_label, args.target)
+    base_runs, base_sum, base_captures = aggregate_runs(args.baseline_label, args.baseline)
+    tgt_runs, tgt_sum, tgt_captures = aggregate_runs(args.target_label, args.target)
 
     if not base_runs:
         print(f"Error: no valid MangoHud CSV files found in {args.baseline}", file=sys.stderr)
@@ -360,7 +445,7 @@ def main() -> int:
         print(f"Error: no valid MangoHud CSV files found in {args.target}", file=sys.stderr)
         return 1
 
-    md = render_markdown(args.baseline_label, base_sum, args.target_label, tgt_sum)
+    md = render_markdown(args.baseline_label, base_sum, args.target_label, tgt_sum, tgt_captures)
     print(md)
 
     if args.markdown:
@@ -370,8 +455,14 @@ def main() -> int:
     if args.json:
         args.json.parent.mkdir(parents=True, exist_ok=True)
         payload = {
-            "baseline": {"label": args.baseline_label, "summary": base_sum, "runs": [asdict(r) for r in base_runs]},
-            "target": {"label": args.target_label, "summary": tgt_sum, "runs": [asdict(r) for r in tgt_runs]},
+            "baseline": {
+                "label": args.baseline_label, "summary": base_sum, "runs": [asdict(r) for r in base_runs],
+                "coquille_events": asdict(summarize_coquille_events(base_captures)),
+            },
+            "target": {
+                "label": args.target_label, "summary": tgt_sum, "runs": [asdict(r) for r in tgt_runs],
+                "coquille_events": asdict(summarize_coquille_events(tgt_captures)),
+            },
         }
         args.json.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 

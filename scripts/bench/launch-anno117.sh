@@ -61,24 +61,35 @@ printf '\noutput_folder=%s\n' "$RUN_DIR" >> "$RUN_CONF"
 } > "$RUN_DIR/env.txt"
 
 COQUILLE_LOG="${XDG_STATE_HOME:-$HOME/.local/state}/coquille/session.log"
-COQUILLE_LOG_START_LINE=0
+log_start_id=""
+log_start_size=0
+log_first_line=""
 if [[ -f "$COQUILLE_LOG" ]]; then
-    COQUILLE_LOG_START_LINE="$(wc -l < "$COQUILLE_LOG")"
+    read -r log_start_id log_start_size < <(stat -c '%d:%i %s' "$COQUILLE_LOG") || true
+    log_first_line="$(head -n 1 "$COQUILLE_LOG" 2>/dev/null || true)"
 fi
+
+collect_coquille_events() {
+    local log_id log_size
+    [[ -n "$log_start_id" ]] || return 0
+    read -r log_id log_size < <(stat -c '%d:%i %s' "$COQUILLE_LOG" 2>/dev/null) || return 0
+    # A new session can truncate session.log without changing its inode.
+    [[ "$log_id" == "$log_start_id" && "$log_size" -ge "$log_start_size" ]] || return 0
+    [[ "$log_start_size" == 0 || "$(head -n 1 "$COQUILLE_LOG")" == "$log_first_line" ]] || return 0
+    dd if="$COQUILLE_LOG" iflag=skip_bytes,count_bytes skip="$log_start_size" \
+        count="$((log_size - log_start_size))" status=none \
+        | grep -E 'scanout (counters v1|render path changed|submission changed|presentation changed|submission failed)|variable refresh rate' \
+        > "$RUN_DIR/coquille-game-events.log" || true
+}
 
 MONITOR_PID=""
 cleanup() {
+    collect_coquille_events
     if [[ -n "$MONITOR_PID" ]] && kill -0 "$MONITOR_PID" 2>/dev/null; then
         kill "$MONITOR_PID" 2>/dev/null || true
         wait "$MONITOR_PID" 2>/dev/null || true
     fi
 
-    # Extract Coquille game-mode events (direct scanout / VRR / anchored) that occurred during this run
-    if [[ -f "$COQUILLE_LOG" ]]; then
-        tail -n +"$((COQUILLE_LOG_START_LINE + 1))" "$COQUILLE_LOG" \
-            | grep -E "direct scanout|variable refresh rate|anchored|boost" \
-            > "$RUN_DIR/coquille-game-events.log" || true
-    fi
 }
 trap cleanup EXIT
 

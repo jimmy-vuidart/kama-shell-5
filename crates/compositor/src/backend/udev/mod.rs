@@ -14,6 +14,7 @@ mod connectors;
 mod devices;
 mod edid;
 mod render;
+mod scanout;
 mod session;
 mod setup;
 
@@ -69,20 +70,21 @@ use super::hotplug::{Connection, should_draw_screen};
 
 use super::pacing::{FramePacer, Outcome};
 use crate::config::{GameConfig, MouseConfig, ScaleConfig, TouchpadClick, TouchpadConfig};
-use crate::game::{Boost, FrameNote};
+use crate::game::Boost;
 use crate::outputs::{Connected, ModeInfo, RoleConfig, assign_roles, origins, pick_mode};
 use crate::render::scene::{self, Layers, PanelAnimation, SceneElement};
 use crate::render::shaders::Shaders;
 use crate::shell::ScreenInfo;
 use crate::state::State;
+use scanout::{Attempt, Composition, FramePath, ScanoutFrame, ScanoutStats};
 
 type Allocator = GbmAllocator<DrmDeviceFd>;
 
 type Exporter = GbmFramebufferExporter<DrmDeviceFd>;
 
-type OutputManager = DrmOutputManager<Allocator, Exporter, (), DrmDeviceFd>;
+type OutputManager = DrmOutputManager<Allocator, Exporter, Option<ScanoutFrame>, DrmDeviceFd>;
 
-type ScreenSurface = DrmOutput<Allocator, Exporter, (), DrmDeviceFd>;
+type ScreenSurface = DrmOutput<Allocator, Exporter, Option<ScanoutFrame>, DrmDeviceFd>;
 
 /// Eight bits per channel, which every screen and driver accepts. Tried in
 /// order: the screen needs no alpha channel, so those without come first.
@@ -118,6 +120,7 @@ struct Screen {
     shown: bool,
     /// Game mode: the shortcuts this screen may still take.
     boost: Boost,
+    scanout_stats: ScanoutStats,
     /// The refresh rate follows the game at the moment.
     vrr_on: bool,
     /// The screen and the driver can follow a game without a mode set.
@@ -235,6 +238,9 @@ impl Udev {
     /// out was seen to wait 3 s per screen on NVIDIA (decisions-techniques.md), with
     /// nothing gained since the next owner sets them up again.
     pub fn leave_screens(&mut self) {
+        for screen in &mut self.screens {
+            screen.scanout_stats.finish(&screen.name);
+        }
         self.manager.pause();
     }
 
@@ -323,6 +329,7 @@ impl Udev {
         } else {
             info!("powering outputs off (DPMS off)");
             for screen in &mut self.screens {
+                screen.scanout_stats.finish(&screen.name);
                 screen.pacer.stop();
                 screen.vrr_on = false;
                 let Some(surface) = &screen.surface else {

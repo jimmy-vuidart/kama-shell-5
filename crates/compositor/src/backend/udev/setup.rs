@@ -472,6 +472,7 @@ pub(super) fn light(
         frame: Duration::from_secs_f64(1000.0 / f64::from(mode.refresh.max(1))),
         shown: false,
         boost: Boost::new(game.direct_scanout(), game.vrr() && vrr_usable),
+        scanout_stats: ScanoutStats::default(),
         vrr_on: false,
         vrr_usable,
     };
