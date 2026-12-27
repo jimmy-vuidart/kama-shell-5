@@ -112,7 +112,7 @@ fi
 # The file chooser portal opens picker windows on the Wayland screens, so the
 # compositor starts it with WAYLAND_DISPLAY and COQUILLE_SOCKET set.
 if [ -n "$owns_services" ] && [ -x "$here/coquille-files" ]; then
-    set -- --spawn "exec \"$here/coquille-files\" --portal >>\"$state/files.log\" 2>&1" "$@"
+    set -- --spawn "exec \"$here/coquille-files\" --portal --session >>\"$state/files.log\" 2>&1" "$@"
 fi
 exec "$here/coquille" --backend hardware --log-file "$state/session.log" \
     --spawn "exec \"$here/coquille-dock-watch\"" "$@"

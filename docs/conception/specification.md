@@ -94,6 +94,7 @@ Précisions décidées en phase 3 (à revoir si elles gênent) :
 
 ## Opérations dans Fichiers
 
+- Le portail de sélection de fichiers suit la session Coquille. Quand le compositeur, le bus D-Bus ou le nom du portail disparaît, le service ferme les dialogues ouverts et efface leurs fichiers temporaires.
 - Renommer refuse un nom occupé, y compris par un lien symbolique dont la cible manque. Une copie, un déplacement ou une restauration choisit un nom suffixé si la destination existe déjà.
 - Une copie conserve les droits Unix des dossiers. Elle apparaît sous son nom final une fois terminée. Un déplacement entre volumes supprime la source après cette publication. L’annulation interrompt l’élément en cours avant sa publication et les éléments déjà terminés restent disponibles.
 - Vider la corbeille signale les erreurs rencontrées et conserve la fiche de restauration des éléments dont la suppression échoue.

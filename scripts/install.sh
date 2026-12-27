@@ -326,7 +326,7 @@ mkdir -p "$(dirname "$files_dbus_service")"
 cat >"$files_dbus_service" <<SERVICE
 [D-BUS Service]
 Name=org.freedesktop.impl.portal.desktop.coquille-files
-Exec=$files_bin --portal
+Exec=$files_bin --portal --session
 SERVICE
 
 if command -v update-desktop-database >/dev/null; then

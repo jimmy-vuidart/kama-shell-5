@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Child, Command};
 use std::time::Instant;
 
 use coquille_model::{OutputId, OutputRole, Point as ModelPoint, Rect, Scale, WindowId};
@@ -42,7 +42,7 @@ use smithay::wayland::viewporter::ViewporterState;
 use smithay::wayland::xdg_activation::XdgActivationState;
 use smithay::wayland::xwayland_shell::XWaylandShellState;
 use smithay::xwayland::X11Wm;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use crate::animation::Pace;
 use crate::app_theme::AppTheme;
@@ -232,6 +232,8 @@ pub struct State {
     pub greeter: bool,
     /// Once the login screen is started, nothing more is.
     pub spawn_closed: bool,
+    /// Shell commands whose status no other component needs.
+    children: Vec<Child>,
     pub shares_appearance: bool,
 
     pub outputs: Vec<ScreenOutput>,
@@ -442,6 +444,7 @@ impl State {
             config_path: options.config_path,
             greeter: options.greeter,
             spawn_closed: false,
+            children: Vec::new(),
             shares_appearance: options.shares_appearance,
             outputs,
             backend,
@@ -708,14 +711,32 @@ impl State {
     }
 
     /// Runs a shell command as a client of this compositor.
-    pub fn spawn(&self, command: &str) {
-        // Reaped elsewhere, or not at all (ticket 10).
-        let _ = self.spawn_child(command);
+    pub fn spawn(&mut self, command: &str) {
+        if let Some(child) = self.spawn_child(command) {
+            self.children.push(child);
+        }
+    }
+
+    /// Called by the event-loop timer, independently of frames. The greeter's
+    /// first child and Smithay's XWayland server have their own waiters.
+    pub fn reap_children(&mut self) {
+        self.children.retain_mut(|child| match child.try_wait() {
+            Ok(None) => true,
+            Ok(Some(status)) => {
+                debug!(pid = child.id(), %status, "reaped shell command");
+                false
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => true,
+            Err(error) => {
+                warn!(pid = child.id(), %error, "cannot wait for shell command");
+                false
+            }
+        });
     }
 
     /// Runs a shell command as a client of this compositor, and gives its
     /// process.
-    pub fn spawn_child(&self, command: &str) -> Option<std::process::Child> {
+    pub fn spawn_child(&self, command: &str) -> Option<Child> {
         if self.spawn_closed {
             warn!(command, "the login screen starts nothing");
             return None;

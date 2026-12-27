@@ -485,18 +485,25 @@ fn main() -> anyhow::Result<()> {
             .map_err(|error| anyhow::anyhow!("cannot arm a debug input timer: {error}"))?;
     }
 
+    const REAP_INTERVAL: Duration = Duration::from_millis(500);
+    handle
+        .insert_source(Timer::from_duration(REAP_INTERVAL), |_, _, state| {
+            state.reap_children();
+            TimeoutAction::ToDuration(REAP_INTERVAL)
+        })
+        .map_err(|error| anyhow::anyhow!("cannot arm the child reaping timer: {error}"))?;
+
     if cli.greeter {
         // greetd starts the session once the login screen is gone: the
         // compositor goes with its first program.
-        let mut children = cli
-            .spawn
-            .iter()
-            .filter_map(|command| state.spawn_child(command));
-        let Some(login) = children.next() else {
+        let mut commands = cli.spawn.iter();
+        let Some(login) = commands.find_map(|command| state.spawn_child(command)) else {
             anyhow::bail!("--greeter requires a login program that starts successfully");
         };
         watch_login(&handle, login)?;
-        children.for_each(drop);
+        for command in commands {
+            state.spawn(command);
+        }
         state.spawn_closed = true;
     } else {
         for command in &cli.spawn {

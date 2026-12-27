@@ -48,7 +48,6 @@ quotidien (bilan du 26 octobre 2026 ; 03, 22, 23 et 35 sont faits le
 |---|---|---|---|
 | 05 | [`apply_arrangement` retouche toutes les fenêtres](05-apply-arrangement.md) | dette, performance | imbriqué |
 | 06 | [Plusieurs tests de survol par événement souris](06-tests-de-survol.md) | performance | imbriqué |
-| 10 | [Les programmes lancés par le compositeur restent en zombies](10-processus-zombies.md) | fuite | imbriqué |
 
 ## Priorité faible
 

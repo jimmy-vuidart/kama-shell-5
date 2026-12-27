@@ -36,6 +36,10 @@ struct Cli {
     #[arg(long)]
     portal: bool,
 
+    /// Exiger une session coquille en cours (utilisé avec --portal).
+    #[arg(long, requires = "portal")]
+    session: bool,
+
     /// S'arrêter lorsque ce PID se termine (utilisé avec --portal).
     #[arg(long, value_name = "PID")]
     until: Option<u32>,
@@ -58,7 +62,7 @@ fn main() -> iced::Result {
     coquille_ui::logging::init("coquille_files", true);
 
     if cli.portal {
-        if let Err(err) = backend::portal::run_portal_daemon(cli.until) {
+        if let Err(err) = backend::portal::run_portal_daemon(cli.session, cli.until) {
             tracing::error!(%err, "portal daemon exited with error");
             std::process::exit(1);
         }

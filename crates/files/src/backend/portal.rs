@@ -1,22 +1,30 @@
 //! XDG Desktop Portal `FileChooser` backend (`org.freedesktop.impl.portal.FileChooser`)
 //! implemented in pure Rust over D-Bus (`zbus`).
 //!
-//! Run with `coquille-files --portal` (optionally `--until <pid>` to exit when
-//! the compositor stops). Each incoming `OpenFile` / `SaveFile` / `SaveFiles`
+//! Run with `coquille-files --portal --session` to follow the shell session,
+//! or `--portal` for standalone use. Each incoming `OpenFile` / `SaveFile` / `SaveFiles`
 //! request spawns `coquille-files` in modal picker mode so multiple dialogs or
 //! cancellation via `org.freedesktop.impl.portal.Request::Close` never block
 //! the D-Bus service.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::future::pending;
 use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::fd::OwnedFd;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use tokio::sync::{Mutex, oneshot};
+use futures_util::StreamExt;
+use rustix::process::{Pid, PidfdFlags, pidfd_open};
+use tokio::io::unix::AsyncFd;
+use tokio::net::UnixStream;
+use tokio::signal::unix::{SignalKind, signal};
+use tokio::sync::{Mutex, RwLock, oneshot, watch};
 use tracing::{info, warn};
+use zbus::fdo::{DBusProxy, RequestNameFlags};
 use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 use zbus::{Connection, ObjectServer, interface};
 
@@ -26,21 +34,67 @@ use crate::model::places::encode_file_uri;
 pub const PORTAL_BUS_NAME: &str = "org.freedesktop.impl.portal.desktop.coquille-files";
 pub const PORTAL_OBJECT_PATH: &str = "/org/freedesktop/portal/desktop";
 
-/// Runs the `FileChooser` portal D-Bus daemon until interrupted or `--until` exits.
-pub fn run_portal_daemon(until_pid: Option<u32>) -> Result<(), String> {
+/// Runs the portal for as long as it owns its bus name and the session is alive.
+pub fn run_portal_daemon(require_session: bool, until_pid: Option<u32>) -> Result<(), String> {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .map_err(|e| format!("Tokio runtime error: {e}"))?;
 
     rt.block_on(async move {
+        let mut terminate = signal(SignalKind::terminate())
+            .map_err(|e| format!("Surveillance de SIGTERM impossible : {e}"))?;
+        let process = match until_pid {
+            Some(pid) => {
+                let pid = i32::try_from(pid)
+                    .ok()
+                    .filter(|&pid| pid > 0)
+                    .and_then(Pid::from_raw)
+                    .ok_or_else(|| format!("PID de session invalide : {pid}"))?;
+                let fd = match pidfd_open(pid, PidfdFlags::empty()) {
+                    Ok(fd) => fd,
+                    Err(rustix::io::Errno::SRCH) => return Ok(()),
+                    Err(e) => return Err(format!("Surveillance du PID {pid} impossible : {e}")),
+                };
+                let fd = AsyncFd::new(fd)
+                    .map_err(|e| format!("Surveillance du PID {pid} impossible : {e}"))?;
+                Some(fd)
+            }
+            None => None,
+        };
+
+        let socket = coquille_ipc::socket_from_env();
+        let gui_env = if std::env::var_os("WAYLAND_DISPLAY").is_none() || socket.is_none() {
+            read_session_gui_env().await
+        } else {
+            Vec::new()
+        };
+        let socket = if socket.is_none() && require_session {
+            gui_env.iter().find_map(|(key, value)| {
+                (key == coquille_ipc::SOCKET_ENV).then(|| PathBuf::from(value))
+            })
+        } else {
+            socket
+        };
+        let session = match socket {
+            Some(path) => Some(UnixStream::connect(&path).await.map_err(|e| {
+                format!(
+                    "Connexion à la session coquille ({}) impossible : {e}",
+                    path.display()
+                )
+            })?),
+            None if require_session => return Err("Aucune session coquille en cours".to_owned()),
+            None => None,
+        };
+
         let conn = Connection::session()
             .await
             .map_err(|e| format!("Connexion au bus D-Bus de session impossible : {e}"))?;
 
+        let dialogs = Arc::new(Dialogs::default());
         let service = FileChooserPortal {
-            conn: conn.clone(),
-            active: Arc::new(Mutex::new(HashMap::new())),
+            dialogs: Arc::clone(&dialogs),
+            gui_env,
         };
 
         conn.object_server()
@@ -48,30 +102,67 @@ pub fn run_portal_daemon(until_pid: Option<u32>) -> Result<(), String> {
             .await
             .map_err(|e| format!("Enregistrement objet portail impossible : {e}"))?;
 
-        conn.request_name(PORTAL_BUS_NAME)
-            .await
-            .map_err(|e| format!("Impossible de réserver {PORTAL_BUS_NAME} : {e}"))?;
+        let reason = {
+            let dbus = DBusProxy::new(&conn).await.map_err(|e| e.to_string())?;
+            // Subscribe before claiming the name so an immediate replacement is seen.
+            let mut lost = dbus
+                .receive_name_lost_with_args(&[(0, PORTAL_BUS_NAME)])
+                .await
+                .map_err(|e| e.to_string())?;
+            let flags = RequestNameFlags::AllowReplacement | RequestNameFlags::DoNotQueue;
+            conn.request_name_with_flags(PORTAL_BUS_NAME, flags)
+                .await
+                .map_err(|e| format!("Impossible de réserver {PORTAL_BUS_NAME} : {e}"))?;
 
-        info!(bus_name = PORTAL_BUS_NAME, "FileChooser portal ready");
-
-        if let Some(pid) = until_pid {
-            let proc_dir = PathBuf::from(format!("/proc/{pid}"));
-            loop {
-                tokio::select! {
-                    _ = tokio::signal::ctrl_c() => break,
-                    _ = tokio::time::sleep(Duration::from_secs(1)) => {
-                        if !proc_dir.exists() {
-                            info!(pid, "watched process exited, stopping portal");
-                            break;
-                        }
-                    }
+            info!(bus_name = PORTAL_BUS_NAME, "FileChooser portal ready");
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => "interrupted",
+                _ = terminate.recv() => "terminated",
+                _ = conn.closed() => "D-Bus disconnected",
+                signal = lost.next() => {
+                    if signal.is_some() { "D-Bus name lost" } else { "D-Bus disconnected" }
                 }
+                _ = session_ended(session) => "compositor disconnected",
+                _ = process_ended(process) => "watched process exited",
             }
-        } else {
-            let _ = tokio::signal::ctrl_c().await;
-        }
+        };
+
+        info!(reason, "stopping FileChooser portal");
+        dialogs.stopping.send_replace(true);
+        let _ = conn
+            .object_server()
+            .remove::<FileChooserPortal, _>(PORTAL_OBJECT_PATH)
+            .await;
+        // Wait for picker children and their request files to be gone before
+        // dropping the runtime. Allow pending cancellation replies to go out.
+        drop(dialogs.running.write().await);
+        let _ = tokio::time::timeout(Duration::from_secs(1), conn.graceful_shutdown()).await;
         Ok(())
     })
+}
+
+async fn session_ended(session: Option<UnixStream>) {
+    if let Some(mut stream) = session {
+        // The socket carries snapshots. Drain them and stop on EOF or error.
+        let _ = tokio::io::copy(&mut stream, &mut tokio::io::sink()).await;
+    } else {
+        pending().await
+    }
+}
+
+async fn process_ended(process: Option<AsyncFd<OwnedFd>>) {
+    if let Some(fd) = process {
+        let _ = fd.readable().await;
+    } else {
+        pending().await
+    }
+}
+
+#[derive(Default)]
+struct Dialogs {
+    active: Mutex<HashMap<String, ActiveRequest>>,
+    stopping: watch::Sender<bool>,
+    running: RwLock<()>,
 }
 
 struct ActiveRequest {
@@ -80,14 +171,14 @@ struct ActiveRequest {
 
 struct PortalRequestHandle {
     handle_path: String,
-    active: Arc<Mutex<HashMap<String, ActiveRequest>>>,
+    dialogs: Arc<Dialogs>,
 }
 
 #[interface(name = "org.freedesktop.impl.portal.Request")]
 impl PortalRequestHandle {
     async fn close(&self) {
-        let mut guard = self.active.lock().await;
-        if let Some(mut req) = guard.remove(&self.handle_path)
+        let mut guard = self.dialogs.active.lock().await;
+        if let Some(req) = guard.get_mut(&self.handle_path)
             && let Some(tx) = req.cancel_tx.take()
         {
             let _ = tx.send(());
@@ -96,8 +187,8 @@ impl PortalRequestHandle {
 }
 
 struct FileChooserPortal {
-    conn: Connection,
-    active: Arc<Mutex<HashMap<String, ActiveRequest>>>,
+    dialogs: Arc<Dialogs>,
+    gui_env: Vec<(String, String)>,
 }
 
 #[interface(name = "org.freedesktop.impl.portal.FileChooser")]
@@ -109,6 +200,7 @@ impl FileChooserPortal {
         _parent_window: &str,
         title: &str,
         options: HashMap<String, OwnedValue>,
+        #[zbus(object_server)] server: &ObjectServer,
     ) -> zbus::fdo::Result<(u32, HashMap<String, OwnedValue>)> {
         let multiple = opt_bool(&options, "multiple").unwrap_or(false);
         let directory = opt_bool(&options, "directory").unwrap_or(false);
@@ -120,7 +212,7 @@ impl FileChooserPortal {
             PickerMode::OpenFile
         };
         let req = build_request(mode, app_id, title, &options);
-        Ok(self.run_dialog(handle.as_str().to_owned(), req).await)
+        Ok(self.run_dialog(server, handle, req).await)
     }
 
     async fn save_file(
@@ -130,9 +222,10 @@ impl FileChooserPortal {
         _parent_window: &str,
         title: &str,
         options: HashMap<String, OwnedValue>,
+        #[zbus(object_server)] server: &ObjectServer,
     ) -> zbus::fdo::Result<(u32, HashMap<String, OwnedValue>)> {
         let req = build_request(PickerMode::SaveFile, app_id, title, &options);
-        Ok(self.run_dialog(handle.as_str().to_owned(), req).await)
+        Ok(self.run_dialog(server, handle, req).await)
     }
 
     async fn save_files(
@@ -142,55 +235,63 @@ impl FileChooserPortal {
         _parent_window: &str,
         title: &str,
         options: HashMap<String, OwnedValue>,
+        #[zbus(object_server)] server: &ObjectServer,
     ) -> zbus::fdo::Result<(u32, HashMap<String, OwnedValue>)> {
         let req = build_request(PickerMode::SaveFiles, app_id, title, &options);
-        Ok(self.run_dialog(handle.as_str().to_owned(), req).await)
+        Ok(self.run_dialog(server, handle, req).await)
     }
 }
 
 impl FileChooserPortal {
     async fn run_dialog(
         &self,
-        handle_path: String,
+        server: &ObjectServer,
+        handle: ObjectPath<'_>,
         request: PickerRequest,
     ) -> (u32, HashMap<String, OwnedValue>) {
+        let _running = self.dialogs.running.read().await;
+        let mut stopping = self.dialogs.stopping.subscribe();
+        let cancelled = || build_dbus_result(&request, PickerResponse::cancelled());
+        if *stopping.borrow() {
+            return cancelled();
+        }
+
         let (cancel_tx, cancel_rx) = oneshot::channel();
+        let handle_path = handle.as_str();
         {
-            let mut guard = self.active.lock().await;
-            guard.insert(
-                handle_path.clone(),
-                ActiveRequest {
-                    cancel_tx: Some(cancel_tx),
-                },
-            );
+            let mut guard = self.dialogs.active.lock().await;
+            let Entry::Vacant(entry) = guard.entry(handle_path.to_owned()) else {
+                return cancelled();
+            };
+            entry.insert(ActiveRequest {
+                cancel_tx: Some(cancel_tx),
+            });
         }
 
         let req_obj = PortalRequestHandle {
-            handle_path: handle_path.clone(),
-            active: Arc::clone(&self.active),
+            handle_path: handle_path.to_owned(),
+            dialogs: Arc::clone(&self.dialogs),
         };
-        let registered = if let Ok(path) = ObjectPath::try_from(handle_path.as_str()) {
-            self.conn.object_server().at(path, req_obj).await.is_ok()
-        } else {
-            false
-        };
-
-        let response = spawn_picker_process(&request, cancel_rx).await;
-
-        {
-            let mut guard = self.active.lock().await;
-            guard.remove(&handle_path);
-        }
-        if registered && let Ok(path) = ObjectPath::try_from(handle_path.as_str()) {
-            let server: &ObjectServer = self.conn.object_server();
-            let _ = server.remove::<PortalRequestHandle, _>(path).await;
+        if !matches!(server.at(handle.clone(), req_obj).await, Ok(true)) {
+            self.dialogs.active.lock().await.remove(handle_path);
+            return cancelled();
         }
 
+        let cancel = async {
+            tokio::select! {
+                _ = cancel_rx => {},
+                _ = stopping.wait_for(|stopping| *stopping) => {},
+            }
+        };
+        let response = spawn_picker_process(&request, &self.gui_env, cancel).await;
+
+        let _ = server
+            .remove::<PortalRequestHandle, _>(handle.clone())
+            .await;
+        self.dialogs.active.lock().await.remove(handle_path);
         build_dbus_result(&request, response)
     }
 }
-
-static PICKER_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Returns whether `name` is a single safe path segment (no separators, `.`,
 /// `..`, root/prefix, or null bytes).
@@ -202,49 +303,33 @@ pub fn is_single_filename(name: &str) -> bool {
     matches!(components.next(), Some(Component::Normal(_))) && components.next().is_none()
 }
 
-/// Returns a private (`0700`) directory for exchanging picker request/response
-/// JSON files, preferring `$XDG_RUNTIME_DIR`.
-fn private_picker_dir() -> std::io::Result<PathBuf> {
-    let base = coquille_config::paths::runtime_dir().unwrap_or_else(std::env::temp_dir);
-    let dir = base.join(format!("coquille-files-picker-{}", std::process::id()));
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&dir)?;
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
-    Ok(dir)
-}
-
 fn create_private_file(path: &Path, contents: &[u8]) -> std::io::Result<()> {
-    let mut file = std::fs::OpenOptions::new()
+    std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
-        .open(path)?;
-    file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-    if !contents.is_empty() {
-        file.write_all(contents)?;
-    }
-    Ok(())
+        .open(path)?
+        .write_all(contents)
 }
 
 async fn spawn_picker_process(
     request: &PickerRequest,
-    cancel_rx: oneshot::Receiver<()>,
+    gui_env: &[(String, String)],
+    cancel: impl Future<Output = ()>,
 ) -> PickerResponse {
     let exe = resolve_picker_exe();
 
-    let Ok(dir) = private_picker_dir() else {
+    // The directory and both exchange files are removed on every exit path.
+    let base = coquille_config::paths::runtime_dir().unwrap_or_else(std::env::temp_dir);
+    let Ok(dir) = tempfile::Builder::new()
+        .prefix("coquille-files-picker-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir_in(base)
+    else {
         return PickerResponse::cancelled();
     };
-    let nonce = format!(
-        "{}-{}-{}",
-        std::process::id(),
-        PICKER_SEQ.fetch_add(1, Ordering::Relaxed),
-        chrono::Local::now().timestamp_nanos_opt().unwrap_or(0)
-    );
-    let req_file = dir.join(format!("req-{nonce}.json"));
-    let res_file = dir.join(format!("res-{nonce}.json"));
+    let req_file = dir.path().join("request.json");
+    let res_file = dir.path().join("response.json");
 
     let Ok(json) = serde_json::to_string(request) else {
         return PickerResponse::cancelled();
@@ -253,7 +338,6 @@ async fn spawn_picker_process(
         return PickerResponse::cancelled();
     }
     if create_private_file(&res_file, &[]).is_err() {
-        let _ = std::fs::remove_file(&req_file);
         return PickerResponse::cancelled();
     }
 
@@ -264,15 +348,9 @@ async fn spawn_picker_process(
         .arg("--pick-response")
         .arg(&res_file);
 
-    // If the portal daemon started before the compositor exported WAYLAND_DISPLAY
-    // (or was D-Bus activated early), pull the live session variables from systemd.
-    if std::env::var_os("WAYLAND_DISPLAY").is_none()
-        || std::env::var_os("COQUILLE_SOCKET").is_none()
-    {
-        for (key, val) in read_session_gui_env().await {
-            if std::env::var_os(&key).is_none() {
-                cmd.env(key, val);
-            }
+    for (key, val) in gui_env {
+        if std::env::var_os(key).is_none() {
+            cmd.env(key, val);
         }
     }
 
@@ -280,32 +358,23 @@ async fn spawn_picker_process(
         Ok(c) => c,
         Err(error) => {
             warn!(exe = %exe.display(), %error, "failed to spawn picker UI");
-            let _ = std::fs::remove_file(&req_file);
-            let _ = std::fs::remove_file(&res_file);
             return PickerResponse::cancelled();
         }
     };
 
-    let cancelled = tokio::select! {
-        _ = child.wait() => false,
-        _ = cancel_rx => {
-            let _ = child.kill().await;
-            true
+    tokio::select! {
+        biased;
+        _ = cancel => {
+            if let Err(error) = child.kill().await {
+                warn!(%error, "cannot stop picker UI");
+            }
+            PickerResponse::cancelled()
         }
-    };
-
-    let response = if cancelled {
-        PickerResponse::cancelled()
-    } else {
-        std::fs::read_to_string(&res_file)
+        _ = child.wait() => std::fs::read_to_string(&res_file)
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_else(PickerResponse::cancelled)
-    };
-
-    let _ = std::fs::remove_file(&req_file);
-    let _ = std::fs::remove_file(&res_file);
-    response
+            .unwrap_or_else(PickerResponse::cancelled),
+    }
 }
 
 /// Resolves the `coquille-files` executable even if the running portal binary
@@ -337,16 +406,17 @@ fn strip_deleted_suffix(path: &std::path::Path) -> PathBuf {
 
 async fn read_session_gui_env() -> Vec<(String, String)> {
     let mut vars = Vec::new();
-    if let Ok(out) = tokio::process::Command::new("systemctl")
+    let output = tokio::process::Command::new("systemctl")
         .args(["--user", "show-environment"])
-        .output()
-        .await
+        .kill_on_drop(true)
+        .output();
+    if let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(1), output).await
         && out.status.success()
     {
         let text = String::from_utf8_lossy(&out.stdout);
         for line in text.lines() {
             if let Some((k, v)) = line.split_once('=')
-                && matches!(k, "WAYLAND_DISPLAY" | "COQUILLE_SOCKET" | "DISPLAY")
+                && matches!(k, "WAYLAND_DISPLAY" | coquille_ipc::SOCKET_ENV | "DISPLAY")
                 && !v.is_empty()
             {
                 vars.push((k.to_owned(), v.to_owned()));
