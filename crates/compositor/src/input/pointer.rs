@@ -507,6 +507,18 @@ impl State {
         let Some(pointer) = self.seat.get_pointer() else {
             return;
         };
+        let location = pointer.current_location();
+        let point = model_point(location);
+        let handled = match state {
+            ButtonState::Pressed if !pointer.is_grabbed() && self.gesture.is_none() => {
+                self.share_press(point, button, button == BTN_LEFT)
+            }
+            ButtonState::Released => self.share_release(point, button),
+            _ => false,
+        };
+        if handled {
+            return;
+        }
         if self.is_locked() {
             let serial = SERIAL_COUNTER.next_serial();
             if state == ButtonState::Pressed {
@@ -524,7 +536,6 @@ impl State {
             pointer.frame(self);
             return;
         }
-        let location = pointer.current_location();
         if let Some(mode) = self.screenshot_mode {
             match (state, button) {
                 (ButtonState::Pressed, BTN_RIGHT) => {

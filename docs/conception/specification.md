@@ -92,6 +92,12 @@ Précisions décidées en phase 3 (à revoir si elles gênent) :
 - Pour la veille demandée ailleurs, la fermeture du capot suit la politique de logind. Coquille masque le bureau dès l'annonce de la veille. Il garde l'inhibiteur de délai jusqu'au verrouillage confirmé, dans la limite accordée par logind. Si le verrouilleur tarde, manque ou s'arrête, le bureau et ses entrées restent inaccessibles à la reprise. **Super+L** permet de relancer le verrouilleur sur l'écran protégé.
 - L'extinction des écrans après inactivité règle uniquement l'éclairage des écrans. La veille de la machine utilise le verrouillage de session.
 
+## Partage d’écran sous Linux
+
+- Quand une application demande un partage via le portail ScreenCast, Coquille propose **Partager cet écran** en haut de chaque écran disponible. Le bouton **Annuler** ferme la demande. Le partage porte sur un seul écran et chaque demande expire après une minute.
+- L’écran choisi porte un témoin et un bouton **Arrêter le partage** pendant toute la session. Ces commandes appartiennent au compositeur et restent locales. L’application reçoit le flux vidéo PipeWire avec le curseur masqué ou incrusté selon sa demande.
+- La demande de verrouillage, la perte de l’écran ou le changement de sa géométrie, le passage en jeu plein écran sur cet écran et la fin de la session de l’application arrêtent le flux. Un nouveau partage demande un nouveau clic. Les écrans ancrés restent réservés aux jeux.
+
 ## Opérations dans Fichiers
 
 - Le portail de sélection de fichiers suit la session Coquille. Quand le compositeur, le bus D-Bus ou le nom du portail disparaît, le service ferme les dialogues ouverts et efface leurs fichiers temporaires.

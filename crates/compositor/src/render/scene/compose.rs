@@ -84,6 +84,8 @@ pub fn build(
         panel_shapes,
         panels,
         cursor,
+        share_panels,
+        capture_output,
         dnd_icon,
         wallpapers,
         freeze,
@@ -100,6 +102,27 @@ pub fn build(
     // The pointer shows once the desktop is there.
     let cursor = cursor.filter(|_| splash.is_none());
     let now = panel_motion.now;
+    let share_elements = |renderer: &mut GlesRenderer| {
+        share_panels
+            .iter()
+            .filter(|panel| overlaps(panel.rect, view))
+            .filter_map(|panel| {
+                let at = panel.rect.translated(ModelPoint::new(-view.x, -view.y));
+                let element = painted_as(
+                    renderer,
+                    &panel.buffer,
+                    crate::screencast::PANEL_SIZE,
+                    at,
+                    scale,
+                    Scale::ONE,
+                    1.0,
+                )
+                .ok()?;
+                panel.rendered.set(true);
+                Some(SceneElement::Texture(element))
+            })
+            .collect::<Vec<_>>()
+    };
     let output_size = physical_rect(Rect::from_size(view.size()), scale).size;
     // The edge of liquid glass shows more on a light theme.
     let specular = match theme.kind {
@@ -127,6 +150,7 @@ pub fn build(
         let mut elements = Vec::new();
         push_cursor(&mut elements, renderer, cursor, to_view, scale);
 
+        elements.extend(share_elements(renderer));
         for shape in overlay {
             let shape = Shape {
                 outline: shape.outline.translated(shift),
@@ -173,6 +197,9 @@ pub fn build(
 
     // Closed windows fade out over the others.
     for ghost in &mut shell.ghosts {
+        if capture_output.is_some_and(|id| ghost.geometry.output != id) {
+            continue;
+        }
         let look = ghost.exit.look(ghost.frame, now);
         if !overlaps(look.rect(ghost.frame), view) {
             continue;
@@ -197,6 +224,9 @@ pub fn build(
 
     for managed in shell.windows.iter_mut().rev() {
         let geometry = managed.geometry;
+        if capture_output.is_some_and(|id| geometry.output != id) {
+            continue;
+        }
         if !geometry.visible && !managed.motion.drawn_hidden(now) {
             continue;
         }
@@ -240,6 +270,7 @@ pub fn build(
     );
     let cursor = cursor.filter(|cursor| near_view.contains(cursor.point()));
     push_cursor(&mut elements, renderer, cursor, to_view, scale);
+    let share_position = elements.len();
     let dnd_reach = 320;
     let dnd_view = Rect::new(
         view.x - dnd_reach,
@@ -380,7 +411,9 @@ pub fn build(
         };
         let place = window.last_configure();
         let covered = Rect::new(place.loc.x, place.loc.y, place.size.w, place.size.h);
-        if !overlaps(covered, view) {
+        if !overlaps(covered, view)
+            || (capture_output.is_some() && !view.contains(ModelPoint::new(covered.x, covered.y)))
+        {
             continue;
         }
         let location = place.loc + to_view;
@@ -443,6 +476,8 @@ pub fn build(
         front.append(&mut elements);
         elements = front;
     }
+    let share_position = if splash.is_some() { 0 } else { share_position };
+    elements.splice(share_position..share_position, share_elements(renderer));
     if tracing::enabled!(tracing::Level::TRACE) {
         let glass_count = elements
             .iter()

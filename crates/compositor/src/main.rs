@@ -27,6 +27,7 @@ mod reload;
 mod render;
 mod resize;
 mod scale;
+mod screencast;
 mod screenshot;
 mod session;
 mod shell;
@@ -193,6 +194,10 @@ struct Cli {
     /// services.
     #[arg(long)]
     export_environment: bool,
+
+    /// Active le portail ScreenCast, pour un essai imbriqué sur un bus privé.
+    #[arg(long, conflicts_with = "greeter")]
+    screencast: bool,
 
     /// Écran de connexion (lancé par greetd) : ni XWayland, ni écran de
     /// démarrage, ni canal du shell, aucun raccourci qui lance un programme ;
@@ -424,6 +429,12 @@ fn main() -> anyhow::Result<()> {
     } else {
         info!("XWayland is turned off: X11 applications will not run");
     }
+    if !cli.greeter
+        && ((!nested && cli.export_environment) || cli.screencast)
+        && let Err(error) = state.start_screencast_portal()
+    {
+        warn!(%error, "cannot start ScreenCast portal");
+    }
     let _session = if let Backend::Udev(udev) = &mut state.backend {
         udev.init_explicit_sync(&state.display_handle);
         let session = cli
@@ -514,6 +525,7 @@ fn main() -> anyhow::Result<()> {
     event_loop.run(None, &mut state, |state| {
         // On real screens, frames start as soon as something changed; the
         // nested window draws on its own timer.
+        state.check_screencast();
         state.redraw_screens();
         state.finish_lock_attempt();
         state.advance_sleep();
@@ -522,6 +534,7 @@ fn main() -> anyhow::Result<()> {
             warn!(%error, "cannot flush clients");
         }
     })?;
+    state.stop_sharing("compositor exiting");
     if let Backend::Udev(udev) = &mut state.backend {
         udev.leave_screens();
     }

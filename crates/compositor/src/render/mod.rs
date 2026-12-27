@@ -1,5 +1,6 @@
 //! Drawing the scene.
 
+pub mod capture;
 pub mod clip;
 pub mod clipped;
 pub mod glass;

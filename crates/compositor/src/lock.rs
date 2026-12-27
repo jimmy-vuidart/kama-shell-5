@@ -524,6 +524,7 @@ impl State {
         if self.greeter || self.lock.confirmed() || self.lock.attempt.is_some() {
             return;
         }
+        self.stop_sharing("session lock requested");
         self.clear_session_feedback();
         let child = if self.lock.is_live_locked() {
             None
@@ -648,6 +649,7 @@ impl State {
     }
 
     fn enter_lock(&mut self) {
+        self.stop_sharing("session locking");
         self.lock.surfaces.clear();
         self.set_cursor(CursorImageStatus::default_named());
         self.refresh_idle_inhibition();

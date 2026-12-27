@@ -23,6 +23,9 @@ impl State {
                 ..Hit::default()
             };
         }
+        if self.share_card_at(point) {
+            return Hit::default();
+        }
         // Asked at every move of the pointer: the panels are looked at
         // where they are, nothing is copied but the one found.
         let panel_at = |layers: &[Layer]| {

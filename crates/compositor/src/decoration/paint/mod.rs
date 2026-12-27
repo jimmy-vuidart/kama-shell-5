@@ -285,6 +285,95 @@ impl Painter {
         best
     }
 
+    pub fn screencast_card(
+        &mut self,
+        title: &str,
+        app: &str,
+        active: bool,
+        theme: &Theme,
+    ) -> Option<Pixmap> {
+        use crate::screencast::{ACCEPT_BUTTON, CANCEL_BUTTON, PANEL_SIZE, STOP_BUTTON};
+
+        let mut pixmap = canvas(PANEL_SIZE, Scale::ONE)?;
+        let card = rounded_rect(
+            0.0,
+            0.0,
+            PANEL_SIZE.w as f32,
+            PANEL_SIZE.h as f32,
+            [12.0; 4],
+        )?;
+        fill(&mut pixmap, &card, theme.backdrop, 1.0);
+        outline(&mut pixmap, &card, theme.rim, 1.0, 1.0);
+        let red = Rgba::rgb(0xd0_32_3f);
+        let title_left = if active {
+            let dot = rounded_rect(12.0, 16.0, 10.0, 10.0, [5.0; 4])?;
+            fill(&mut pixmap, &dot, red, 1.0);
+            30
+        } else {
+            12
+        };
+        for (text, rect, weight, color) in [
+            (
+                title,
+                Rect::new(title_left, 8, PANEL_SIZE.w - title_left - 12, 24),
+                Weight::SEMIBOLD,
+                theme.text,
+            ),
+            (
+                app,
+                Rect::new(12, 32, PANEL_SIZE.w - 24, 20),
+                Weight::NORMAL,
+                theme.text_muted,
+            ),
+        ] {
+            let (line, _) = self.fitted(text, weight, rect.w as f32);
+            self.text(
+                &mut pixmap,
+                &line,
+                rect.x as f32,
+                rect.w as f32,
+                rect,
+                weight,
+                color,
+                1.0,
+            );
+        }
+        let buttons: &[(Rect, &str, Rgba, Rgba)] = if active {
+            &[(
+                STOP_BUTTON,
+                "Arrêter le partage",
+                red,
+                Rgba::rgb(0xff_ff_ff),
+            )]
+        } else {
+            &[
+                (CANCEL_BUTTON, "Annuler", theme.surface, theme.text),
+                (
+                    ACCEPT_BUTTON,
+                    "Partager cet écran",
+                    theme.glass_strong,
+                    theme.text,
+                ),
+            ]
+        };
+        for &(rect, text, background, ink) in buttons {
+            let shape = rounded_rect(
+                rect.x as f32,
+                rect.y as f32,
+                rect.w as f32,
+                rect.h as f32,
+                [12.0; 4],
+            )?;
+            fill(&mut pixmap, &shape, background, 1.0);
+            outline(&mut pixmap, &shape, theme.rim, 1.0, 1.0);
+            let weight = Weight::SEMIBOLD;
+            let (_, width) = self.shaped(text, weight, 1.0);
+            let left = rect.x as f32 + (rect.w as f32 - width) / 2.0;
+            self.text(&mut pixmap, text, left, width + 1.0, rect, weight, ink, 1.0);
+        }
+        Some(pixmap)
+    }
+
     pub fn session_feedback(&mut self, reason: &str, hint: &str) -> Option<Pixmap> {
         let size = crate::lock::FEEDBACK_SIZE;
         let mut pixmap = canvas(size, Scale::ONE)?;

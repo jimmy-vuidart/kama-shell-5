@@ -64,6 +64,7 @@ greeter_audio_units=(pipewire.socket pipewire.service pipewire-pulse.socket pipe
 portals="${PORTALS_DIR:-/usr/share/xdg-desktop-portal/portals}"
 portal_entry="$portals/coquille.portal"
 files_portal_entry="$portals/coquille-files.portal"
+screencast_portal_entry="$portals/coquille-screencast.portal"
 portals_config="${XDG_CONFIG_HOME:-$HOME/.config}/xdg-desktop-portal/coquille-portals.conf"
 # User systemd units for the login session lifecycle (graphical-session.target,
 # XDG autostart, and optional clipboard persistence).
@@ -148,6 +149,9 @@ if $do_uninstall; then
     if [[ -e "$files_portal_entry" ]]; then
         as_root "$portals" rm -f -- "${files_portal_entry:?}"
     fi
+    if [[ -e "$screencast_portal_entry" ]]; then
+        as_root "$portals" rm -f -- "${screencast_portal_entry:?}"
+    fi
     if [[ -e "$greeter_bin_dir/coquille-greeter" ]]; then
         for program in "${greeter_programs[@]}"; do
             as_root "$greeter_bin_dir" rm -f -- "${greeter_bin_dir:?}/$program"
@@ -223,7 +227,7 @@ else
     config_note="conservée"
 fi
 
-# Sandboxed applications reach the keyring, file chooser and fallback portals
+# Sandboxed applications reach the shell's portals and fallback portals
 # through this file; if the user already has one, only add missing entries.
 if [[ ! -e "$portals_config" ]]; then
     install -Dm644 config/coquille-portals.conf "$portals_config"
@@ -233,6 +237,9 @@ else
     fi
     if ! grep -q '^org\.freedesktop\.impl\.portal\.FileChooser=' "$portals_config"; then
         printf '\norg.freedesktop.impl.portal.FileChooser=coquille-files;gtk\n' >>"$portals_config"
+    fi
+    if ! grep -q '^org\.freedesktop\.impl\.portal\.ScreenCast=' "$portals_config"; then
+        sed -i '/^\[preferred\]/a org.freedesktop.impl.portal.ScreenCast=coquille-screencast' "$portals_config"
     fi
 fi
 
@@ -365,7 +372,7 @@ DESKTOP
     echo "Ajout de coquille à l'écran de connexion (droits administrateur) :"
     as_root "$sessions" install -Dm644 -t "$sessions" "$staging/coquille.desktop" "$staging/coquille-essai.desktop"
     session_note="installée dans $sessions"
-    as_root "$portals" install -Dm644 -t "$portals" config/coquille.portal config/coquille-files.portal
+    as_root "$portals" install -Dm644 -t "$portals" config/coquille.portal config/coquille-files.portal config/coquille-screencast.portal
     rm -rf -- "$staging"
     staging=""
 }
@@ -446,6 +453,7 @@ coquille est installé :
   fichiers         $files_bin  ($files_portal_note)
   session          $session_bin  (lance aussi le dock, le trousseau, l'agent polkit et le portail fichiers)
   cible systemd    $session_target
+  partage d’écran  $screencast_portal_entry
   trousseau        $keyring_bin  ($portal_note)
   agent polkit     $polkit_bin  (mots de passe administrateur)
   menu             $entry

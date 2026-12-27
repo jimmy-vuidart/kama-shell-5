@@ -46,6 +46,7 @@ impl State {
         let Some(index) = self.outputs.iter().position(|screen| screen.id == id) else {
             return;
         };
+        self.withdraw_share_output(id);
         let mut roots: Vec<_> = self
             .shell
             .windows

@@ -11,6 +11,7 @@ pub(super) struct FrameScene {
     lock_surfaces: Vec<(WlSurface, Rect)>,
     overlay: Vec<crate::render::scene::Shape>,
     overlay_alpha: f32,
+    share_panels: Vec<crate::screencast::SharePanel>,
     switcher: Option<crate::render::scene::SwitcherPanel>,
     panels: Vec<crate::panels::Panel>,
     wallpapers: Vec<(MemoryRenderBuffer, Rect)>,
@@ -29,6 +30,7 @@ impl State {
             lock_surfaces,
             overlay: Vec::new(),
             overlay_alpha: 0.0,
+            share_panels: Vec::new(),
             switcher: None,
             panels: Vec::new(),
             wallpapers: Vec::new(),
@@ -75,6 +77,7 @@ impl State {
             lock_surfaces: Vec::new(),
             overlay,
             overlay_alpha,
+            share_panels: self.share_panels(),
             switcher,
             panels,
             wallpapers,
@@ -219,6 +222,8 @@ impl State {
                     panel_shapes: &mut self.caches.switcher_shapes,
                     panels: &scene.panels,
                     cursor,
+                    share_panels: &scene.share_panels,
+                    capture_output: None,
                     dnd_icon,
                     wallpapers: &scene.wallpapers,
                     freeze: &scene.freeze,
@@ -380,6 +385,11 @@ impl State {
                 .map_err(|error| error.to_string()),
             Err(error) => Err(error),
         };
+        if matches!(queued, Ok(true)) {
+            for panel in &scene.share_panels {
+                panel.presented_in(view);
+            }
+        }
         if queued.is_err() && direct && boost.scanout_failed() {
             warn!(
                 ?crtc,

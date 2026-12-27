@@ -287,7 +287,7 @@ impl Udev {
     }
 
     /// True when the session holds the DRM device and screens are powered on.
-    fn can_draw(&self) -> bool {
+    pub(crate) fn can_draw(&self) -> bool {
         self.active && self.outputs_powered
     }
 

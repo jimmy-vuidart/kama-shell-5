@@ -20,7 +20,7 @@ use std::time::Instant;
 
 use coquille_ipc::GlassShape;
 use coquille_model::{
-    Metrics, Point as ModelPoint, Rect, Scale, Size as ModelSize, WindowGeometry,
+    Metrics, OutputId, Point as ModelPoint, Rect, Scale, Size as ModelSize, WindowGeometry,
 };
 
 use smithay::backend::renderer::{
@@ -180,6 +180,10 @@ pub struct Layers<'a> {
     /// Panels of other programs (the side bars, the launchers), topmost first.
     pub panels: &'a [Panel],
     pub cursor: Option<Cursor>,
+    /// Trusted ScreenCast controls in the desktop coordinates.
+    pub share_panels: &'a [crate::screencast::SharePanel],
+    /// For video capture, don't include windows assigned to another screen.
+    pub capture_output: Option<OutputId>,
     /// Floating drag-and-drop badge or client icon shown under the cursor.
     pub dnd_icon: Option<Cursor>,
     /// Screen wallpapers in the global space, shown under every window and panel.

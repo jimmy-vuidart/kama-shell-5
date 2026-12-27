@@ -6,14 +6,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use anyhow::Context;
 use coquille_model::{OutputId, Rect, Scale};
 use smithay::backend::allocator::Fourcc;
-use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
-use smithay::backend::renderer::gles::GlesRenderbuffer;
-use smithay::backend::renderer::{Bind, ExportMem, Offscreen};
-use smithay::utils::{Buffer, Physical, Rectangle, Size, Transform};
+use smithay::utils::Transform;
 use tracing::{info, warn};
 
-use crate::render::scene::{self, Layers, PanelAnimation};
+use crate::render::capture::{CaptureMode, CaptureTarget};
 use crate::state::State;
 
 /// Finds or creates the folder where screenshots are stored.
@@ -134,99 +131,7 @@ fn spawn_save_and_copy(state: &State, pixmap: tiny_skia::Pixmap) -> anyhow::Resu
 
 /// Renders a screen offscreen into a pixmap, excluding the launcher and cursor.
 pub fn capture_output(state: &mut State, output_id: OutputId) -> anyhow::Result<tiny_skia::Pixmap> {
-    if state.is_locked() {
-        anyhow::bail!("cannot capture screen while session is locked");
-    }
-    let screen_info = *state.shell.screen(output_id).context("screen not found")?;
-    // As many pixels as the screen has, not as many as it has logical ones.
-    let pixels = screen_info.scale.physical(screen_info.rect.size());
-    let (width, height) = (pixels.w, pixels.h);
-    let buffer_size: Size<i32, Buffer> = (width, height).into();
-    let physical_size: Size<i32, Physical> = (width, height).into();
-
-    state
-        .shell
-        .refresh_chrome(&mut state.painter, &state.theme, state.hover);
-
-    // Filter out the launcher so it never appears in the screenshot.
-    let all_panels = state.panels();
-    let panels: Vec<_> = all_panels
-        .into_iter()
-        .filter(|panel| panel.surface.namespace() != "coquille-launcher")
-        .collect();
-
-    let wallpapers = state.active_wallpapers();
-    let shaders = state.backend.shaders().clone();
-    let pointer = state.pointer_location();
-    let renderer = state.backend.renderer();
-
-    let layers = Layers {
-        view: screen_info.rect,
-        scale: screen_info.scale.get(),
-        overlay: &[],
-        panel: None,
-        panel_shapes: &mut Default::default(),
-        panels: &panels,
-        cursor: None,
-        dnd_icon: None,
-        wallpapers: &wallpapers,
-        freeze: &[],
-        glass: &state.glass,
-        panel_glass: &mut state.caches.panel_glass,
-        bar_glass: &mut state.caches.bar_glass,
-        drop_glass: &mut state.caches.drop_glass,
-        bar_shadow: &mut state.caches.bar_shadow,
-        overlay_shapes: &mut state.caches.overlay_shapes,
-        overlay_alpha: 1.0,
-        panel_motion: PanelAnimation {
-            motions: &mut state.caches.panel_motions,
-            ghosts: &mut state.caches.panel_ghosts,
-            pace: state.pace,
-            pointer,
-            now: std::time::Instant::now(),
-            splash: None,
-        },
-        splash: None,
-    };
-    let elements = scene::build(renderer, &shaders, &mut state.shell, &state.theme, layers);
-
-    let mut offscreen: GlesRenderbuffer =
-        Offscreen::<GlesRenderbuffer>::create_buffer(renderer, Fourcc::Abgr8888, buffer_size)
-            .map_err(|error| anyhow::anyhow!("cannot allocate offscreen buffer: {error:?}"))?;
-    let mut target = renderer
-        .bind(&mut offscreen)
-        .map_err(|error| anyhow::anyhow!("cannot bind offscreen buffer: {error:?}"))?;
-
-    let mut tracker =
-        OutputDamageTracker::new(physical_size, screen_info.scale.get(), Transform::Normal);
-    let clear = state.theme.backdrop.premultiplied();
-    tracker
-        .render_output(renderer, &mut target, 0, &elements, clear)
-        .map_err(|error| anyhow::anyhow!("cannot render offscreen frame: {error:?}"))?;
-
-    let region = Rectangle::from_size(buffer_size);
-    let mapping = renderer
-        .copy_framebuffer(&target, region, Fourcc::Abgr8888)
-        .map_err(|error| anyhow::anyhow!("cannot copy framebuffer: {error:?}"))?;
-    let pixels = renderer
-        .map_texture(&mapping)
-        .map_err(|error| anyhow::anyhow!("cannot map texture: {error:?}"))?;
-
-    let (w, h) = (u32::try_from(width)?, u32::try_from(height)?);
-    let stride = w as usize * 4;
-    let mut pixmap = tiny_skia::Pixmap::new(w, h).context("empty screenshot")?;
-    // In GlesRenderer with Transform::Normal, Wayland y=0 maps to OpenGL y=-1.0,
-    // which glReadPixels reads first (y=0 in the framebuffer). The rows are
-    // therefore already ordered from top to bottom.
-    let rows = pixels.chunks_exact(stride);
-    for (dest, src) in pixmap.data_mut().chunks_exact_mut(stride).zip(rows) {
-        dest.copy_from_slice(src);
-        dest.iter_mut()
-            .skip(3)
-            .step_by(4)
-            .for_each(|alpha| *alpha = 0xff);
-    }
-    Ok(pixmap)
+    CaptureTarget::default().capture(state, output_id, CaptureMode::Screenshot)
 }
 
 /// Captures the specified screen (or the one under the pointer) and saves it.

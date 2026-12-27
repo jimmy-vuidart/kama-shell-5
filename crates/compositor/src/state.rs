@@ -259,6 +259,7 @@ pub struct State {
     pub panel_focus: Option<LayerSurface>,
     /// What the left mouse button is doing since it went down.
     pub gesture: Option<Gesture>,
+    pub screencast: crate::screencast::ScreenCast,
     /// An interactive screenshot selection in progress.
     pub screenshot_mode: Option<ScreenshotMode>,
     /// Pre-captured screen freeze for interactive region screenshot.
@@ -466,6 +467,7 @@ impl State {
             switcher: None,
             panel_focus: None,
             gesture: None,
+            screencast: Default::default(),
             screenshot_mode: None,
             screenshot_freeze: None,
             swallowed_press: false,

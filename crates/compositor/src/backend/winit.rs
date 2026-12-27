@@ -316,6 +316,7 @@ impl State {
                     freeze,
                 )
             };
+        let share_panels = self.share_panels();
         // One pass draws every simulated screen.
         let everywhere = self
             .shell
@@ -390,6 +391,8 @@ impl State {
                             panel_shapes: &mut self.caches.switcher_shapes,
                             panels: &panels,
                             cursor,
+                            share_panels: &share_panels,
+                            capture_output: None,
                             dnd_icon,
                             wallpapers: &wallpapers,
                             freeze: &freeze,
@@ -458,8 +461,14 @@ impl State {
             winit.locked_frame_shown = false;
         }
 
-        if locked && presented_ok {
-            self.lock_frame_presented(None);
+        if presented_ok {
+            if locked {
+                self.lock_frame_presented(None);
+            } else {
+                for panel in &share_panels {
+                    panel.presented_in(everywhere);
+                }
+            }
         }
         self.send_frame_callbacks(None);
         if !locked {
