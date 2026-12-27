@@ -85,6 +85,12 @@ Précisions décidées en phase 3 (à revoir si elles gênent) :
 - Pour la veille demandée ailleurs, la fermeture du capot suit la politique de logind. Coquille masque le bureau dès l'annonce de la veille. Il garde l'inhibiteur de délai jusqu'au verrouillage confirmé, dans la limite accordée par logind. Si le verrouilleur tarde, manque ou s'arrête, le bureau et ses entrées restent inaccessibles à la reprise. **Super+L** permet de relancer le verrouilleur sur l'écran protégé.
 - L'extinction des écrans après inactivité règle uniquement l'éclairage des écrans. La veille de la machine utilise le verrouillage de session.
 
+## Opérations dans Fichiers
+
+- Renommer refuse un nom occupé, y compris par un lien symbolique dont la cible manque. Une copie, un déplacement ou une restauration choisit un nom suffixé si la destination existe déjà.
+- Une copie conserve les droits Unix des dossiers. Elle apparaît sous son nom final une fois terminée. Un déplacement entre volumes supprime la source après cette publication. L’annulation interrompt l’élément en cours avant sa publication et les éléments déjà terminés restent disponibles.
+- Vider la corbeille signale les erreurs rencontrées et conserve la fiche de restauration des éléments dont la suppression échoue.
+
 ## Apparence (référence : maquettes)
 
 Les maquettes et captures de référence sont dans `docs/maquettes/` (les ouvrir avant de toucher au rendu) ; son `README.md` dit ce que chacune montre. Elles font référence pour les matières ; les dispositions sont celles de ce document et du code.

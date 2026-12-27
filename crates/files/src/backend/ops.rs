@@ -1,15 +1,23 @@
 //! Asynchronous file operations: copy, move, rename, new folder/file, Trash
 //! (move/restore/empty), permanent delete, and archive extract/compress via `bsdtar`.
 
-use std::io::{Read, Write};
+use std::ffi::OsString;
+use std::fs::{self, File, OpenOptions};
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 
 use chrono::Local;
+use rustix::fs::{FlockOperation, flock};
+use rustix::io::Errno;
 use tokio::process::Command;
 
 use crate::backend::fs::trash_dir;
 use crate::model::trash::{format_trashinfo, parse_trashinfo, unique_trash_stem};
+
+mod transfer;
+
+pub use transfer::{CANCELLED, ProgressHandle, TransferProgress, transfer_entries};
+use transfer::{NamePolicy, Placement, destination_names, place_entry, rename_noreplace};
 
 /// Output archive format offered by the Compress action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,7 +53,7 @@ pub async fn create_folder(parent: PathBuf, name: String) -> Result<PathBuf, Str
 /// Renames `src` to `new_name` in the same parent directory.
 pub async fn rename_entry(src: PathBuf, new_name: String) -> Result<PathBuf, String> {
     let trimmed = new_name.trim();
-    if trimmed.is_empty() || trimmed.contains('/') {
+    if matches!(trimmed, "" | "." | "..") || trimmed.contains('/') {
         return Err("Nom invalide.".to_owned());
     }
     let Some(parent) = src.parent() else {
@@ -55,138 +63,14 @@ pub async fn rename_entry(src: PathBuf, new_name: String) -> Result<PathBuf, Str
     if dst == src {
         return Ok(dst);
     }
-    if dst.exists() {
-        return Err(format!("« {trimmed} » existe déjà."));
-    }
-    tokio::fs::rename(&src, &dst)
-        .await
-        .map_err(|e| format!("Échec du renommage : {e}"))?;
-    Ok(dst)
-}
-
-/// Live state of a copy or move, written by the worker thread and read by the
-/// status bar.
-#[derive(Debug, Clone, Default)]
-pub struct TransferProgress {
-    /// Bytes of regular files to transfer (0 while still counting).
-    pub total_bytes: u64,
-    pub done_bytes: u64,
-    pub total_files: usize,
-    pub done_files: usize,
-    /// Name of the file being copied.
-    pub current: String,
-    /// Set by the user to stop the transfer at the next block.
-    pub cancelled: bool,
-}
-
-impl TransferProgress {
-    /// Share of the work done, from 0 to 1.
-    pub fn fraction(&self) -> f32 {
-        if self.total_bytes == 0 {
-            return 0.0;
-        }
-        (self.done_bytes as f64 / self.total_bytes as f64).clamp(0.0, 1.0) as f32
-    }
-}
-
-pub type ProgressHandle = Arc<Mutex<TransferProgress>>;
-
-/// Message of a transfer stopped by the user.
-pub const CANCELLED: &str = "Opération annulée";
-
-fn is_cancelled(progress: &ProgressHandle) -> bool {
-    progress.lock().map(|p| p.cancelled).unwrap_or(false)
-}
-
-fn with_progress(progress: &ProgressHandle, f: impl FnOnce(&mut TransferProgress)) {
-    if let Ok(mut p) = progress.lock() {
-        f(&mut p);
-    }
-}
-
-/// Counts the regular files under `path` and their total size (symlinks not followed).
-fn measure(path: &Path) -> (usize, u64) {
-    let Ok(meta) = std::fs::symlink_metadata(path) else {
-        return (0, 0);
-    };
-    if meta.is_dir() {
-        let Ok(rd) = std::fs::read_dir(path) else {
-            return (0, 0);
-        };
-        rd.flatten().fold((0, 0), |(n, b), item| {
-            let (n2, b2) = measure(&item.path());
-            (n + n2, b + b2)
-        })
-    } else {
-        (1, meta.len())
-    }
-}
-
-/// Copies or moves a list of paths into `dest_dir`, avoiding accidental overwrites
-/// by picking a unique name (`nom (copie).ext`) when needed. `progress` follows the
-/// bytes copied and the file in progress.
-pub async fn transfer_entries(
-    sources: Vec<PathBuf>,
-    dest_dir: PathBuf,
-    is_move: bool,
-    progress: ProgressHandle,
-) -> Result<usize, String> {
-    tokio::task::spawn_blocking(move || {
-        let sizes: Vec<(usize, u64)> = sources.iter().map(|s| measure(s)).collect();
-        with_progress(&progress, |p| {
-            p.total_files = sizes.iter().map(|s| s.0).sum();
-            p.total_bytes = sizes.iter().map(|s| s.1).sum();
-        });
-        let mut done = 0usize;
-        for (src, (files, bytes)) in sources.into_iter().zip(sizes) {
-            if is_cancelled(&progress) {
-                return Err(CANCELLED.to_owned());
-            }
-            let Some(name) = src.file_name() else {
-                continue;
-            };
-            let raw_target = dest_dir.join(name);
-            if is_move && raw_target == src {
-                with_progress(&progress, |p| {
-                    p.done_files += files;
-                    p.done_bytes += bytes;
-                });
-                continue;
-            }
-            if src.is_dir() && dest_dir.starts_with(&src) {
-                return Err(format!(
-                    "Impossible de placer « {} » dans lui-même.",
-                    name.to_string_lossy()
-                ));
-            }
-            let target = unique_destination(&raw_target)?;
-            if is_move {
-                match std::fs::rename(&src, &target) {
-                    Ok(()) => with_progress(&progress, |p| {
-                        p.done_files += files;
-                        p.done_bytes += bytes;
-                    }),
-                    Err(e) if is_cross_device(&e) => {
-                        copy_recursive(&src, &target, &progress)?;
-                        remove_path_sync(&src)?;
-                    }
-                    Err(e) => {
-                        return Err(format!("Déplacement impossible de {} : {e}", src.display()));
-                    }
-                }
-            } else {
-                copy_recursive(&src, &target, &progress)?;
-            }
-            done += 1;
-        }
-        Ok(done)
+    let trimmed = trimmed.to_owned();
+    tokio::task::spawn_blocking(move || match rename_noreplace(&src, &dst) {
+        Ok(()) => Ok(dst),
+        Err(Errno::EXIST) => Err(format!("« {trimmed} » existe déjà.")),
+        Err(e) => Err(format!("Échec du renommage : {e}")),
     })
     .await
     .map_err(|e| e.to_string())?
-}
-
-fn is_cross_device(err: &std::io::Error) -> bool {
-    err.kind() == std::io::ErrorKind::CrossesDevices || err.raw_os_error() == Some(libc::EXDEV)
 }
 
 fn path_slot_taken(path: &Path) -> bool {
@@ -197,112 +81,50 @@ fn path_slot_taken(path: &Path) -> bool {
 }
 
 fn unique_destination(desired: &Path) -> Result<PathBuf, String> {
-    if !path_slot_taken(desired) {
-        return Ok(desired.to_path_buf());
-    }
-    let parent = desired.parent().unwrap_or_else(|| Path::new("/"));
-    let name = desired
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "element".to_owned());
-    let (stem, ext) = match name.rfind('.') {
-        Some(idx) if idx > 0 => (&name[..idx], &name[idx..]),
-        _ => (name.as_str(), ""),
-    };
-    let first = parent.join(format!("{stem} (copie){ext}"));
-    if !path_slot_taken(&first) {
-        return Ok(first);
-    }
-    for n in 2..10_000 {
-        let cand = parent.join(format!("{stem} (copie {n}){ext}"));
-        if !path_slot_taken(&cand) {
-            return Ok(cand);
-        }
-    }
-    Err(format!(
-        "Trop de copies existantes pour « {name} » dans {}.",
-        parent.display()
-    ))
-}
-
-fn copy_recursive(src: &Path, dst: &Path, progress: &ProgressHandle) -> Result<(), String> {
-    let meta = std::fs::symlink_metadata(src)
-        .map_err(|e| format!("Lecture impossible de {} : {e}", src.display()))?;
-    let file_type = meta.file_type();
-    if file_type.is_symlink() {
-        let target =
-            std::fs::read_link(src).map_err(|e| format!("Lien symbolique illisible : {e}"))?;
-        std::os::unix::fs::symlink(target, dst)
-            .map_err(|e| format!("Copie du lien impossible : {e}"))?;
-        return Ok(());
-    }
-    if file_type.is_dir() {
-        std::fs::create_dir_all(dst)
-            .map_err(|e| format!("Création de {} impossible : {e}", dst.display()))?;
-        let rd = std::fs::read_dir(src)
-            .map_err(|e| format!("Lecture de {} impossible : {e}", src.display()))?;
-        for item in rd {
-            let item =
-                item.map_err(|e| format!("Lecture de {} impossible : {e}", src.display()))?;
-            copy_recursive(&item.path(), &dst.join(item.file_name()), progress)?;
-        }
-    } else if file_type.is_file() {
-        copy_file(src, dst, meta.permissions(), progress)
-            .map_err(|e| format!("Copie vers {} impossible : {e}", dst.display()))?;
-        with_progress(progress, |p| p.done_files += 1);
-    } else {
-        return Err(format!(
-            "Impossible de copier le fichier spécial {} (FIFO, socket ou périphérique).",
-            src.display()
-        ));
-    }
-    Ok(())
-}
-
-/// Copies one regular file by blocks, reporting each block to `progress`.
-fn copy_file(
-    src: &Path,
-    dst: &Path,
-    perms: std::fs::Permissions,
-    progress: &ProgressHandle,
-) -> std::io::Result<()> {
-    let name = src
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    with_progress(progress, |p| p.current = name);
-    let mut reader = std::fs::File::open(src)?;
-    let mut writer = std::fs::File::create(dst)?;
-    let mut buf = vec![0u8; 1 << 20];
-    loop {
-        let n = reader.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        writer.write_all(&buf[..n])?;
-        with_progress(progress, |p| p.done_bytes += n as u64);
-        if is_cancelled(progress) {
-            drop(writer);
-            let _ = std::fs::remove_file(dst);
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::Interrupted,
-                CANCELLED,
-            ));
-        }
-    }
-    writer.set_permissions(perms)?;
-    Ok(())
+    destination_names(desired)
+        .find(|path| !path_slot_taken(path))
+        .ok_or_else(|| format!("Trop de copies existantes pour {}.", desired.display()))
 }
 
 fn remove_path_sync(path: &Path) -> Result<(), String> {
-    let meta = std::fs::symlink_metadata(path)
+    let normalized = path
+        .parent()
+        .zip(path.file_name())
+        .map(|(parent, name)| parent.join(name));
+    let path = normalized.as_deref().unwrap_or(path);
+    let meta = fs::symlink_metadata(path)
         .map_err(|e| format!("Impossible d'accéder à {} : {e}", path.display()))?;
-    if meta.is_dir() && !meta.file_type().is_symlink() {
-        std::fs::remove_dir_all(path)
+    if meta.is_dir() {
+        fs::remove_dir_all(path)
             .map_err(|e| format!("Suppression impossible de {} : {e}", path.display()))
     } else {
-        std::fs::remove_file(path)
+        fs::remove_file(path)
             .map_err(|e| format!("Suppression impossible de {} : {e}", path.display()))
+    }
+}
+
+// Serialize Trash changes across Fichiers windows, even when they are in
+// separate processes. The directory itself is the lock, so it leaves no file.
+fn lock_trash(base: &Path) -> std::io::Result<File> {
+    let directory = File::open(base)?;
+    flock(&directory, FlockOperation::LockExclusive)?;
+    Ok(directory)
+}
+
+fn trashinfo_path(info_dir: &Path, stem: &std::ffi::OsStr) -> PathBuf {
+    let mut name = OsString::from(stem);
+    name.push(".trashinfo");
+    info_dir.join(name)
+}
+
+fn remove_trashinfo(path: &Path) -> Result<(), String> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!(
+            "Suppression des métadonnées de {} impossible : {e}",
+            path.display()
+        )),
     }
 }
 
@@ -316,40 +138,44 @@ pub async fn trash_entries_in(paths: Vec<PathBuf>, trash_base: PathBuf) -> Resul
     tokio::task::spawn_blocking(move || {
         let files_dir = trash_base.join("files");
         let info_dir = trash_base.join("info");
-        std::fs::create_dir_all(&files_dir).map_err(|e| format!("Corbeille inaccessible : {e}"))?;
-        std::fs::create_dir_all(&info_dir).map_err(|e| format!("Corbeille inaccessible : {e}"))?;
+        fs::create_dir_all(&trash_base).map_err(|e| format!("Corbeille inaccessible : {e}"))?;
+        let _lock = lock_trash(&trash_base).map_err(|e| format!("Corbeille inaccessible : {e}"))?;
+        fs::create_dir_all(&files_dir).map_err(|e| format!("Corbeille inaccessible : {e}"))?;
+        fs::create_dir_all(&info_dir).map_err(|e| format!("Corbeille inaccessible : {e}"))?;
 
         let now = Local::now();
+        let progress = ProgressHandle::default();
         let mut count = 0usize;
         for src in paths {
             let Some(name) = src.file_name().map(|n| n.to_string_lossy().into_owned()) else {
                 continue;
             };
             let stem = unique_trash_stem(&name, |cand| {
-                path_slot_taken(&files_dir.join(cand))
-                    || path_slot_taken(&info_dir.join(format!("{cand}.trashinfo")))
+                fs::symlink_metadata(files_dir.join(cand)).is_ok()
+                    || fs::symlink_metadata(trashinfo_path(&info_dir, cand.as_ref())).is_ok()
             });
-            let info_path = info_dir.join(format!("{stem}.trashinfo"));
+            let info_path = trashinfo_path(&info_dir, stem.as_ref());
             let dst_path = files_dir.join(&stem);
 
-            let info_text = format_trashinfo(&src, now);
-            std::fs::write(&info_path, info_text)
+            let mut info = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&info_path)
                 .map_err(|e| format!("Écriture .trashinfo impossible : {e}"))?;
-
-            let moved = match std::fs::rename(&src, &dst_path) {
-                Ok(()) => Ok(()),
-                Err(e) if is_cross_device(&e) => {
-                    copy_recursive(&src, &dst_path, &ProgressHandle::default())
-                        .and_then(|()| remove_path_sync(&src))
+            let placed = info
+                .write_all(format_trashinfo(&src, now).as_bytes())
+                .and_then(|()| info.sync_all())
+                .map_err(|e| format!("Écriture .trashinfo impossible : {e}"))
+                .and_then(|()| place_entry(&src, &dst_path, true, NamePolicy::Exact, &progress));
+            match placed {
+                Ok(Placement::Copied) => remove_path_sync(&src)?,
+                Ok(_) => {}
+                Err(error) => {
+                    if let Err(cleanup) = remove_trashinfo(&info_path) {
+                        return Err(format!("{error}\n{cleanup}"));
+                    }
+                    return Err(error);
                 }
-                Err(e) => Err(format!(
-                    "Déplacement vers la corbeille impossible pour {} : {e}",
-                    src.display()
-                )),
-            };
-            if let Err(err) = moved {
-                let _ = std::fs::remove_file(&info_path);
-                return Err(err);
             }
             count += 1;
         }
@@ -372,9 +198,11 @@ pub async fn restore_from_trash_in(
     tokio::task::spawn_blocking(move || {
         let files_dir = trash_base.join("files");
         let info_dir = trash_base.join("info");
+        let _lock = lock_trash(&trash_base).map_err(|e| format!("Corbeille inaccessible : {e}"))?;
+        let progress = ProgressHandle::default();
         let mut restored = 0usize;
         for stem in stems {
-            let info_path = info_dir.join(format!("{stem}.trashinfo"));
+            let info_path = trashinfo_path(&info_dir, stem.as_ref());
             let trashed_path = files_dir.join(&stem);
             let content = std::fs::read_to_string(&info_path)
                 .map_err(|e| format!("Métadonnées introuvables pour {stem} : {e}"))?;
@@ -384,18 +212,20 @@ pub async fn restore_from_trash_in(
                 std::fs::create_dir_all(parent)
                     .map_err(|e| format!("Dossier d'origine inaccessible : {e}"))?;
             }
-            let target = unique_destination(&info.original_path)?;
-            match std::fs::rename(&trashed_path, &target) {
-                Ok(()) => {}
-                Err(e) if is_cross_device(&e) => {
-                    copy_recursive(&trashed_path, &target, &ProgressHandle::default())?;
-                    remove_path_sync(&trashed_path)?;
-                }
-                Err(e) => {
-                    return Err(format!("Restauration impossible pour {stem} : {e}"));
+            match place_entry(
+                &trashed_path,
+                &info.original_path,
+                true,
+                NamePolicy::KeepBoth,
+                &progress,
+            )? {
+                Placement::Copied => remove_path_sync(&trashed_path)?,
+                Placement::Renamed => {}
+                Placement::Unchanged => {
+                    return Err(format!("Destination de restauration invalide pour {stem}."));
                 }
             }
-            let _ = std::fs::remove_file(&info_path);
+            remove_trashinfo(&info_path)?;
             restored += 1;
         }
         Ok(restored)
@@ -406,17 +236,44 @@ pub async fn restore_from_trash_in(
 
 /// Empties the user Trash completely.
 pub async fn empty_trash() -> Result<(), String> {
-    let base = trash_dir();
+    empty_trash_in(trash_dir()).await
+}
+
+async fn empty_trash_in(base: PathBuf) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
-        for sub in ["files", "info"] {
-            let dir = base.join(sub);
-            if let Ok(rd) = std::fs::read_dir(&dir) {
-                for item in rd.flatten() {
-                    let _ = remove_path_sync(&item.path());
-                }
+        let _lock = match lock_trash(&base) {
+            Ok(lock) => lock,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(format!("Corbeille inaccessible : {e}")),
+        };
+        let entries = match fs::read_dir(base.join("files")) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(format!("Lecture de la corbeille impossible : {e}")),
+        };
+        let info_dir = base.join("info");
+        let mut errors = Vec::new();
+        for entry in entries {
+            let result = match entry {
+                Ok(entry) => remove_path_sync(&entry.path()).and_then(|()| {
+                    remove_trashinfo(&trashinfo_path(&info_dir, &entry.file_name()))
+                }),
+                Err(e) => Err(format!(
+                    "Lecture d'une entrée de la corbeille impossible : {e}"
+                )),
+            };
+            if let Err(error) = result {
+                errors.push(error);
             }
         }
-        Ok(())
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(format!(
+                "Vidage incomplet de la corbeille :\n{}",
+                errors.join("\n")
+            ))
+        }
     })
     .await
     .map_err(|e| e.to_string())?
@@ -569,7 +426,280 @@ fn strip_archive_suffix(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+
+    use rustix::fs::{CWD, Mode, mkfifoat};
+
     use super::*;
+
+    fn other_volume(source: &Path) -> Option<tempfile::TempDir> {
+        let dest = tempfile::tempdir_in("/dev/shm").ok()?;
+        (fs::metadata(source).unwrap().dev() != fs::metadata(dest.path()).unwrap().dev())
+            .then_some(dest)
+    }
+
+    #[tokio::test]
+    async fn rename_refuses_existing_entries_including_dangling_links() {
+        let root = tempfile::tempdir().unwrap();
+        let src = root.path().join("source");
+        let regular = root.path().join("regular");
+        let link = root.path().join("dangling");
+        fs::write(&src, b"source").unwrap();
+        fs::write(&regular, b"existing").unwrap();
+        symlink("missing", &link).unwrap();
+
+        for name in ["regular", "dangling"] {
+            let err = rename_entry(src.clone(), name.to_owned())
+                .await
+                .unwrap_err();
+            assert!(err.contains("existe déjà"));
+        }
+        assert_eq!(fs::read(&src).unwrap(), b"source");
+        assert_eq!(fs::read(&regular).unwrap(), b"existing");
+        assert_eq!(fs::read_link(link).unwrap(), Path::new("missing"));
+        let renamed = rename_entry(src.clone(), "renamed".to_owned())
+            .await
+            .unwrap();
+        assert_eq!(fs::read(renamed).unwrap(), b"source");
+        assert!(!src.exists());
+    }
+
+    #[tokio::test]
+    async fn concurrent_renames_to_the_same_name_preserve_both_files() {
+        let root = tempfile::tempdir().unwrap();
+        let first = root.path().join("first");
+        let second = root.path().join("second");
+        let target = root.path().join("target");
+        fs::write(&first, b"first").unwrap();
+        fs::write(&second, b"second").unwrap();
+
+        let (first_result, second_result) = tokio::join!(
+            rename_entry(first.clone(), "target".to_owned()),
+            rename_entry(second.clone(), "target".to_owned()),
+        );
+        assert_ne!(first_result.is_ok(), second_result.is_ok());
+        let (winner, loser, err) = if first_result.is_ok() {
+            (first, second, second_result.unwrap_err())
+        } else {
+            (second, first, first_result.unwrap_err())
+        };
+        assert!(err.contains("existe déjà"));
+        assert!(!winner.exists());
+        assert_eq!(
+            fs::read(target).unwrap(),
+            winner.file_name().unwrap().as_encoded_bytes()
+        );
+        assert_eq!(
+            fs::read(&loser).unwrap(),
+            loser.file_name().unwrap().as_encoded_bytes()
+        );
+    }
+
+    #[tokio::test]
+    async fn empty_trash_keeps_metadata_for_failed_entries_and_restores_them() {
+        let root = tempfile::tempdir().unwrap();
+        let trash = root.path().join("Trash");
+        let easy = root.path().join("easy");
+        let blocked = root.path().join("blocked");
+        let also_blocked = root.path().join("also-blocked");
+        fs::write(&easy, b"empty me").unwrap();
+        for dir in [&blocked, &also_blocked] {
+            fs::create_dir(dir).unwrap();
+            fs::write(dir.join("keep"), b"keep me").unwrap();
+        }
+        trash_entries_in(
+            vec![easy, blocked.clone(), also_blocked.clone()],
+            trash.clone(),
+        )
+        .await
+        .unwrap();
+        let names = ["blocked", "also-blocked"];
+        for name in names {
+            fs::set_permissions(
+                trash.join("files").join(name),
+                fs::Permissions::from_mode(0o000),
+            )
+            .unwrap();
+        }
+        // A privileged test runner can remove even mode 000 directories.
+        if fs::read_dir(trash.join("files/blocked")).is_ok() {
+            for name in names {
+                fs::set_permissions(
+                    trash.join("files").join(name),
+                    fs::Permissions::from_mode(0o700),
+                )
+                .unwrap();
+            }
+            return;
+        }
+
+        let result = empty_trash_in(trash.clone()).await;
+        for name in names {
+            fs::set_permissions(
+                trash.join("files").join(name),
+                fs::Permissions::from_mode(0o700),
+            )
+            .unwrap();
+        }
+        let err = result.unwrap_err();
+        assert!(!trash.join("files/easy").exists());
+        assert!(!trash.join("info/easy.trashinfo").exists());
+        for name in names {
+            assert!(err.contains(&format!("files/{name}")));
+            assert!(trash.join(format!("info/{name}.trashinfo")).is_file());
+        }
+        let restored = restore_from_trash_in(names.map(str::to_owned).to_vec(), trash.clone())
+            .await
+            .unwrap();
+        assert_eq!(restored, 2);
+        assert_eq!(fs::read(blocked.join("keep")).unwrap(), b"keep me");
+        assert_eq!(fs::read(also_blocked.join("keep")).unwrap(), b"keep me");
+        assert_eq!(fs::read_dir(trash.join("info")).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn copy_and_cross_device_move_keep_directory_modes() {
+        let root = tempfile::tempdir().unwrap();
+        let src = root.path().join("source");
+        let dest = root.path().join("destination");
+        fs::create_dir_all(src.join("inner")).unwrap();
+        fs::create_dir(&dest).unwrap();
+        fs::write(src.join("inner/content"), b"content").unwrap();
+        symlink("missing", src.join("dangling")).unwrap();
+        fs::set_permissions(&src, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(src.join("inner"), fs::Permissions::from_mode(0o750)).unwrap();
+
+        let check_copy = |target: &Path| {
+            assert_eq!(fs::metadata(target).unwrap().mode() & 0o7777, 0o700);
+            assert_eq!(
+                fs::metadata(target.join("inner")).unwrap().mode() & 0o7777,
+                0o750
+            );
+            assert_eq!(fs::read(target.join("inner/content")).unwrap(), b"content");
+            assert_eq!(
+                fs::read_link(target.join("dangling")).unwrap(),
+                Path::new("missing")
+            );
+        };
+        transfer_entries(
+            vec![src.clone()],
+            dest.clone(),
+            false,
+            ProgressHandle::default(),
+        )
+        .await
+        .unwrap();
+        check_copy(&dest.join("source"));
+
+        let Some(other_device) = other_volume(&src) else {
+            return;
+        };
+        assert_eq!(
+            rename_noreplace(&src, &other_device.path().join("source")),
+            Err(Errno::XDEV)
+        );
+        transfer_entries(
+            vec![src.clone()],
+            other_device.path().to_path_buf(),
+            true,
+            ProgressHandle::default(),
+        )
+        .await
+        .unwrap();
+        check_copy(&other_device.path().join("source"));
+        assert!(!src.exists());
+    }
+
+    #[tokio::test]
+    async fn cross_device_move_keeps_the_source_when_copy_fails() {
+        let root = tempfile::tempdir().unwrap();
+        let src = root.path().join("source");
+        fs::create_dir(&src).unwrap();
+        fs::write(src.join("regular"), b"keep me").unwrap();
+        mkfifoat(CWD, src.join("pipe"), Mode::RUSR | Mode::WUSR).unwrap();
+        let Some(dest) = other_volume(&src) else {
+            return;
+        };
+        let err = transfer_entries(
+            vec![src.clone()],
+            dest.path().to_path_buf(),
+            true,
+            ProgressHandle::default(),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("FIFO"));
+        assert_eq!(fs::read_dir(dest.path()).unwrap().count(), 0);
+        assert_eq!(fs::read(src.join("regular")).unwrap(), b"keep me");
+        assert!(src.join("pipe").symlink_metadata().is_ok());
+    }
+
+    #[tokio::test]
+    async fn transfers_refuse_recursive_destination_aliases() {
+        let root = tempfile::tempdir().unwrap();
+        let src = root.path().join("source");
+        let child = src.join("child");
+        fs::create_dir_all(child.join("deeper")).unwrap();
+        let alias = root.path().join("alias");
+        symlink(child.join("deeper"), &alias).unwrap();
+        for is_move in [false, true] {
+            let err = transfer_entries(
+                vec![src.clone()],
+                alias.join(".."),
+                is_move,
+                ProgressHandle::default(),
+            )
+            .await
+            .unwrap_err();
+            assert!(err.contains("dans lui-même"));
+        }
+        assert_eq!(fs::read_dir(&child).unwrap().count(), 1);
+        let same_parent = root.path().join("same-parent");
+        symlink(root.path(), &same_parent).unwrap();
+        assert_eq!(
+            transfer_entries(vec![src], same_parent, true, ProgressHandle::default())
+                .await
+                .unwrap(),
+            0
+        );
+    }
+
+    #[tokio::test]
+    async fn copying_a_link_to_a_directory_does_not_follow_it() {
+        let root = tempfile::tempdir().unwrap();
+        let real_dir = root.path().join("dir");
+        fs::create_dir(&real_dir).unwrap();
+        let link = root.path().join("link");
+        symlink(&real_dir, &link).unwrap();
+        transfer_entries(
+            vec![link],
+            real_dir.clone(),
+            false,
+            ProgressHandle::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(fs::read_link(real_dir.join("link")).unwrap(), real_dir);
+    }
+
+    #[tokio::test]
+    async fn cancelled_transfers_leave_sources_and_destination_untouched() {
+        let root = tempfile::tempdir().unwrap();
+        let dest = root.path().join("dest");
+        let src = root.path().join("src");
+        fs::create_dir(&dest).unwrap();
+        fs::write(&src, b"keep me").unwrap();
+        for is_move in [false, true] {
+            let progress = ProgressHandle::default();
+            progress.lock().unwrap().cancelled = true;
+            let err = transfer_entries(vec![src.clone()], dest.clone(), is_move, progress)
+                .await
+                .unwrap_err();
+            assert_eq!(err, CANCELLED);
+        }
+        assert_eq!(fs::read_dir(dest).unwrap().count(), 0);
+        assert_eq!(fs::read(src).unwrap(), b"keep me");
+    }
 
     #[tokio::test]
     async fn copy_reports_bytes_and_files() {
@@ -659,19 +789,25 @@ mod tests {
     }
 
     #[test]
-    fn copy_recursive_rejects_fifo() {
-        let root = std::env::temp_dir().join(format!("coquille-files-fifo-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        let fifo = root.join("pipe");
-        let c_path = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
-        // SAFETY: `c_path` is a valid NUL-terminated path string.
-        #[allow(unsafe_code)]
-        let rc = unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) };
-        assert_eq!(rc, 0);
-        let err = copy_recursive(&fifo, &root.join("copy"), &ProgressHandle::default())
-            .expect_err("FIFO copy must be rejected");
+    fn copying_a_tree_with_a_fifo_does_not_publish_a_partial_entry() {
+        let root = tempfile::tempdir().unwrap();
+        let src = root.path().join("source");
+        let dest = root.path().join("dest");
+        fs::create_dir(&src).unwrap();
+        fs::create_dir(&dest).unwrap();
+        fs::write(src.join("regular"), b"keep me").unwrap();
+        mkfifoat(CWD, src.join("pipe"), Mode::RUSR | Mode::WUSR).unwrap();
+        let err = place_entry(
+            &src,
+            &dest.join("copy"),
+            false,
+            NamePolicy::Exact,
+            &ProgressHandle::default(),
+        )
+        .err()
+        .expect("FIFO copy must be rejected");
         assert!(err.contains("FIFO"));
-        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(fs::read_dir(dest).unwrap().count(), 0);
+        assert_eq!(fs::read(src.join("regular")).unwrap(), b"keep me");
     }
 }
