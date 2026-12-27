@@ -48,6 +48,23 @@ pub struct Snapshot {
     /// QWERTY is forced instead of the usual layout (for games).
     #[serde(default)]
     pub qwerty: bool,
+    /// The screen locker chosen by the Linux compositor, when available.
+    #[serde(default)]
+    pub locker: Option<String>,
+    #[serde(default)]
+    pub lock: LockStatus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LockStatus {
+    #[default]
+    Unlocked,
+    Pending,
+    /// A live locker owns the session and every visible output is cleared.
+    Confirmed,
+    /// The compositor protects the desktop without a confirmed locker.
+    Protected,
 }
 
 impl Snapshot {
@@ -102,6 +119,8 @@ pub struct Window {
 pub enum Event {
     /// The state, whole, sent on connection and after each change.
     State(Snapshot),
+    /// A lock or suspend request failed.
+    SessionError { reason: String },
     /// The shortcut of the launcher was pressed, with the pointer on this
     /// screen.
     ToggleLauncher {
@@ -180,6 +199,8 @@ pub enum Command {
     Quit,
     /// Locks the session by launching the configured screen locker.
     Lock,
+    /// Requests system sleep after a confirmed Wayland session lock.
+    Suspend,
     /// The pieces of liquid glass of a panel of the shell: the panel named
     /// `namespace` on `screen`. The compositor bends and lights what is
     /// behind each of them; with none, it blurs behind the panel's opaque
@@ -374,6 +395,8 @@ mod tests {
             touchpad: true,
             keyboard_layout: "fr".into(),
             qwerty: true,
+            locker: None,
+            lock: LockStatus::Unlocked,
         }
     }
 
@@ -393,6 +416,7 @@ mod tests {
             Command::ReloadConfig,
             Command::Quit,
             Command::Lock,
+            Command::Suspend,
             Command::SetGlass {
                 namespace: "coquille-dock".into(),
                 screen: OutputRole::Left,

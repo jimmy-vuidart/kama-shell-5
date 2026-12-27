@@ -221,6 +221,7 @@ impl State {
         match result {
             Ok((surface, vrr, feedback)) => {
                 surface.with_compositor(|compositor| compositor.reset_buffer_ages());
+                self.track_lock_output(id);
                 let vrr_usable = matches!(vrr, Some(VrrSupport::Supported));
                 if let Backend::Udev(udev) = &mut self.backend
                     && let Some(screen) = udev.screens.get_mut(index)

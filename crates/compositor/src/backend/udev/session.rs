@@ -58,6 +58,7 @@ impl State {
                 // Re-scan connectors to catch monitors disconnected or
                 // reconnected while another virtual terminal was shown.
                 self.sync_connectors();
+                self.track_visible_lock_outputs();
                 // Coming back counts as activity: the idle timer starts over.
                 self.wake_idle();
                 // `activate` reset the state of each connected screen

@@ -1,33 +1,12 @@
-# 23 — Verrouillage de la session : à essayer avec un vrai locker
+# 23 — Vérifier le verrouillage et la reprise sur le matériel
 
 - **Priorité :** haute
 - **Nature :** vérification
-- **Zone :** `crates/compositor/src/lock.rs`, rendu, entrées, `crates/dock`
-- **Se vérifie :** en imbriqué (avec hyprlock ou swaylock), puis sur le matériel
+- **Zone :** `crates/compositor/src/lock.rs`, `power.rs`, rendu DRM, entrées
+- **Se vérifie :** pendant une séance dédiée avec l’utilisateur, avec une sortie de secours
 
-## Fait
+Le comportement est décrit dans [Verrouillage et veille sous Linux](../conception/specification.md#verrouillage-et-veille-sous-linux).
 
-- `ext-session-lock-v1` (`lock.rs`, machine d'états pure testée) : pendant
-  le verrouillage, chaque écran ne montre que la surface du locker (noir tant
-  qu'elle n'est pas prête) et le curseur ; ni fenêtres, ni panneaux, ni flou,
-  ni affichage direct, ni VRR. Clavier et pointeur ne vont qu'au locker ;
-  seuls passent `Ctrl+Alt+F1…F12`, `Mod+L` et les touches du son, des
-  lecteurs et de la luminosité ;
-- `locked` n'est envoyé qu'une fois que chaque écran visible a montré une
-  image noire (un écran éteint ou débranché ne compte pas) ;
-- un locker qui meurt sans déverrouiller laisse la session verrouillée
-  (écrans noirs) : `Mod+L` en lance un autre ;
-- `Mod+L`, commande `lock` du canal du shell, bouton « Verrouiller » du dock ;
-  `lock_command` dans `config.toml`, sinon hyprlock puis swaylock ;
-- « Mettre en veille » demande d'abord le verrouillage, puis attend 200 ms.
-
-## À vérifier
-
-Aucun locker n'était installé : rien n'a été essayé de bout en bout.
-
-- en imbriqué, avec hyprlock ou swaylock : verrouiller, saisir au clavier,
-  déverrouiller ; tuer le locker (la session doit rester noire), `Mod+L` ;
-- sur le matériel : un jeu ancré au moment du verrouillage, un écran éteint ;
-- la mise en veille : 200 ms ne suffisent peut-être pas, et le bureau
-  pourrait apparaître un instant au réveil. Un inhibiteur `logind` « delay »,
-  levé quand `locked` est envoyé, serait la vraie solution.
+- Vérifier l’authentification avec swaylock et le retour au bureau après verrouillage et après veille.
+- Vérifier la veille par le dock, par logind et par fermeture du capot sur le portable. Au réveil, essayer avec une sortie débranchée, avec des écrans initialement éteints et avec un jeu en plein écran.
+- Surveiller la toute première image de chaque sortie à la reprise et vérifier que les entrées restent dirigées vers le verrouilleur. Contrôler que la politique de logind est respectée avec un écran externe et le capot fermé.

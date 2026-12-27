@@ -1,9 +1,8 @@
 //! Session locking (`ext-session-lock-v1`).
 //!
 //! While the session is locked:
-//! - every output renders only its lock surface (or solid black if none is
-//!   ready yet) plus the cursor — never desktop windows, panels, wallpaper,
-//!   blur, decorations, switcher, or drop zones;
+//! - every output renders its lock surface over black, with the cursor and
+//!   compositor feedback if needed. No desktop content is included;
 //! - direct scanout and VRR game mode are bypassed;
 //! - all shell shortcuts except VT switching (`Ctrl+Alt+F1..F12`) and the
 //!   `Super` tap are blocked;
@@ -21,18 +20,25 @@
 //! is rejected with `finished`).
 
 use std::collections::{HashMap, HashSet};
-use std::time::Duration;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::process::{Child, Command};
+use std::time::{Duration, Instant};
 
-use coquille_model::{OutputId, OutputRole, Rect};
+use coquille_ipc::{Event, LockStatus};
+use coquille_model::{OutputId, OutputRole, Rect, Size};
+use smithay::backend::allocator::Fourcc;
+use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::desktop::WindowSurfaceType;
 use smithay::desktop::utils::{send_frames_surface_tree, under_from_surface_tree};
 use smithay::input::pointer::{CursorImageStatus, MotionEvent};
 use smithay::output::Output;
+use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::wayland_protocols::ext::session_lock::v1::server::ext_session_lock_v1::ExtSessionLockV1;
 use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_output::WlOutput;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::utils::{Logical, Point, SERIAL_COUNTER};
+use smithay::utils::{Logical, Point, SERIAL_COUNTER, Transform};
 use smithay::wayland::compositor::get_parent;
 use smithay::wayland::pointer_constraints::with_pointer_constraint;
 use smithay::wayland::session_lock::{
@@ -45,22 +51,81 @@ use crate::focus::KeyFocus;
 use crate::game::ModTap;
 use crate::state::State;
 
-/// Default Wayland screen lockers probed in order when `lock_command` is unset.
-pub const DEFAULT_LOCKERS: [&str; 2] = ["hyprlock", "swaylock"];
+/// Default clients use a direct exec so a missing binary fails at spawn.
+const DEFAULT_LOCKERS: [&str; 2] = ["hyprlock", "swaylock"];
+const LOCK_TIMEOUT: Duration = Duration::from_secs(8);
+const CHECK_CHILD: Duration = Duration::from_millis(100);
+const FEEDBACK_DURATION: Duration = Duration::from_secs(8);
+pub const FEEDBACK_SIZE: Size = Size::new(472, 92);
 
-/// Resolves the screen locker command from an explicit configuration value or
-/// by checking [`DEFAULT_LOCKERS`] with `installed`.
-pub fn resolve_lock_command(
+#[derive(Debug, PartialEq, Eq)]
+enum Locker {
+    Program(String),
+    Shell(String),
+}
+
+impl Locker {
+    fn name(&self) -> &str {
+        match self {
+            Self::Program(name) | Self::Shell(name) => name,
+        }
+    }
+
+    fn spawn(&self, state: &State) -> std::io::Result<Child> {
+        let mut command = match self {
+            Self::Program(name) => Command::new(name),
+            Self::Shell(script) => {
+                let mut command = Command::new("sh");
+                command.args(["-c", script]);
+                command
+            }
+        };
+        state.configure_client_command(&mut command);
+        command.env_remove("WAYLAND_SOCKET").spawn()
+    }
+}
+
+fn executable(name: &str) -> bool {
+    let executable = |path: &Path| {
+        path.metadata()
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    };
+    if name.contains('/') {
+        executable(Path::new(name))
+    } else {
+        std::env::var_os("PATH")
+            .is_some_and(|path| std::env::split_paths(&path).any(|dir| executable(&dir.join(name))))
+    }
+}
+
+fn resolve_lock_command(
     configured: Option<&str>,
     installed: impl Fn(&str) -> bool,
-) -> Option<String> {
+) -> Option<Locker> {
     if let Some(command) = configured.map(str::trim).filter(|cmd| !cmd.is_empty()) {
-        return Some(command.to_owned());
+        // Preserve configured shell commands. A plain name or path can be
+        // checked directly, including execute permissions.
+        if command
+            .chars()
+            .all(|c| c.is_alphanumeric() || "/_-.+".contains(c))
+        {
+            return installed(command).then(|| Locker::Program(command.to_owned()));
+        }
+        return Some(Locker::Shell(command.to_owned()));
     }
     DEFAULT_LOCKERS
         .into_iter()
         .find(|name| installed(name))
-        .map(str::to_owned)
+        .map(|name| Locker::Program(name.to_owned()))
+}
+
+pub fn detected_locker(configured: Option<&str>) -> Option<String> {
+    resolve_lock_command(configured, executable).map(|locker| locker.name().to_owned())
+}
+
+struct LockAttempt {
+    child: Option<Child>,
+    deadline: Instant,
 }
 
 /// Phase of the session lock state machine.
@@ -117,6 +182,31 @@ impl<L: PartialEq> LockMachine<L> {
     /// Whether the session is locked (either actively or defunct after a crash).
     pub fn is_locked(&self) -> bool {
         !matches!(self.phase, LockPhase::Unlocked)
+    }
+
+    /// A live owner has been confirmed and no visible screen is waiting for
+    /// its first protected frame.
+    fn is_confirmed(&self) -> bool {
+        matches!(
+            self.phase,
+            LockPhase::Locked {
+                confirmed: true,
+                ..
+            }
+        ) && self.pending_outputs.is_empty()
+    }
+
+    fn protect(&mut self, outputs: impl IntoIterator<Item = OutputId>) -> bool {
+        if self.is_locked() {
+            return false;
+        }
+        self.phase = LockPhase::Defunct;
+        self.pending_outputs.extend(outputs);
+        true
+    }
+
+    fn track_output(&mut self, id: OutputId) -> bool {
+        self.is_locked() && self.pending_outputs.insert(id)
     }
 
     /// Whether a live locker currently owns the lock.
@@ -202,36 +292,13 @@ impl<L: PartialEq> LockMachine<L> {
                 false
             }
             LockPhase::Locked { confirmed, .. } => {
-                if *confirmed {
-                    return false;
-                }
                 remove(&mut self.pending_outputs);
-                if self.pending_outputs.is_empty() {
+                if !*confirmed && self.pending_outputs.is_empty() {
                     *confirmed = true;
                     true
                 } else {
                     false
                 }
-            }
-        }
-    }
-
-    /// Forces confirmation (e.g. when the session pauses on a VT switch).
-    /// Returns `true` if the lock was waiting for confirmation.
-    pub fn force_confirm(&mut self) -> bool {
-        match &mut self.phase {
-            LockPhase::Unlocked => false,
-            LockPhase::Defunct => {
-                self.pending_outputs.clear();
-                false
-            }
-            LockPhase::Locked { confirmed, .. } => {
-                if *confirmed {
-                    return false;
-                }
-                *confirmed = true;
-                self.pending_outputs.clear();
-                true
             }
         }
     }
@@ -267,6 +334,11 @@ pub struct SessionLock {
     machine: LockMachine<ExtSessionLockV1>,
     pending_confirmation: Option<SessionLocker>,
     surfaces: HashMap<OutputId, LockSurface>,
+    locker: Option<Locker>,
+    attempt: Option<LockAttempt>,
+    attempt_id: u64,
+    feedback: Option<MemoryRenderBuffer>,
+    feedback_id: u64,
 }
 
 impl SessionLock {
@@ -276,6 +348,34 @@ impl SessionLock {
 
     pub fn is_live_locked(&self) -> bool {
         self.machine.is_live_locked()
+    }
+
+    pub fn locker_name(&self) -> Option<String> {
+        self.locker.as_ref().map(|locker| locker.name().to_owned())
+    }
+
+    pub fn confirmed(&self) -> bool {
+        self.machine.is_confirmed()
+            && self.machine.owner().is_some_and(Resource::is_alive)
+            && self.surfaces.values().any(|surface| {
+                surface.alive() && surface.with_committed_state(|state| state.is_some())
+            })
+    }
+
+    pub fn status(&self) -> LockStatus {
+        if self.confirmed() {
+            LockStatus::Confirmed
+        } else if self.attempt.is_some() || self.is_live_locked() {
+            LockStatus::Pending
+        } else if self.is_locked() {
+            LockStatus::Protected
+        } else {
+            LockStatus::Unlocked
+        }
+    }
+
+    pub fn feedback(&self) -> Option<&MemoryRenderBuffer> {
+        self.feedback.as_ref()
     }
 }
 
@@ -302,23 +402,9 @@ impl SessionLockHandler for State {
                 confirm_now,
             } => {
                 if newly_locked {
-                    info!("session locked");
-                    self.lock.surfaces.clear();
-                    // Reset cursor immediately so a locker setting its own
-                    // cursor in the same batch is not overwritten by the idle teardown.
-                    self.set_cursor(CursorImageStatus::default_named());
-                    self.refresh_idle_inhibition();
-                    // Not from this request handler: ending a pointer grab
-                    // from a client request locks the compositor up (see
-                    // CLAUDE.md, « Pièges permanents »). Done right after dispatch.
-                    self.loop_handle.insert_idle(|state| {
-                        if state.is_locked() {
-                            state.tear_down_for_lock();
-                        }
-                    });
+                    self.enter_lock();
                 } else {
-                    info!("replacement locker took over defunct session lock");
-                    self.lock.surfaces.clear();
+                    info!("replacement locker took over protected session");
                 }
 
                 if confirm_now {
@@ -326,6 +412,7 @@ impl SessionLockHandler for State {
                 } else {
                     self.lock.pending_confirmation = Some(confirmation);
                 }
+                self.shell_changed();
                 self.redraw_whole();
                 self.queue_redraw();
             }
@@ -333,13 +420,32 @@ impl SessionLockHandler for State {
     }
 
     fn unlock(&mut self) {
-        if !self.lock.machine.unlock() {
+        let held = self.power.hold_protection();
+        let cleared = if held {
+            self.lock.machine.owner_died()
+        } else {
+            self.lock.machine.unlock()
+        };
+        if !cleared {
             warn!("ignoring unlock while no live lock is active");
             return;
         }
-        info!("session unlocked");
+        self.end_lock_attempt(false);
         self.lock.pending_confirmation = None;
         self.lock.surfaces.clear();
+        self.clear_session_feedback();
+        self.shell_changed();
+        if self.power.waiting_for_lock() {
+            self.lock_failed("Le verrouilleur s’est fermé avant la confirmation.");
+        }
+        if held {
+            info!("authentication completed while preparing sleep; keeping the desktop covered");
+            self.clear_lock_focus();
+            self.redraw_whole();
+            self.queue_redraw();
+            return;
+        }
+        info!("session unlocked");
         self.backend.clear_lock_frames();
 
         // If the cursor was a surface owned by the locker, reset to default.
@@ -407,23 +513,216 @@ impl State {
         self.lock.is_locked()
     }
 
-    /// Launches the configured screen locker (or auto-detected fallback) unless
-    /// a live locker already holds the session lock.
+    pub fn detect_locker(&mut self) {
+        self.lock.locker = resolve_lock_command(self.lock_command.as_deref(), executable);
+        self.shell_changed();
+    }
+
+    /// Starts (or joins) an attempt to obtain a confirmed, usable lock.
     pub fn trigger_lock(&mut self) {
         self.maintain_lock();
-        if self.lock.is_live_locked() {
-            debug!("session is already locked by an active locker");
+        if self.greeter || self.lock.confirmed() || self.lock.attempt.is_some() {
             return;
         }
-        let Some(command) = resolve_lock_command(self.lock_command.as_deref(), crate::installed)
-        else {
-            warn!(
-                "cannot lock session: no lock_command configured and neither hyprlock nor swaylock found in PATH"
-            );
+        self.clear_session_feedback();
+        let child = if self.lock.is_live_locked() {
+            None
+        } else {
+            self.detect_locker();
+            let Some(locker) = &self.lock.locker else {
+                self.lock_failed(
+                    "Aucun verrouilleur disponible. Installez swaylock ou vérifiez lock_command.",
+                );
+                return;
+            };
+            info!(command = locker.name(), "launching screen locker");
+            match locker.spawn(self) {
+                Ok(child) => Some(child),
+                Err(error) => {
+                    warn!(%error, "cannot start screen locker");
+                    self.lock_failed("Impossible de démarrer le verrouilleur.");
+                    return;
+                }
+            }
+        };
+
+        self.lock.attempt_id = self.lock.attempt_id.wrapping_add(1);
+        let id = self.lock.attempt_id;
+        self.lock.attempt = Some(LockAttempt {
+            child,
+            deadline: Instant::now() + LOCK_TIMEOUT,
+        });
+        self.shell_changed();
+        let timer = Timer::from_duration(CHECK_CHILD);
+        if let Err(error) = self.loop_handle.insert_source(timer, move |_, _, state| {
+            if state.lock.attempt_id != id || state.lock.attempt.is_none() {
+                return TimeoutAction::Drop;
+            }
+            state.check_locker();
+            if state.lock.attempt.is_some() {
+                TimeoutAction::ToDuration(CHECK_CHILD)
+            } else {
+                TimeoutAction::Drop
+            }
+        }) {
+            warn!(%error, "cannot monitor screen locker");
+            self.lock_failed("Impossible de surveiller le verrouilleur.");
+        }
+    }
+
+    fn check_locker(&mut self) {
+        if self.lock.confirmed() {
+            self.finish_lock_attempt();
+            return;
+        }
+        let Some(attempt) = &mut self.lock.attempt else {
             return;
         };
-        info!(%command, "launching screen locker");
-        self.spawn(&command);
+        if let Some(child) = &mut attempt.child {
+            match child.try_wait() {
+                Ok(None) => {}
+                Ok(Some(status)) => {
+                    warn!(%status, "screen locker process exited before confirmation");
+                    attempt.child = None;
+                    let message = if matches!(status.code(), Some(126 | 127)) {
+                        "Impossible de démarrer le verrouilleur. Vérifiez lock_command."
+                    } else {
+                        "Le verrouilleur s’est arrêté avant la confirmation."
+                    };
+                    self.lock_failed(message);
+                    return;
+                }
+                Err(error) => {
+                    warn!(%error, "cannot monitor screen locker");
+                    self.lock_failed("Impossible de surveiller le verrouilleur.");
+                    return;
+                }
+            }
+        }
+
+        if Instant::now() >= attempt.deadline {
+            self.lock_failed("Le verrouillage n’a pas été confirmé à temps.");
+        }
+    }
+
+    /// Runs after client dispatch and rendering, so a failed owner in the
+    /// same dispatch batch cannot authorize sleep.
+    pub fn finish_lock_attempt(&mut self) {
+        if self.lock.confirmed() && self.lock.attempt.is_some() {
+            self.end_lock_attempt(false);
+            self.shell_changed();
+            info!("session lock confirmed");
+        }
+    }
+
+    fn end_lock_attempt(&mut self, failed: bool) {
+        let Some(mut child) = self.lock.attempt.take().and_then(|attempt| attempt.child) else {
+            return;
+        };
+        if failed {
+            let _ = child.kill();
+        }
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
+
+    fn lock_failed(&mut self, reason: &str) {
+        self.end_lock_attempt(true);
+        self.shell_changed();
+        let reason = if self.power.cancel_waiting() {
+            format!("Mise en veille refusée. {reason}")
+        } else {
+            reason.to_owned()
+        };
+        self.session_problem(reason);
+    }
+
+    /// Covers the desktop immediately when logind announces sleep, even if the
+    /// locker is missing or takes longer than logind allows.
+    pub fn protect_for_sleep(&mut self) {
+        let outputs = self.outputs_needing_clear();
+        if self.lock.machine.protect(outputs) {
+            self.enter_lock();
+        }
+    }
+
+    fn enter_lock(&mut self) {
+        self.lock.surfaces.clear();
+        self.set_cursor(CursorImageStatus::default_named());
+        self.refresh_idle_inhibition();
+        // Ending a pointer grab from a Wayland request handler can lock up
+        // the compositor. Defer the teardown until after dispatch.
+        self.loop_handle.insert_idle(|state| {
+            if state.is_locked() {
+                state.tear_down_for_lock();
+            }
+        });
+        self.shell_changed();
+        self.redraw_whole();
+        self.queue_redraw();
+    }
+
+    pub fn track_lock_output(&mut self, id: OutputId) {
+        if self.lock.machine.track_output(id) {
+            self.shell_changed();
+        }
+    }
+
+    pub fn track_visible_lock_outputs(&mut self) {
+        if self.is_locked() {
+            for id in self.outputs_needing_clear() {
+                self.track_lock_output(id);
+            }
+        }
+    }
+
+    pub fn session_problem(&mut self, reason: String) {
+        warn!(%reason, "session action failed");
+        self.ipc_broadcast(&Event::SessionError {
+            reason: reason.clone(),
+        });
+        let hint = if self.is_locked() {
+            if matches!(self.backend, Backend::Winit(_)) {
+                "Alt+L pour relancer le verrouilleur."
+            } else {
+                "Super+L pour relancer le verrouilleur."
+            }
+        } else {
+            ""
+        };
+        self.lock.feedback = self.painter.session_feedback(&reason, hint).map(|pixmap| {
+            MemoryRenderBuffer::from_slice(
+                pixmap.data(),
+                Fourcc::Abgr8888,
+                (pixmap.width() as i32, pixmap.height() as i32),
+                1,
+                Transform::Normal,
+                None,
+            )
+        });
+        self.lock.feedback_id = self.lock.feedback_id.wrapping_add(1);
+        self.redraw_whole();
+        self.queue_redraw();
+        if !self.is_locked() {
+            let id = self.lock.feedback_id;
+            let _ = self.loop_handle.insert_source(
+                Timer::from_duration(FEEDBACK_DURATION),
+                move |_, _, state| {
+                    if state.lock.feedback_id == id {
+                        state.clear_session_feedback();
+                    }
+                    TimeoutAction::Drop
+                },
+            );
+        }
+    }
+
+    fn clear_session_feedback(&mut self) {
+        if self.lock.feedback.take().is_some() {
+            self.redraw_whole();
+            self.queue_redraw();
+        }
     }
 
     /// Outputs that must present a cleared frame before `locked` is sent.
@@ -518,6 +817,7 @@ impl State {
             );
             self.lock.pending_confirmation = None;
             self.lock.surfaces.clear();
+            self.lock_failed("Le verrouilleur s’est arrêté. La session reste protégée.");
             self.clear_lock_focus();
             self.redraw_whole();
             self.queue_redraw();
@@ -528,6 +828,7 @@ impl State {
             let before = self.lock.surfaces.len();
             self.lock.surfaces.retain(|_, surface| surface.alive());
             if self.lock.surfaces.len() != before {
+                self.shell_changed();
                 self.sync_keyboard_focus();
                 self.refresh_pointer_focus();
                 self.redraw_whole();
@@ -565,16 +866,18 @@ impl State {
     /// outputs in nested mode when `output` is `None`). Sends `locked` to the
     /// locker client once every output is cleared.
     pub fn lock_frame_presented(&mut self, output: Option<OutputId>) {
+        let was_confirmed = self.lock.machine.is_confirmed();
         if self.lock.machine.mark_output_presented(output) {
             self.send_pending_lock_confirmation();
+        }
+        if was_confirmed != self.lock.machine.is_confirmed() {
+            self.shell_changed();
         }
     }
 
     /// Forces confirmation of any pending lock (e.g. when pausing the VT).
     pub fn confirm_pending_lock(&mut self) {
-        if self.lock.machine.force_confirm() {
-            self.send_pending_lock_confirmation();
-        }
+        self.lock_frame_presented(None);
     }
 
     fn send_pending_lock_confirmation(&mut self) {
@@ -683,6 +986,7 @@ impl State {
     /// Handles a commit on a lock surface (updates keyboard/pointer focus once
     /// the surface maps).
     pub fn commit_lock_surface(&mut self, surface: &WlSurface) {
+        self.shell_changed();
         if !self.is_locked() {
             return;
         }
@@ -908,20 +1212,53 @@ mod tests {
     fn resolve_lock_command_prefers_config_then_hyprlock_then_swaylock() {
         assert_eq!(
             resolve_lock_command(Some("my-locker --flag"), |_| false),
-            Some("my-locker --flag".to_owned())
+            Some(Locker::Shell("my-locker --flag".to_owned()))
         );
         assert_eq!(
             resolve_lock_command(Some("   "), |name| name == "swaylock"),
-            Some("swaylock".to_owned())
+            Some(Locker::Program("swaylock".to_owned()))
         );
         assert_eq!(
             resolve_lock_command(None, |name| matches!(name, "hyprlock" | "swaylock")),
-            Some("hyprlock".to_owned())
+            Some(Locker::Program("hyprlock".to_owned()))
         );
         assert_eq!(
             resolve_lock_command(None, |name| name == "swaylock"),
-            Some("swaylock".to_owned())
+            Some(Locker::Program("swaylock".to_owned()))
         );
         assert_eq!(resolve_lock_command(None, |_| false), None);
+        assert_eq!(
+            resolve_lock_command(Some("/missing/locker"), |name| name == "swaylock"),
+            None
+        );
+    }
+
+    #[test]
+    fn sleep_guard_precedes_the_client_and_a_disconnected_screen_cannot_stall_it() {
+        let mut machine = LockMachine::<u32>::default();
+        assert!(machine.protect([OutputId(0), OutputId(1), OutputId(2)]));
+        assert!(machine.is_locked());
+        assert!(!machine.is_confirmed());
+        assert!(!machine.mark_output_presented(Some(OutputId(0))));
+        assert_eq!(
+            machine.request_lock(1, []),
+            LockDecision::Accept {
+                newly_locked: false,
+                confirm_now: false
+            }
+        );
+        assert!(!machine.mark_output_presented(Some(OutputId(1))));
+        assert!(!machine.is_confirmed());
+        // The unplugged output no longer has anything visible to clear.
+        assert!(machine.mark_output_presented(Some(OutputId(2))));
+        assert!(machine.is_confirmed());
+        // A returning screen must clear a frame before readiness is restored.
+        assert!(machine.track_output(OutputId(2)));
+        assert!(!machine.is_confirmed());
+        assert!(!machine.mark_output_presented(Some(OutputId(2))));
+        assert!(machine.is_confirmed());
+        assert!(machine.owner_died());
+        assert!(machine.is_locked());
+        assert!(!machine.is_confirmed());
     }
 }

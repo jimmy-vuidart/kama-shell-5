@@ -39,8 +39,7 @@ impl Dock {
                     }
                     info!("locking session");
                     self.send(Command::Lock);
-                    let close_pop = self.close_popover();
-                    close_pop.chain(self.update(Message::CloseLauncher))
+                    Task::none()
                 }
             }
             Message::Session(action) => {
@@ -94,13 +93,14 @@ impl Dock {
                 }
                 #[cfg(not(windows))]
                 {
-                    let lock_before_suspend =
-                        action == SessionAction::Suspend && self.link.is_some();
-                    if lock_before_suspend {
-                        // Best-effort non-blocking lock before suspending; if no
-                        // locker binary is installed, the compositor logs a
-                        // warning and suspend proceeds normally.
-                        self.send(Command::Lock);
+                    if action == SessionAction::Suspend {
+                        if self.link.is_none() {
+                            return self.update(Message::SessionRefused(
+                                action.failure("le compositeur ne répond pas."),
+                            ));
+                        }
+                        self.send(Command::Suspend);
+                        return Task::none();
                     }
                     let Some(command) = action.command() else {
                         // Logging out: the compositor quits, and the session
@@ -114,11 +114,6 @@ impl Dock {
                     };
                     Task::perform(
                         async move {
-                            if lock_before_suspend {
-                                // Give the locker a brief moment to bind
-                                // ext-session-lock-v1 before S3 freezes the GPU.
-                                tokio::time::sleep(Duration::from_millis(200)).await;
-                            }
                             let run = tokio::process::Command::new(command[0])
                                 .args(&command[1..])
                                 .output()

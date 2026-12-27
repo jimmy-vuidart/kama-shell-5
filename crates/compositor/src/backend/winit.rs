@@ -315,7 +315,7 @@ impl State {
             Ok((renderer, mut framebuffer)) => {
                 let canvas = scale.logical(ModelSize::new(size.w, size.h));
                 let view = Rect::new(0, 0, canvas.w, canvas.h);
-                let (elements, clear) = if locked {
+                let (mut elements, clear) = if locked {
                     let elements =
                         scene::build_locked(renderer, view, scale.get(), &lock_surfaces, cursor);
                     (elements, [0.0, 0.0, 0.0, 1.0])
@@ -359,6 +359,12 @@ impl State {
                     );
                     (elements, self.theme.backdrop.premultiplied())
                 };
+                if let Some(feedback) = self.lock.feedback()
+                    && let Some(element) =
+                        scene::session_feedback(renderer, feedback, view, scale.get())
+                {
+                    elements.insert(0, element);
+                }
                 let rendered =
                     damage_tracker.render_output(renderer, &mut framebuffer, age, &elements, clear);
                 match rendered {

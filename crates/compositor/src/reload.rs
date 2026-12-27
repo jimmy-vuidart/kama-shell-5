@@ -34,6 +34,7 @@ impl State {
         self.restyle(kind, config.accent());
         self.terminal = config.terminal.clone().unwrap_or_else(default_terminal);
         self.lock_command = config.lock_command.clone();
+        self.detect_locker();
         self.shell
             .desk
             .set_extra_games(config.game.extra_games.clone());

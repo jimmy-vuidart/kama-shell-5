@@ -327,7 +327,17 @@ impl Dock {
                 self.show_osd(Reading::Brightness { level })
             }
             compositor::Update::Event(Event::Media { key }) => self.media_key(key),
+            compositor::Update::Event(Event::SessionError { reason }) => {
+                self.update(Message::SessionRefused(reason))
+            }
             compositor::Update::Event(Event::State(snapshot)) => {
+                let locked = snapshot.lock == coquille_ipc::LockStatus::Confirmed
+                    && self.snapshot.lock != snapshot.lock;
+                let close_for_lock = if locked {
+                    self.dismiss_overlays()
+                } else {
+                    Task::none()
+                };
                 let could_poll = self.should_poll_widgets();
                 let prev_focused = self
                     .snapshot
@@ -377,7 +387,15 @@ impl Dock {
                 } else {
                     Task::none()
                 };
-                Task::batch([close, close_pop, show, icons, toasts, widgets])
+                Task::batch([
+                    close,
+                    close_pop,
+                    show,
+                    icons,
+                    toasts,
+                    widgets,
+                    close_for_lock,
+                ])
             }
         }
     }

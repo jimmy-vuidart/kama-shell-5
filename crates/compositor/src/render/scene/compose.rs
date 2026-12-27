@@ -43,6 +43,28 @@ pub fn build_locked(
     elements
 }
 
+/// Draws the compositor’s own session feedback above the current scene.
+pub fn session_feedback(
+    renderer: &mut GlesRenderer,
+    buffer: &MemoryRenderBuffer,
+    view: Rect,
+    scale: f64,
+) -> Option<SceneElement> {
+    let size = crate::lock::FEEDBACK_SIZE;
+    let width = size.w.min((view.w - 16).max(1));
+    painted_as(
+        renderer,
+        buffer,
+        size,
+        Rect::new((view.w - width) / 2, 24, width, size.h),
+        scale,
+        Scale::ONE,
+        1.0,
+    )
+    .map(SceneElement::Texture)
+    .ok()
+}
+
 /// Every element of a frame, topmost first: cursor, panels above everything,
 /// the shell's own panel, shell hints, menus, panels above the windows, windows from
 /// the top one down, panels under them. Positions are relative to the corner of the

@@ -85,11 +85,11 @@ pub(super) fn system<'a>(app: &'a App, palette: Palette) -> Element<'a, Message>
     let idle_secs = file.idle_screen_off_secs();
     let idle_choices = model::idle_screen_off_choices(idle_secs);
     let idle_choice = model::idle_screen_off_choice(&idle_choices, idle_secs);
-    let power = vec![
+    let mut power = vec![
         setting(
             "Extinction des écrans",
             "Éteint les écrans après une période d'inactivité (une vidéo ou un jeu ancré empêche \
-             la veille).",
+             leur extinction).",
             None,
             picker(
                 idle_choices,
@@ -113,6 +113,26 @@ pub(super) fn system<'a>(app: &'a App, palette: Palette) -> Element<'a, Message>
             palette,
         ),
     ];
+
+    if !cfg!(windows) {
+        let status = match app.snapshot.as_ref() {
+            Some(snapshot) => snapshot.locker.as_deref().map_or_else(
+                || {
+                    "Aucun verrouilleur détecté. Installez swaylock ou configurez lock_command."
+                        .to_owned()
+                },
+                |locker| format!("Commande sélectionnée : {locker}"),
+            ),
+            None => "Connectez-vous à une session Coquille pour vérifier la commande.".to_owned(),
+        };
+        power.push(setting(
+            "Verrouillage de la session",
+            "Super+L, le bouton Verrouiller et la veille de la machine utilisent cette commande.",
+            None,
+            text(status).size(12.5).color(palette.muted),
+            palette,
+        ));
+    }
 
     let installed = |name: &str| app.terminals.contains(&name);
     let terminals = model::terminals(installed, file.terminal.as_deref());

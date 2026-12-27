@@ -20,6 +20,7 @@ mod keyboard_layout;
 mod lock;
 mod outputs;
 mod panels;
+mod power;
 mod redraw;
 mod reload;
 mod render;
@@ -221,6 +222,10 @@ struct Cli {
     #[arg(long)]
     probe: bool,
 
+    /// Affiche la commande de verrouillage choisie, si elle est disponible.
+    #[arg(long)]
+    check_locker: bool,
+
     /// Installe/met à jour le thème GTK4 de coquille dans
     /// `~/.local/share/coquille/gtk-4.0/coquille.css` (et l'active dans
     /// `~/.config/gtk-4.0/gtk.css` uniquement si la session courante est
@@ -265,6 +270,16 @@ fn theme_parser() -> impl clap::builder::TypedValueParser<Value = ThemeKind> {
 fn main() -> anyhow::Result<()> {
     startup::begin();
     let cli = Cli::parse();
+    if cli.check_locker {
+        let config = config::load(cli.config.as_deref());
+        match lock::detected_locker(config.lock_command.as_deref()) {
+            Some(command) => println!("{command}"),
+            None => anyhow::bail!(
+                "Aucun verrouilleur disponible. Installez swaylock ou vérifiez lock_command."
+            ),
+        }
+        return Ok(());
+    }
     init_logging(cli.log_file.as_deref())?;
     let mut config = config::load(cli.config.as_deref());
     if let Some(scale) = cli.scale {
@@ -388,6 +403,10 @@ fn main() -> anyhow::Result<()> {
     }
     if !cli.greeter {
         state.start_ipc();
+        state.detect_locker();
+        if !nested {
+            state.start_logind();
+        }
     }
     if !cli.greeter && (!nested || cli.app_theme) {
         state.app_theme = app_theme::AppTheme::start(app_theme::AppAppearance {
@@ -488,6 +507,8 @@ fn main() -> anyhow::Result<()> {
         // On real screens, frames start as soon as something changed; the
         // nested window draws on its own timer.
         state.redraw_screens();
+        state.finish_lock_attempt();
+        state.advance_sleep();
         state.flush_ipc();
         if let Err(error) = state.display_handle.flush_clients() {
             warn!(%error, "cannot flush clients");

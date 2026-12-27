@@ -338,8 +338,7 @@ impl SessionAction {
     #[cfg_attr(windows, allow(dead_code))]
     pub fn command(self) -> Option<[&'static str; 3]> {
         match self {
-            Self::Logout => None,
-            Self::Suspend => Some(["systemctl", "suspend", "--no-ask-password"]),
+            Self::Logout | Self::Suspend => None,
             Self::Restart => Some(["systemctl", "reboot", "--no-ask-password"]),
             Self::PowerOff => Some(["systemctl", "poweroff", "--no-ask-password"]),
         }

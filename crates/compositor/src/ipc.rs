@@ -281,7 +281,7 @@ impl State {
     }
 
     /// Says something to every program listening.
-    fn ipc_broadcast(&mut self, event: &Event) {
+    pub(crate) fn ipc_broadcast(&mut self, event: &Event) {
         if let Some(ipc) = self.ipc.as_mut() {
             let to_watch = ipc.broadcast(event);
             self.ipc_watch_write(to_watch);
@@ -403,6 +403,8 @@ impl State {
             },
             keyboard_layout: self.keyboard_base.layout.clone(),
             qwerty: self.qwerty,
+            locker: self.lock.locker_name(),
+            lock: self.lock.status(),
         }
     }
 
@@ -421,6 +423,7 @@ impl State {
         if self.is_locked() {
             match command {
                 Command::Lock => self.trigger_lock(),
+                Command::Suspend => self.request_suspend(),
                 Command::SetTheme { theme } => self.set_theme(theme),
                 _ => {
                     debug!(?command, "ignoring shell command while session is locked");
@@ -466,6 +469,7 @@ impl State {
                 self.loop_signal.stop();
             }
             Command::Lock => self.trigger_lock(),
+            Command::Suspend => self.request_suspend(),
             Command::SetGlass {
                 namespace,
                 screen,

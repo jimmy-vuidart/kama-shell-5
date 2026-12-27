@@ -431,6 +431,12 @@ else
     files_portal_note="portail gtk en attendant"
 fi
 
+if locker_note="$("$bin" --check-locker --config "$config")"; then
+    locker_note="commande sélectionnée : $locker_note"
+else
+    locker_note="indisponible (installer swaylock ou vérifier lock_command)"
+fi
+
 cat <<DONE
 
 coquille est installé :
@@ -448,6 +454,7 @@ coquille est installé :
   thème GTK4       $gtk4_theme_note
   icônes           $icons_note
   écran de connexion  $session_note
+  verrouillage   $locker_note
   connexion coquille  $greeter_note
   journaux         $log_dir/
 

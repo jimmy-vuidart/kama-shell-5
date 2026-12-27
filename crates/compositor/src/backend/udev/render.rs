@@ -197,7 +197,7 @@ impl State {
         };
         let scale = scale.get();
 
-        let elements = if locked {
+        let mut elements = if locked {
             scene::build_locked(
                 &mut udev.renderer,
                 view,
@@ -241,6 +241,12 @@ impl State {
                 },
             )
         };
+        if let Some(feedback) = self.lock.feedback()
+            && let Some(element) =
+                scene::session_feedback(&mut udev.renderer, feedback, view, scale)
+        {
+            elements.insert(0, element);
+        }
         let Screen {
             id,
             crtc,

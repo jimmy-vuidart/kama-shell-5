@@ -176,6 +176,7 @@ pub struct State {
     pub popups: PopupManager,
     /// Active session lock state (`ext-session-lock-v1`).
     pub lock: SessionLock,
+    pub power: crate::power::Power,
     /// The X11 window manager, once XWayland runs. Never taken out again:
     /// X11 events rely on it.
     pub xwm: Option<X11Wm>,
@@ -407,6 +408,7 @@ impl State {
             },
             popups: PopupManager::default(),
             lock: SessionLock::default(),
+            power: crate::power::Power::default(),
             xwm: None,
             xdisplay: None,
             x11_scale: Scale::ONE,
@@ -714,10 +716,22 @@ impl State {
             return None;
         }
         let mut child = Command::new("sh");
-        child
-            .arg("-c")
-            .arg(command)
-            .env("WAYLAND_DISPLAY", &self.socket_name);
+        child.arg("-c").arg(command);
+        self.configure_client_command(&mut child);
+        match child.spawn() {
+            Ok(child) => {
+                info!(command, pid = child.id(), "spawned");
+                Some(child)
+            }
+            Err(error) => {
+                warn!(command, %error, "cannot spawn");
+                None
+            }
+        }
+    }
+
+    pub(crate) fn configure_client_command(&self, child: &mut Command) {
+        child.env("WAYLAND_DISPLAY", &self.socket_name);
         if let Some(ipc) = &self.ipc {
             child.env(coquille_ipc::SOCKET_ENV, &ipc.path);
         }
@@ -732,16 +746,6 @@ impl State {
             // Never the X server of another session.
             None => child.env_remove("DISPLAY"),
         };
-        match child.spawn() {
-            Ok(child) => {
-                info!(command, pid = child.id(), "spawned");
-                Some(child)
-            }
-            Err(error) => {
-                warn!(command, %error, "cannot spawn");
-                None
-            }
-        }
     }
 
     /// Leaves the appearance of the session to the login screen of coquille,

@@ -915,6 +915,7 @@ impl Dock {
             | Command::SetGlass { .. }
             | Command::StartFileDrag { .. }
             | Command::Lock
+            | Command::Suspend
             | Command::Quit => {}
         }
         self.rebuild_entries();

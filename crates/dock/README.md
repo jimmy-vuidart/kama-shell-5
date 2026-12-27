@@ -77,13 +77,13 @@ qui le relance s'il tombe (cinq chutes d'affilée et il renonce).
 `RUST_LOG=coquille_dock=debug` détaille ce que fait le dock.
 
 **Session.** Se déconnecter, Mettre en veille, Redémarrer et Éteindre
-demandent toujours une confirmation, puis agissent pour de vrai : la
-déconnexion demande au compositeur de quitter, la veille, le redémarrage et
-l'extinction passent par `systemctl suspend`, `systemctl reboot` et
-`systemctl poweroff`. Si le système refuse, sa raison
-s'affiche sous le nom de l'utilisateur. Seul `--mock` (ou une liste
-`--backends` sans `session`) les simule : **en imbriqué sans `--mock`,
-Redémarrer redémarre vraiment la machine.**
+demandent toujours une confirmation. La déconnexion demande au compositeur
+de quitter. Sous Linux, le compositeur attend la confirmation du verrouillage
+avant de demander la veille à logind. Le redémarrage et l'extinction passent
+par `systemctl reboot` et `systemctl poweroff`. La raison d'un refus s'affiche
+sous le nom de l'utilisateur. `--mock` ou une liste `--backends` sans `session`
+simule ces actions. **En imbriqué avec le service `session` actif, Redémarrer
+redémarre vraiment la machine.**
 
 ## Configuration
 

@@ -63,6 +63,8 @@ pub fn snapshot(theme: ThemeKind, favorites: &[String]) -> Snapshot {
         touchpad: false,
         keyboard_layout: "fr".into(),
         qwerty: false,
+        locker: None,
+        lock: Default::default(),
     }
 }
 

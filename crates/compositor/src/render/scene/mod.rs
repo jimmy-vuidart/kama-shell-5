@@ -7,7 +7,7 @@ mod cursor;
 mod panel;
 mod window;
 
-pub use compose::{build, build_locked};
+pub use compose::{build, build_locked, session_feedback};
 pub use cursor::Cursor;
 use cursor::{CURSOR_REACH, push_cursor, push_dnd_icon};
 use panel::{Edge, panel_elements};

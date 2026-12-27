@@ -285,6 +285,49 @@ impl Painter {
         best
     }
 
+    pub fn session_feedback(&mut self, reason: &str, hint: &str) -> Option<Pixmap> {
+        let size = crate::lock::FEEDBACK_SIZE;
+        let mut pixmap = canvas(size, Scale::ONE)?;
+        let card = rounded_rect(0.0, 0.0, size.w as f32, size.h as f32, [12.0; 4])?;
+        let theme = Theme::new(ThemeKind::Dark);
+        fill(&mut pixmap, &card, theme.backdrop, 1.0);
+        outline(&mut pixmap, &card, theme.rim, 1.0, 1.0);
+        let width = size.w - 24;
+        let mut lines = [String::new(), String::new()];
+        let mut line = 0;
+        for word in reason.split_whitespace() {
+            let candidate = if lines[line].is_empty() {
+                word.to_owned()
+            } else {
+                format!("{} {word}", lines[line])
+            };
+            if line == 0 && self.shaped(&candidate, Weight::SEMIBOLD, 1.0).1 > width as f32 {
+                line = 1;
+                lines[line] = word.to_owned();
+            } else {
+                lines[line] = candidate;
+            }
+        }
+        for (text, top, weight) in [
+            (lines[0].as_str(), 8, Weight::SEMIBOLD),
+            (lines[1].as_str(), 30, Weight::SEMIBOLD),
+            (hint, 60, Weight::NORMAL),
+        ] {
+            let area = Rect::new(12, top, width, 22);
+            self.text(
+                &mut pixmap,
+                text,
+                12.0,
+                width as f32,
+                area,
+                weight,
+                theme.text,
+                1.0,
+            );
+        }
+        Some(pixmap)
+    }
+
     fn texts(
         &mut self,
         pixmap: &mut Pixmap,

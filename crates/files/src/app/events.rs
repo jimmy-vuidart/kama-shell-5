@@ -28,7 +28,8 @@ impl App {
                         Event::Brightness { .. }
                         | Event::Media { .. }
                         | Event::ToggleLauncher { .. }
-                        | Event::DismissPanels,
+                        | Event::DismissPanels
+                        | Event::SessionError { .. },
                     ) => {}
                 }
                 Task::none()

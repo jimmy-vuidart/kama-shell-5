@@ -53,13 +53,13 @@ gros morceau (la capture pour le partage d'écran) ensuite.
       relever les entrées d'autostart KDE ou GNOME qui ne devraient pas
       partir ; wlr pour la capture une fois l'étape 5 faite.
 - [x] 4. **Veille, extinction des écrans, verrouillage.** Fait le
-      29 novembre 2026 (tickets 22 et 23, à vérifier sur le matériel et avec
-      un vrai locker) : `ext-idle-notify-v1`, `idle-inhibit-unstable-v1`,
+      29 novembre 2026 (tickets 22 et 23, à vérifier sur le matériel) :
+      `ext-idle-notify-v1`, `idle-inhibit-unstable-v1`,
       extinction des écrans après `[idle] screen_off_secs`,
       `ext-session-lock-v1` avec hyprlock ou swaylock (`lock_command`),
-      `Mod+L` et bouton « Verrouiller ». Restes : un écran de verrouillage à
-      nous ; le verrouillage avant la veille attend 200 ms au lieu d'un
-      inhibiteur `logind` « delay ».
+      `Mod+L` et bouton « Verrouiller ». Depuis le 27 décembre 2026, la veille
+      du dock exige un verrouillage confirmé et Coquille protège le bureau
+      lors d'une veille externe via l'inhibiteur « delay » de logind.
 - [ ] 5. **Capture d'écran pour le partage** (Discord, navigateur, OBS ;
       ticket 33). Le backend GNOME des portails exige Mutter, celui de KDE
       exige KWin.

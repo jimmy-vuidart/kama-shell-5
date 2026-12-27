@@ -586,6 +586,8 @@ impl Manager {
             touchpad: false,
             keyboard_layout: String::new(),
             qwerty: false,
+            locker: None,
+            lock: Default::default(),
         }
     }
 
@@ -654,7 +656,8 @@ impl Manager {
                 }
             }
             Command::Quit => return CommandOutcome::Quit,
-            Command::Screenshot { .. }
+            Command::Suspend
+            | Command::Screenshot { .. }
             | Command::SetGlass { .. }
             | Command::StartFileDrag { .. } => {
                 debug!(?command, "Command not yet implemented in coquille-win");

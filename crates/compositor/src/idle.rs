@@ -502,6 +502,7 @@ impl State {
                 self.backend.set_outputs_power(true);
                 if matches!(self.backend, crate::backend::Backend::Udev(_)) {
                     self.screens_woke();
+                    self.track_visible_lock_outputs();
                 }
                 self.redraw_whole();
                 self.queue_redraw();

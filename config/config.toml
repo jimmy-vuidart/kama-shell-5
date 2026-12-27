@@ -26,7 +26,9 @@
 # terminal = "kitty"
 
 # Écran de verrouillage ouvert par Super+L ou le bouton « Verrouiller » du
-# dock ; par défaut le premier trouvé parmi hyprlock et swaylock.
+# dock ; par défaut le premier exécutable trouvé parmi hyprlock et swaylock.
+# Le client utilise ext-session-lock-v1 et reste au premier plan. Si la
+# commande passe par un script, terminer celui-ci par exec <verrouilleur>.
 # lock_command = "hyprlock"
 
 # Applications X11 (dont beaucoup de jeux, via Steam et Proton) : elles

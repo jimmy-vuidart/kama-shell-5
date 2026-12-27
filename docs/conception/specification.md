@@ -78,6 +78,13 @@ Précisions décidées en phase 3 (à revoir si elles gênent) :
 
 - **Secouer la souris** : halo autour du curseur pour le retrouver (pas encore réalisé, ticket 27).
 
+## Verrouillage et veille sous Linux
+
+- **Super+L** et le bouton **Verrouiller** ouvrent le client `ext-session-lock-v1` choisi par `lock_command`. Avec la configuration par défaut, Coquille cherche `hyprlock`, puis `swaylock`, et indique la commande retenue dans **Paramètres → Système**. Un verrouilleur absent, un échec au démarrage, un arrêt prématuré ou une confirmation qui tarde plus de huit secondes donne un message en français.
+- **Mettre en veille** dans le dock demande à Coquille de verrouiller la session. Coquille appelle logind quand chaque sortie visible a présenté une image protégée et qu'un verrouilleur vivant a ouvert une surface. Un échec annule la demande de veille. Les sorties éteintes ou débranchées n'ont aucune image à effacer.
+- Pour la veille demandée ailleurs, la fermeture du capot suit la politique de logind. Coquille masque le bureau dès l'annonce de la veille. Il garde l'inhibiteur de délai jusqu'au verrouillage confirmé, dans la limite accordée par logind. Si le verrouilleur tarde, manque ou s'arrête, le bureau et ses entrées restent inaccessibles à la reprise. **Super+L** permet de relancer le verrouilleur sur l'écran protégé.
+- L'extinction des écrans après inactivité règle uniquement l'éclairage des écrans. La veille de la machine utilise le verrouillage de session.
+
 ## Apparence (référence : maquettes)
 
 Les maquettes et captures de référence sont dans `docs/maquettes/` (les ouvrir avant de toucher au rendu) ; son `README.md` dit ce que chacune montre. Elles font référence pour les matières ; les dispositions sont celles de ce document et du code.

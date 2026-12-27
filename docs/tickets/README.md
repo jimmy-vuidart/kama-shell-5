@@ -25,7 +25,7 @@ jamais réutilisés : le suivant est le 40.
 | 34 | [Agent polkit : à essayer depuis l'écran de connexion](34-agent-polkit.md) | vérification |
 | 03 | [Écran éteint puis rallumé : à essayer sur le matériel](03-evenements-de-connecteur.md) | vérification |
 | 22 | [Veille des écrans : à essayer sur le matériel](22-veille-des-ecrans.md) (phase 5, étape 4) | vérification |
-| 23 | [Verrouillage : à essayer avec un vrai locker](23-verrouillage-de-session.md) (phase 5, étape 4) | vérification |
+| 23 | [Verrouillage et reprise : à vérifier sur le matériel](23-verrouillage-de-session.md) (phase 5, étape 4) | vérification |
 | 39 | [Écran de connexion : greetd et `coquille-login`, à essayer](39-ecran-de-connexion.md) (phase 5, étape 8) | vérification |
 | 35 | [Démarrage de la session : à essayer depuis l'écran de connexion](35-demarrage-de-la-session.md) (phase 5, étape 3) | vérification |
 
