@@ -18,6 +18,7 @@ mod input;
 mod ipc;
 mod keyboard_layout;
 mod lock;
+mod output_lifecycle;
 mod outputs;
 mod panels;
 mod power;

@@ -309,8 +309,34 @@ impl State {
         let rects: Vec<Rect> = self.shell.screens.iter().map(|s| s.rect).collect();
         let (x, y) = crate::outputs::constrain((location.x, location.y), &rects);
         self.last_absolute = None;
-        self.pointer_moved((x, y).into(), InputTime::now());
+        let location = (x, y).into();
+        if self.keep_locked_pointer(location) {
+            return;
+        }
+        self.pointer_moved(location, InputTime::now());
         self.refresh_constraint();
+    }
+
+    /// Carry a game's pointer along with its surface without sending an
+    /// absolute motion to a client that is reading relative events.
+    fn keep_locked_pointer(&mut self, location: Point<f64, Logical>) -> bool {
+        let Some(pointer) = self.seat.get_pointer() else {
+            return false;
+        };
+        if !self.locked(&pointer) {
+            return false;
+        }
+        let surface = self.hit_test(location).surface;
+        if !surface
+            .as_ref()
+            .zip(self.pointer_on.as_ref())
+            .is_some_and(|((under, _), (locked, _))| under == locked)
+        {
+            return false;
+        }
+        pointer.set_location(location);
+        self.pointer_on = surface;
+        true
     }
 
     /// Looks again at what is under the pointer, after windows moved without
@@ -322,7 +348,11 @@ impl State {
         if pointer.is_grabbed() || self.gesture.is_some() {
             return;
         }
-        self.pointer_moved(pointer.current_location(), InputTime::now());
+        let location = pointer.current_location();
+        if self.keep_locked_pointer(location) {
+            return;
+        }
+        self.pointer_moved(location, InputTime::now());
         self.refresh_constraint();
     }
 

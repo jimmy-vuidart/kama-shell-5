@@ -669,6 +669,13 @@ impl State {
         }
     }
 
+    pub fn detach_lock_surface(&mut self, id: OutputId) -> Option<WlSurface> {
+        self.lock
+            .surfaces
+            .remove(&id)
+            .map(|surface| surface.wl_surface().clone())
+    }
+
     pub fn track_visible_lock_outputs(&mut self) {
         if self.is_locked() {
             for id in self.outputs_needing_clear() {

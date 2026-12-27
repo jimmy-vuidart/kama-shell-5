@@ -11,9 +11,11 @@ use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use coquille_model::{OutputId, OutputRole, Placement, Rect, Scale, Size as ModelSize, WindowId};
 use smithay::desktop::Window;
+use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::wayland_server::Client;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Rectangle};
@@ -24,7 +26,9 @@ use smithay::wayland::selection::data_device::{
     request_data_device_client_selection, set_data_device_selection,
 };
 use smithay::wayland::xwayland_shell::{XWaylandShellHandler, XWaylandShellState};
-use smithay::xwayland::xwm::{Reorder, ResizeEdge, WmWindowProperty, WmWindowType, XwmId};
+use smithay::xwayland::xwm::{
+    PrimaryOutputError, Reorder, ResizeEdge, WmWindowProperty, WmWindowType, XwmId,
+};
 use smithay::xwayland::{X11Surface, X11Wm, XWayland, XWaylandEvent, XwmHandler};
 use tracing::{debug, info, warn};
 
@@ -241,19 +245,22 @@ impl State {
     /// Tells XWayland which screen is primary (the center one), so games
     /// opening via Wine/Proton target it.
     pub fn update_xwayland_primary(&mut self) {
+        self.set_xwayland_primary(5);
+    }
+
+    fn set_xwayland_primary(&mut self, retries_left: u8) {
         let center = self
             .shell
             .screens
             .iter()
             .find(|screen| screen.role == OutputRole::Center)
+            .or_else(|| self.shell.screens.first())
             .and_then(|screen| self.output(screen.id))
             .cloned();
-        let (Some(xwm), Some(center)) = (self.xwm.as_mut(), center) else {
+        let Some(xwm) = self.xwm.as_mut() else {
             return;
         };
-        if let Err(error) = xwm.set_randr_primary_output(Some(&center)) {
-            debug!(?error, "cannot name the main screen to X11");
-        }
+        let result = xwm.set_randr_primary_output(center.as_ref());
         // Smithay ignores the X11 events that answer the request above,
         // which it tells by their sequence number: every event carries
         // it until the next request, so one must follow at once or
@@ -261,6 +268,23 @@ impl State {
         match xwm.get_randr_primary_output() {
             Ok(name) => debug!(?name, "main screen for X11"),
             Err(error) => debug!(%error, "cannot read the main screen of X11"),
+        }
+        match result {
+            // XWayland adds a RandR output asynchronously on receiving the
+            // wl_output global. Retry against the desktop as it then stands.
+            Err(PrimaryOutputError::OutputUnknown) if retries_left > 0 => {
+                if let Err(error) = self.loop_handle.insert_source(
+                    Timer::from_duration(Duration::from_millis(100)),
+                    move |_, _, state| {
+                        state.set_xwayland_primary(retries_left - 1);
+                        TimeoutAction::Drop
+                    },
+                ) {
+                    debug!(%error, "cannot schedule an X11 primary output retry");
+                }
+            }
+            Err(error) => debug!(%error, "cannot name the main screen to X11"),
+            Ok(()) => {}
         }
     }
 

@@ -103,7 +103,7 @@ impl State {
         if let Some(switcher) = &mut self.switcher {
             switcher.choice.step(forward);
         } else {
-            let known = |id: &WindowId| self.shell.by_id(*id).is_some();
+            let known = |id: &WindowId| self.shell.desk.window_has_output(*id);
             let windows: Vec<WindowId> = self.shell.desk.recent_windows().filter(known).collect();
             let output = self
                 .pointer_screen()

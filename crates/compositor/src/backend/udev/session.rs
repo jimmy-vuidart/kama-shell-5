@@ -20,13 +20,10 @@ impl State {
                         .iter_mut()
                         .flat_map(|screen| {
                             screen.pacer.stop();
-                            [
-                                screen.frame_timer.take(),
-                                screen.callback_timer.take(),
-                                screen.recovery_timer.take(),
-                            ]
+                            [screen.frame_timer.take(), screen.callback_timer.take()]
                         })
                         .flatten()
+                        .chain(udev.connector_timer.take())
                         .collect()
                 };
                 for token in timers {

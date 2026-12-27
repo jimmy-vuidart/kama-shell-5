@@ -18,6 +18,7 @@ pub struct FloatingWindow {
 #[derive(Debug, Clone)]
 pub struct Screen {
     info: OutputInfo,
+    available: bool,
     /// The windows that take the whole screen, in the order they came. The
     /// one shown is decided by the desk: the one focused last.
     windows: Vec<WindowId>,
@@ -30,6 +31,7 @@ impl Screen {
     pub fn new(info: OutputInfo) -> Self {
         Self {
             info,
+            available: true,
             windows: Vec::new(),
             floating: Vec::new(),
             anchored: None,
@@ -46,6 +48,14 @@ impl Screen {
 
     pub fn role(&self) -> OutputRole {
         self.info.role
+    }
+
+    pub fn is_available(&self) -> bool {
+        self.available
+    }
+
+    pub(crate) fn set_available(&mut self, available: bool) {
+        self.available = available;
     }
 
     /// The windows that take the whole screen.

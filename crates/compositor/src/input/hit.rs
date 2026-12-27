@@ -13,6 +13,10 @@ impl State {
     /// panels above everything, menus, the panels above the windows, the
     /// windows from the top one down, then the panels under them.
     pub(super) fn hit_test(&self, location: Point<f64, Logical>) -> Hit {
+        let point = model_point(location);
+        if self.shell.screen_at(point).is_none() {
+            return Hit::default();
+        }
         if self.is_locked() {
             return Hit {
                 surface: self.lock_surface_under(location),
@@ -58,7 +62,6 @@ impl State {
                 .map(|(surface, offset)| (surface, offset.to_f64() + origin))
         };
 
-        let point = model_point(location);
         // X11 menus, tooltips and dropdowns sit above every window.
         for window in self.shell.visible_overrides().rev() {
             let origin = window.last_configure().loc;

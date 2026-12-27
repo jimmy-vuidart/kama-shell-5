@@ -27,11 +27,17 @@ impl WlrLayerShellHandler for State {
         layer: Layer,
         namespace: String,
     ) {
-        let named = output.as_ref().and_then(Output::from_resource);
-        let named = named.and_then(|output| {
-            let known = self.outputs.iter().find(|screen| screen.output == output);
-            known.map(|screen| screen.id)
-        });
+        let named = if let Some(output) = output {
+            let Some(known) = Output::from_resource(&output)
+                .and_then(|output| self.outputs.iter().find(|screen| screen.output == output))
+            else {
+                surface.send_close();
+                return;
+            };
+            Some(known.id)
+        } else {
+            None
+        };
         let pointer = || {
             let cursor = self.pointer_screen()?.id;
             self.shell.desk.opening_screen(cursor).ok()
@@ -39,6 +45,7 @@ impl WlrLayerShellHandler for State {
         let first = || self.outputs.first().map(|screen| screen.id);
         let Some(id) = named.or_else(pointer).or_else(first) else {
             warn!(namespace, "no screen to show a panel on");
+            surface.send_close();
             return;
         };
         let Some(output) = self.output(id) else {

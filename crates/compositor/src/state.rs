@@ -17,7 +17,9 @@ use smithay::input::{Seat, SeatState};
 use smithay::output::Output;
 use smithay::reexports::calloop::{LoopHandle, LoopSignal, RegistrationToken};
 use smithay::reexports::wayland_server::DisplayHandle;
-use smithay::reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason};
+use smithay::reexports::wayland_server::backend::{
+    ClientData, ClientId, DisconnectReason, GlobalId,
+};
 use smithay::utils::{IsAlive, Logical, Point};
 use smithay::wayland::compositor::{CompositorClientState, CompositorState, with_states};
 use smithay::wayland::cursor_shape::CursorShapeManagerState;
@@ -104,6 +106,14 @@ pub struct Options {
 pub struct ScreenOutput {
     pub id: OutputId,
     pub output: Output,
+    pub global: GlobalId,
+}
+
+impl ScreenOutput {
+    pub fn new(id: OutputId, output: Output, dh: &DisplayHandle) -> Self {
+        let global = output.create_global::<State>(dh);
+        Self { id, output, global }
+    }
 }
 
 /// The state of the Wayland protocols the compositor serves: what Smithay
@@ -367,12 +377,7 @@ impl State {
                 rect = ?info.rect,
                 "screen"
             );
-            // The global lives as long as the output does.
-            let _global = output.create_global::<Self>(dh);
-            outputs.push(ScreenOutput {
-                id: info.id,
-                output,
-            });
+            outputs.push(ScreenOutput::new(info.id, output, dh));
             infos.push(info);
         }
 

@@ -457,7 +457,10 @@ impl State {
     /// The screen showed the frame that was queued.
     pub(super) fn frame_shown(&mut self, crtc: crtc::Handle) {
         let outcome = if let Backend::Udev(udev) = &mut self.backend {
-            let screen = udev.screens.iter_mut().find(|screen| screen.crtc == crtc);
+            let screen = udev
+                .screens
+                .iter_mut()
+                .find(|screen| screen.crtc == crtc && screen.is_connected());
             if let Some(screen) = screen {
                 if let Some(surface) = &screen.surface {
                     if !screen.shown {
@@ -490,7 +493,10 @@ impl State {
     /// The fallback/retry timer armed when no frame was sent to DRM fired.
     pub(super) fn frame_timer_fired(&mut self, crtc: crtc::Handle, presented_locked: bool) {
         if let Backend::Udev(udev) = &mut self.backend
-            && let Some(screen) = udev.screens.iter_mut().find(|screen| screen.crtc == crtc)
+            && let Some(screen) = udev
+                .screens
+                .iter_mut()
+                .find(|screen| screen.crtc == crtc && screen.is_connected())
         {
             screen.frame_timer = None;
         }
@@ -503,7 +509,11 @@ impl State {
         let Backend::Udev(udev) = &mut self.backend else {
             return;
         };
-        let Some(screen) = udev.screens.iter_mut().find(|screen| screen.crtc == crtc) else {
+        let Some(screen) = udev
+            .screens
+            .iter_mut()
+            .find(|screen| screen.crtc == crtc && screen.is_connected())
+        else {
             return;
         };
         screen.callback_timer = None;
@@ -520,7 +530,11 @@ impl State {
         let Backend::Udev(udev) = &mut self.backend else {
             return;
         };
-        let Some(index) = udev.screens.iter().position(|screen| screen.crtc == crtc) else {
+        let Some(index) = udev
+            .screens
+            .iter()
+            .position(|screen| screen.crtc == crtc && screen.is_connected())
+        else {
             return;
         };
         let powered = udev.can_draw();

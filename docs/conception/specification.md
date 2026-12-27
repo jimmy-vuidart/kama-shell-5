@@ -21,6 +21,13 @@ Quand deux choses partagent un écran dans ce tableau, elles sont deux fenêtres
 
 **Le centre, c'est ce que je fais. Les côtés, ce qui m'accompagne.** Chaque écran montre une chose à la fois, en grand, et sa barre latérale dit tout ce qui tourne.
 
+### Brancher et débrancher des écrans
+
+- Une coupure de liaison retire immédiatement l'écran des cibles du pointeur, du clavier, du lanceur et du dock. Les écrans accessibles restent côte à côte. Si son écran reste accessible, le pointeur garde sa position sur celui-ci.
+- Pendant trois secondes, la sortie interrompue garde son rôle, ses fenêtres et son éventuel plein écran. À son retour, le compositeur relit les modes du connecteur et rétablit le bureau sur cette sortie. Un jeu en cours sur un autre écran garde le clavier. L'extinction des écrans par la veille conserve la disposition et les liaisons sont vérifiées au réveil.
+- Lors d'un retrait durable, les fenêtres rejoignent un écran accessible. Le centre libre est prioritaire, puis le dernier côté libre utilisé. Un jeu perd le plein écran de la sortie retirée. Les dialogues restent flottants et suivent leur parent lorsqu'il part avec eux. Si tous les écrans disparaissent, les fenêtres attendent hors écran et retrouvent une place dès qu'un écran s'allume.
+- Un nouveau connecteur peut remplacer une sortie retirée ou compléter le bureau jusqu'à trois écrans. Les noms configurés priment pour l'attribution des rôles et chaque rôle garde son réglage d'échelle. XWayland suit l'écran principal disponible et garde l'échelle choisie à son démarrage.
+
 ### Les fenêtres
 
 - **Chaque fenêtre occupe tout son écran**, bord à bord, à côté de la barre latérale (sa zone utile). Sa barre de titre est en haut ; ni coins arrondis, ni ombre.

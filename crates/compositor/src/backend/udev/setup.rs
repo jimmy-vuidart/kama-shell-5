@@ -75,13 +75,13 @@ pub(super) fn plan(
         .collect();
     let mut places = origins(&placed).into_iter().zip(&placed);
 
-    let screens = found.iter().zip(roles);
+    let screens = found.iter().zip(roles).enumerate();
     screens
-        .map(|(found, role)| {
+        .map(|(index, (_, role))| {
             let role = role?;
             let (corner, (_, size)) = places.next()?;
             Some(ScreenInfo {
-                id: OutputId(found.crtc.into()),
+                id: OutputId(index as u32 + 1),
                 role,
                 rect: Rect::new(corner.x, corner.y, size.w, size.h),
                 scale: scales.of(role),
@@ -183,10 +183,6 @@ pub fn init(
             Err(error) => error!(name = found.name, "cannot light this screen: {error:#}"),
         }
     }
-    if screens.is_empty() {
-        return Err(anyhow!("no screen could be lit"));
-    }
-
     let mut libinput =
         Libinput::new_with_udev::<LibinputSessionInterface<LibSeatSession>>(session.clone().into());
     libinput
@@ -232,6 +228,7 @@ pub fn init(
     handle
         .insert_source(udev_backend, |event, _, state| state.udev_event(event))
         .map_err(|error| anyhow!("cannot watch DRM devices: {error}"))?;
+    handle.insert_idle(State::sync_connectors);
 
     let udev = Udev {
         session,
@@ -241,6 +238,10 @@ pub fn init(
         manager,
         scanner,
         screens,
+        connector_timer: None,
+        next_output_id: found.len() as u32 + 1,
+        roles: roles.clone(),
+        scales: *scales,
         active: true,
         outputs_powered: true,
         syncobj: None,
@@ -309,20 +310,16 @@ pub(super) fn scan(
     manager: &OutputManager,
 ) -> anyhow::Result<Vec<Found>> {
     let device = manager.device();
-    let events = scanner
+    scanner
         .scan_connectors(device)
         .context("cannot scan connectors")?;
 
     let mut found = Vec::new();
-    for event in events {
-        let DrmScanEvent::Connected {
-            connector,
-            crtc: Some(crtc),
-        } = event
-        else {
+    for (connector, crtc) in scanner.crtcs() {
+        if connector.state() != connector::State::Connected {
             continue;
-        };
-        let name = connector_name(&connector);
+        }
+        let name = connector_name(connector);
         let modes: Vec<ModeInfo> = connector
             .modes()
             .iter()
@@ -336,11 +333,11 @@ pub(super) fn scan(
             })
             .collect();
         let Some(mode) = pick_mode(&modes).map(|index| connector.modes()[index]) else {
-            warn!(name, "this screen offers no mode");
+            debug!(name, "this screen offers no mode yet");
             continue;
         };
         found.push(Found {
-            connector,
+            connector: connector.clone(),
             crtc,
             name,
             mode,
@@ -472,7 +469,6 @@ pub(super) fn light(
         pacer: FramePacer::default(),
         frame_timer: None,
         callback_timer: None,
-        recovery_timer: None,
         frame: Duration::from_secs_f64(1000.0 / f64::from(mode.refresh.max(1))),
         shown: false,
         boost: Boost::new(game.direct_scanout(), game.vrr() && vrr_usable),

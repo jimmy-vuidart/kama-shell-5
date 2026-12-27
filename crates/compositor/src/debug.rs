@@ -15,6 +15,15 @@
 //! moves it by a distance, as a real mouse does on the hardware backend.
 //! `wheel` turns the wheel by notches, down when positive.
 
+use coquille_model::{OutputRole, Scale};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutputChange {
+    Disconnect,
+    Remove,
+    Connect(Option<Scale>),
+}
+
 /// XKB keycodes (evdev code + 8) of the keys a script can name.
 const KEYS: [(&str, u32); 21] = [
     ("alt", 64),
@@ -64,6 +73,7 @@ pub enum Step {
     ButtonUp,
     Press(u32),
     Release(u32),
+    Output(OutputRole, OutputChange),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -109,6 +119,26 @@ pub fn parse(script: &str) -> Result<Vec<TimedStep>, String> {
                 _ => return Err(format!("`{text}`: a distance is two numbers")),
             },
             ("key", [chord]) => chord_steps(chord)?,
+            ("output", [role, change, scale @ ..]) => {
+                let role = match *role {
+                    "left" => OutputRole::Left,
+                    "center" => OutputRole::Center,
+                    "right" => OutputRole::Right,
+                    _ => return Err(format!("`{text}`: unknown output role")),
+                };
+                let change = match (*change, scale) {
+                    ("disconnect", []) => OutputChange::Disconnect,
+                    ("remove", []) => OutputChange::Remove,
+                    ("connect", []) => OutputChange::Connect(None),
+                    ("connect", [scale]) => OutputChange::Connect(Some(Scale::new(
+                        scale
+                            .parse()
+                            .map_err(|_| format!("`{text}`: invalid scale"))?,
+                    ))),
+                    _ => return Err(format!("`{text}`: unknown output change")),
+                };
+                vec![Step::Output(role, change)]
+            }
             _ => return Err(format!("`{text}`: unknown command `{command}`")),
         };
         // Only the first step of a chord waits.

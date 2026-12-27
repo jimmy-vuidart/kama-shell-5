@@ -1,318 +1,342 @@
-//! Screens plugged and unplugged: udev notifications, connector rescans,
-//! disconnecting a screen and lighting it again, with delayed retries.
+//! Reconciles the desktop with DRM connectors after hotplug, wake and VT resume.
 
+use super::super::hotplug::{MAX_RECOVERY_RETRIES, RECOVERY_RETRY_DELAY};
 use super::*;
+use setup::{light, scan};
 
 impl State {
-    /// The screens were powered back on after an idle sleep. Some monitors
-    /// drop their connection while asleep: whatever came back meanwhile is
-    /// lit again.
     pub fn screens_woke(&mut self) {
         self.sync_connectors();
     }
 
-    /// Handles a udev notification from the DRM subsystem.
     pub(super) fn udev_event(&mut self, event: UdevEvent) {
-        let UdevEvent::Changed { device_id } = event else {
-            debug!(?event, "ignoring non-change DRM udev event");
-            return;
-        };
-        let matches_gpu = match &self.backend {
-            Backend::Udev(udev) => udev.manager.device().device_id() == device_id,
-            Backend::Winit(_) => false,
-        };
-        if !matches_gpu {
-            debug!(device_id, "ignoring udev change for another DRM device");
-            return;
-        }
-        self.sync_connectors();
-    }
-
-    /// Rescans DRM connectors and updates known screens that disconnected or
-    /// came back. Unknown connectors are ignored (dynamic monitors are out of
-    /// scope).
-    pub(super) fn sync_connectors(&mut self) {
-        let events = {
-            let Backend::Udev(udev) = &mut self.backend else {
-                return;
-            };
-            if !udev.active || !udev.outputs_powered {
-                debug!("deferring connector scan while session is paused or outputs are off");
-                return;
-            }
-            match udev.scanner.scan_connectors(udev.manager.device()) {
-                Ok(result) => result,
-                Err(error) => {
-                    warn!(%error, "cannot scan DRM connectors");
-                    return;
-                }
-            }
-        };
-
-        let mut handled = Vec::new();
-        for event in events {
-            let (connector_info, kind) = match event {
-                DrmScanEvent::Disconnected { connector, .. } => {
-                    (connector, ConnectorEvent::Disconnected)
-                }
-                DrmScanEvent::Connected { connector, .. } => (connector, ConnectorEvent::Connected),
-                DrmScanEvent::Changed { connector, .. } => (connector, ConnectorEvent::Changed),
-            };
-            let handle = connector_info.handle();
-            let action = {
-                let Backend::Udev(udev) = &self.backend else {
-                    return;
-                };
-                let known: Vec<_> = udev
-                    .screens
-                    .iter()
-                    .map(|screen| (screen.connector, screen.connection))
-                    .collect();
-                decide_event(&known, &handle, kind)
-            };
-            match action {
-                HotplugAction::Disconnect { index } => {
-                    handled.push(index);
-                    self.disconnect_screen(index);
-                }
-                HotplugAction::Reconnect { index } => {
-                    handled.push(index);
-                    self.reconnect_screen(index);
-                }
-                HotplugAction::Noop => {}
-                HotplugAction::IgnoreUnknown => {
-                    let name = connector_name(&connector_info);
-                    info!(
-                        name,
-                        event = ?kind,
-                        "ignoring hotplug event for unknown connector (dynamic monitors are not supported yet)"
-                    );
-                }
-            }
-        }
-
-        // If an earlier reconnect failed while the connector stayed connected,
-        // a later udev `Changed` event emits no new `DrmScanEvent` unless the
-        // mode list changed; retry any known disconnected screen whose
-        // connector is now reported connected.
-        let retry_indices: Vec<usize> = {
-            let Backend::Udev(udev) = &self.backend else {
-                return;
-            };
-            udev.screens
-                .iter()
-                .enumerate()
-                .filter(|(index, _)| !handled.contains(index))
-                .filter_map(|(index, screen)| {
-                    let is_connected = udev
-                        .scanner
-                        .connectors()
-                        .get(&screen.connector)
-                        .is_some_and(|info| info.state() == connector::State::Connected);
-                    needs_recovery_retry(screen.connection, is_connected).then_some(index)
-                })
-                .collect()
-        };
-        for index in retry_indices {
-            self.reconnect_screen(index);
-        }
-    }
-
-    /// Marks a known screen disconnected, stops frame pacing and timers, and
-    /// releases its DRM surface while keeping its windows and layout intact.
-    pub(super) fn disconnect_screen(&mut self, index: usize) {
-        let (id, name, role, timers) = {
-            let Backend::Udev(udev) = &mut self.backend else {
-                return;
-            };
-            let Some(screen) = udev.screens.get_mut(index) else {
-                return;
-            };
-            let id = screen.id;
-            let name = screen.name.clone();
-            let role = self.shell.screen(id).map(|info| info.role);
-
-            if let (Some(feedback), Some(old)) = (&screen.feedback, screen.fed.take())
-                && old.alive()
+        match (&self.backend, event) {
+            (Backend::Udev(udev), UdevEvent::Changed { device_id })
+                if udev.manager.device().device_id() == device_id =>
             {
-                set_feedback(&old, &feedback.usual);
+                self.sync_connectors();
             }
+            _ => {}
+        }
+    }
 
-            // Drop the DrmOutput so KMS clears its CRTC/planes and any pending
-            // frame inside DrmCompositor is discarded.
-            screen.surface = None;
-            screen.connection = Connection::Disconnected {
-                recovery_attempts: 0,
-            };
-            screen.pacer.restart();
-            screen.vrr_on = false;
+    pub(super) fn sync_connectors(&mut self) {
+        self.scan_outputs(0);
+    }
 
-            let timers = [
-                screen.frame_timer.take(),
-                screen.callback_timer.take(),
-                screen.recovery_timer.take(),
-            ];
-            (id, name, role, timers)
+    fn scan_outputs(&mut self, retries: u8) {
+        let Backend::Udev(udev) = &mut self.backend else {
+            return;
         };
-
-        for token in timers.into_iter().flatten() {
+        if !udev.can_draw() {
+            // DPMS and VT switches preserve the desktop. On wake the fresh
+            // scan detects actual topology changes, including missed events.
+            return;
+        }
+        if let Some(token) = udev.connector_timer.take() {
             self.loop_handle.remove(token);
         }
-        // Drop any queued redraw for this screen so it does not keep waking
-        // the redraw pass while disconnected.
-        let connected = self.connected_screen_ids();
-        let _ = self.redraw.take(id, &connected);
-
-        info!(name, ?role, "screen disconnected: pausing output rendering");
-        // A lock waiting for this screen to turn black waits no more: it
-        // shows nothing.
-        self.lock_frame_presented(Some(id));
-    }
-
-    /// Re-applies mode setting on a known returning screen using its original
-    /// CRTC, mode, and `Output`, then schedules a full redraw.
-    pub(super) fn reconnect_screen(&mut self, index: usize) {
-        let (id, name, connector, crtc, mode, role) = {
-            let Backend::Udev(udev) = &mut self.backend else {
-                return;
-            };
-            if !udev.active || !udev.outputs_powered {
-                return;
-            }
-            let Some(screen) = udev.screens.get_mut(index) else {
-                return;
-            };
-            if screen.is_connected() {
-                return;
-            }
-            if let Some(token) = screen.recovery_timer.take() {
-                self.loop_handle.remove(token);
-            }
-            let id = screen.id;
-            let role = self.shell.screen(id).map(|info| info.role);
-            (
-                id,
-                screen.name.clone(),
-                screen.connector,
-                screen.crtc,
-                screen.mode,
-                role,
-            )
-        };
-        let Some(output) = self.output(id).cloned() else {
-            warn!(name, ?role, "cannot recover screen: Wayland output missing");
-            return;
-        };
-
-        let result = {
-            let Backend::Udev(udev) = &mut self.backend else {
-                return;
-            };
-            init_surface(
-                &mut udev.manager,
-                &mut udev.renderer,
-                connector,
-                crtc,
-                mode,
-                &output,
-            )
-        };
-
-        match result {
-            Ok((surface, vrr, feedback)) => {
-                surface.with_compositor(|compositor| compositor.reset_buffer_ages());
-                self.track_lock_output(id);
-                let vrr_usable = matches!(vrr, Some(VrrSupport::Supported));
-                if let Backend::Udev(udev) = &mut self.backend
-                    && let Some(screen) = udev.screens.get_mut(index)
-                {
-                    screen.surface = Some(surface);
-                    screen.connection = Connection::Connected;
-                    screen.pacer.restart();
-                    screen.vrr_on = false;
-                    screen.vrr_usable = vrr_usable;
-                    screen.boost =
-                        Boost::new(udev.game.direct_scanout(), udev.game.vrr() && vrr_usable);
-                    screen.feedback = feedback;
-                    screen.fed = None;
-                    screen.cursor_plane = true;
+        let before = self.shell.screens.clone();
+        let now = Instant::now();
+        let mut changed = false;
+        let mut retry;
+        match scan(&mut udev.scanner, &udev.manager) {
+            Ok(found) => {
+                retry = udev.scanner.connectors().values().any(|connector| {
+                    connector.state() == connector::State::Connected
+                        && !found
+                            .iter()
+                            .any(|candidate| candidate.connector.handle() == connector.handle())
+                });
+                // Release stale surfaces before reassigned CRTCs are used
+                // again. Scan the entire catalogue, including connectors for
+                // which Smithay has no new edge/event on this pass.
+                let lost: Vec<_> = udev
+                    .screens
+                    .iter()
+                    .filter(|screen| {
+                        screen.is_connected()
+                            && !found.iter().any(|candidate| {
+                                candidate.connector.handle() == screen.connector
+                                    && candidate.name == screen.name
+                                    && candidate.crtc == screen.crtc
+                                    && candidate.mode == screen.mode
+                            })
+                    })
+                    .map(|screen| screen.id)
+                    .collect();
+                if !lost.is_empty() {
+                    self.cancel_gesture_silent();
                 }
-                self.redraw.whole(id);
-                info!(
-                    name,
-                    ?role,
-                    vrr = ?vrr,
-                    "screen reconnected: mode restored"
-                );
-            }
-            Err(error) => {
-                let should_retry = if let Backend::Udev(udev) = &mut self.backend {
-                    if let Some(screen) = udev.screens.get_mut(index) {
-                        let (next, retry) = next_recovery_failure(screen.connection);
-                        screen.connection = next;
-                        retry
-                    } else {
-                        false
-                    }
-                } else {
-                    false
-                };
-                warn!(
-                    name,
-                    ?role,
-                    will_retry = should_retry,
-                    "screen reconnected but mode recovery failed: {error:#}"
-                );
-                if should_retry {
-                    let timer = Timer::from_duration(RECOVERY_RETRY_DELAY);
-                    match self.loop_handle.insert_source(timer, move |_, _, state| {
-                        state.retry_screen_recovery(connector);
-                        TimeoutAction::Drop
-                    }) {
-                        Ok(token) => {
-                            if let Backend::Udev(udev) = &mut self.backend
-                                && let Some(screen) = udev.screens.get_mut(index)
-                            {
-                                screen.recovery_timer = Some(token);
+                for id in lost {
+                    self.interrupt_output(id, now);
+                    changed = true;
+                }
+
+                // Returning connectors get their original model output,
+                // using the mode and CRTC from the new DRM scan.
+                let mut reassign = false;
+                for candidate in &found {
+                    let Backend::Udev(udev) = &self.backend else {
+                        unreachable!()
+                    };
+                    let known = udev
+                        .screens
+                        .iter()
+                        .find(|screen| screen.name == candidate.name);
+                    if let Some(screen) = known.filter(|screen| !screen.is_connected()) {
+                        let resized = screen.mode.size() != candidate.mode.size();
+                        let info = self.shell.desk.screen(screen.id).unwrap().info();
+                        match self.light_output(candidate, info.id, info.role, false) {
+                            Ok(()) => {
+                                changed = true;
+                                reassign |= resized;
+                            }
+                            Err(error) => {
+                                warn!(
+                                    name = candidate.name,
+                                    "cannot recover DRM output: {error:#}"
+                                );
+                                retry = true;
                             }
                         }
-                        Err(timer_error) => {
-                            error!(%timer_error, "cannot arm screen recovery retry timer");
+                    }
+                }
+
+                let expired = self.expire_outputs(now);
+                reassign |= expired;
+                changed |= expired;
+                let Backend::Udev(udev) = &self.backend else {
+                    unreachable!()
+                };
+                let configured = [&udev.roles.left, &udev.roles.center, &udev.roles.right];
+                let mut candidates: Vec<_> = found.iter().collect();
+                candidates.sort_by_key(|candidate| {
+                    configured
+                        .iter()
+                        .all(|name| name.as_ref() != Some(&candidate.name))
+                });
+                for candidate in candidates {
+                    let Backend::Udev(udev) = &self.backend else {
+                        unreachable!()
+                    };
+                    if udev
+                        .screens
+                        .iter()
+                        .any(|screen| screen.name == candidate.name)
+                    {
+                        continue;
+                    }
+                    let free = |role| {
+                        self.shell
+                            .desk
+                            .screens()
+                            .iter()
+                            .all(|screen| screen.role() != role)
+                    };
+                    let wanted = [
+                        (&udev.roles.center, OutputRole::Center),
+                        (&udev.roles.left, OutputRole::Left),
+                        (&udev.roles.right, OutputRole::Right),
+                    ];
+                    let role = wanted
+                        .iter()
+                        .find(|(name, role)| name.as_ref() == Some(&candidate.name) && free(*role))
+                        .map(|(_, role)| *role)
+                        .or_else(|| {
+                            [OutputRole::Center, OutputRole::Left, OutputRole::Right]
+                                .into_iter()
+                                .find(|role| free(*role))
+                        });
+                    let Some(role) = role else { continue };
+                    let id = OutputId(udev.next_output_id);
+                    match self.light_output(candidate, id, role, true) {
+                        Ok(()) => {
+                            changed = true;
+                            reassign = true;
+                        }
+                        Err(error) => {
+                            warn!(name = candidate.name, "cannot add DRM output: {error:#}");
+                            retry = true;
                         }
                     }
                 }
+                if reassign {
+                    self.apply_drm_roles_and_scales();
+                }
+            }
+            Err(error) => {
+                warn!(%error, "cannot scan DRM connectors");
+                changed = self.expire_outputs(now);
+                if changed {
+                    self.apply_drm_roles_and_scales();
+                }
+                retry = true;
+            }
+        }
+        if changed {
+            self.cancel_gesture_silent();
+            self.finish_output_change(&before);
+        }
+        let Backend::Udev(udev) = &mut self.backend else {
+            unreachable!()
+        };
+        let interrupted = udev.screens.iter().any(|screen| !screen.is_connected());
+        if interrupted || (retry && retries < MAX_RECOVERY_RETRIES) {
+            match self.loop_handle.insert_source(
+                Timer::from_duration(RECOVERY_RETRY_DELAY),
+                move |_, _, state| {
+                    if let Backend::Udev(udev) = &mut state.backend {
+                        udev.connector_timer = None;
+                    }
+                    state.scan_outputs(retries.saturating_add(1));
+                    TimeoutAction::Drop
+                },
+            ) {
+                Ok(token) => udev.connector_timer = Some(token),
+                Err(error) => warn!(%error, "cannot schedule another DRM connector scan"),
             }
         }
     }
 
-    /// Retries mode recovery for a connector whose initial reconnect failed
-    /// (for instance while the DisplayPort link or EDID was still settling).
-    pub(super) fn retry_screen_recovery(&mut self, connector: connector::Handle) {
-        let index = {
-            let Backend::Udev(udev) = &mut self.backend else {
-                return;
-            };
-            let Some(index) = udev
-                .screens
-                .iter()
-                .position(|screen| screen.connector == connector)
-            else {
-                return;
-            };
-            udev.screens[index].recovery_timer = None;
-            if !udev.active || udev.screens[index].is_connected() {
-                return;
-            }
-            let still_connected = udev
-                .manager
-                .device()
-                .get_connector(connector, false)
-                .is_ok_and(|info| info.state() == connector::State::Connected);
-            if !still_connected {
-                return;
-            }
-            index
+    fn interrupt_output(&mut self, id: OutputId, now: Instant) {
+        let Backend::Udev(udev) = &mut self.backend else {
+            unreachable!()
         };
-        self.reconnect_screen(index);
+        let screen = udev
+            .screens
+            .iter_mut()
+            .find(|screen| screen.id == id)
+            .unwrap();
+        if let (Some(feedback), Some(old)) = (&screen.feedback, screen.fed.take())
+            && old.alive()
+        {
+            set_feedback(&old, &feedback.usual);
+        }
+        screen.surface = None;
+        screen.connection = Connection::Interrupted(now);
+        screen.pacer.restart();
+        for token in [screen.frame_timer.take(), screen.callback_timer.take()]
+            .into_iter()
+            .flatten()
+        {
+            self.loop_handle.remove(token);
+        }
+        info!(name = screen.name, "DRM output interrupted");
+        let connected = udev.connected_screen_ids();
+        let _ = self.redraw.take(id, &connected);
+        self.withdraw_output(id);
+    }
+
+    fn expire_outputs(&mut self, now: Instant) -> bool {
+        let Backend::Udev(udev) = &mut self.backend else {
+            unreachable!()
+        };
+        let mut expired = Vec::new();
+        udev.screens.retain(|screen| {
+            if screen.connection.expired(now) {
+                info!(name = screen.name, "DRM output removed after link loss");
+                expired.push(screen.id);
+                false
+            } else {
+                true
+            }
+        });
+        for id in &expired {
+            self.forget_output(*id);
+        }
+        !expired.is_empty()
+    }
+
+    fn light_output(
+        &mut self,
+        found: &Found,
+        id: OutputId,
+        role: OutputRole,
+        new: bool,
+    ) -> anyhow::Result<()> {
+        let Backend::Udev(udev) = &mut self.backend else {
+            unreachable!()
+        };
+        let scale = udev.scales.of(role);
+        let (w, h) = found.mode.size();
+        let size = scale.logical(ModelSize::new(i32::from(w), i32::from(h)));
+        let info = ScreenInfo {
+            id,
+            role,
+            rect: Rect::from_size(size),
+            scale,
+        };
+        let (screen, output) = light(
+            &mut udev.manager,
+            &mut udev.renderer,
+            found,
+            &info,
+            &udev.game,
+        )?;
+        if new {
+            udev.next_output_id += 1;
+            udev.screens.push(screen);
+        } else {
+            let known = udev
+                .screens
+                .iter_mut()
+                .find(|screen| screen.id == id)
+                .unwrap();
+            *known = screen;
+        }
+        self.publish_output(info, output);
+        Ok(())
+    }
+
+    pub fn configure_drm_outputs(&mut self, roles: &RoleConfig, scales: &ScaleConfig) {
+        let Backend::Udev(udev) = &mut self.backend else {
+            return;
+        };
+        udev.roles = roles.clone();
+        if !self.scale_pinned {
+            udev.scales = *scales;
+        }
+        let before = self.shell.screens.clone();
+        self.apply_drm_roles_and_scales();
+        if before != self.shell.screens {
+            self.cancel_gesture_silent();
+            self.finish_output_change(&before);
+        }
+    }
+
+    fn apply_drm_roles_and_scales(&mut self) {
+        let Backend::Udev(udev) = &self.backend else {
+            unreachable!()
+        };
+        let mut known: Vec<_> = udev.screens.iter().collect();
+        known.sort_by(|a, b| a.name.cmp(&b.name));
+        let connected: Vec<_> = known
+            .iter()
+            .map(|screen| {
+                let (w, h) = screen.mode.size();
+                Connected {
+                    name: screen.name.clone(),
+                    size: ModelSize::new(i32::from(w), i32::from(h)),
+                }
+            })
+            .collect();
+        let assigned = assign_roles(&connected, &udev.roles);
+        let roles: Vec<_> = known
+            .iter()
+            .zip(assigned)
+            .map(|(screen, role)| (screen.id, role.expect("each known output has a role")))
+            .collect();
+        self.shell.desk.set_output_roles(&roles).unwrap();
+        for ((id, role), connector) in roles.into_iter().zip(connected) {
+            let scale = udev.scales.of(role);
+            let size = scale.logical(connector.size);
+            if let Some(screen) = self.shell.screens.iter_mut().find(|screen| screen.id == id) {
+                screen.role = role;
+                screen.scale = scale;
+                screen.rect.w = size.w;
+                screen.rect.h = size.h;
+            }
+        }
     }
 }

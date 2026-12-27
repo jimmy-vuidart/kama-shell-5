@@ -25,6 +25,7 @@ use tracing::{info, warn};
 
 use super::Backend;
 use crate::config::ScaleConfig;
+use crate::debug::OutputChange;
 use crate::outputs::split_canvas;
 use crate::render::scene::{self, Layers, PanelAnimation};
 use crate::render::shaders::Shaders;
@@ -185,12 +186,65 @@ impl State {
         }
     }
 
+    /// Simulates an interruption, removal or addition through the same
+    /// desktop and Wayland output lifecycle as the DRM backend.
+    pub fn debug_output(&mut self, role: OutputRole, change: OutputChange) {
+        let Some(winit) = self.winit() else {
+            return;
+        };
+        let Some((mut info, output)) = winit
+            .screens()
+            .into_iter()
+            .find(|(info, _)| info.role == role)
+        else {
+            return;
+        };
+        let before = self.shell.screens.clone();
+        self.cancel_gesture_silent();
+        match change {
+            OutputChange::Disconnect if self.output(info.id).is_some() => {
+                self.withdraw_output(info.id);
+            }
+            OutputChange::Remove if self.shell.desk.screen(info.id).is_some() => {
+                self.withdraw_output(info.id);
+                self.forget_output(info.id);
+            }
+            OutputChange::Connect(scale) if self.output(info.id).is_none() => {
+                if let Some(scale) = scale {
+                    let size = scale.logical(info.scale.physical(info.rect.size()));
+                    info.scale = scale;
+                    info.rect.w = size.w;
+                    info.rect.h = size.h;
+                    place(&output, &info);
+                }
+                self.publish_output(info, output);
+            }
+            _ => return,
+        }
+        self.finish_output_change(&before);
+    }
+
     /// The host window changed size: so do the simulated screens.
     pub fn resize_window(&mut self, size: Size<i32, Physical>) {
         let Some(winit) = self.winit() else {
             return;
         };
-        let screens = winit.layout(size);
+        let all_screens = winit.layout(size);
+        let mut screens: Vec<_> = all_screens
+            .iter()
+            .filter(|screen| self.output(screen.id).is_some())
+            .copied()
+            .collect();
+        if screens.len() != all_screens.len() {
+            let placed: Vec<_> = screens
+                .iter()
+                .map(|screen| (screen.role, screen.rect.size()))
+                .collect();
+            for (screen, corner) in screens.iter_mut().zip(crate::outputs::origins(&placed)) {
+                screen.rect.x = corner.x;
+                screen.rect.y = corner.y;
+            }
+        }
         for info in &screens {
             if let Some(output) = self.output(info.id) {
                 place(output, info);

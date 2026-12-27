@@ -13,6 +13,9 @@ use crate::screen::Screen;
 #[cfg(test)]
 mod tests;
 
+// Kept at the end of the screen list and hidden from physical output lookups.
+const PARKED: OutputId = OutputId(u32::MAX);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum ModelError {
     #[error("unknown window {0:?}")]
@@ -25,8 +28,8 @@ pub enum ModelError {
     DuplicateOutput(OutputId),
     #[error("output role {0:?} is already assigned")]
     DuplicateRole(OutputRole),
-    #[error("cannot remove the last output {0:?}")]
-    LastOutput(OutputId),
+    #[error("output {0:?} is unavailable")]
+    UnavailableOutput(OutputId),
     #[error("rectangle size must be at least 1x1")]
     InvalidSize,
     #[error("output {0:?} is anchored by a fullscreen window")]
@@ -50,7 +53,7 @@ pub enum Placement {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OpenRequest {
     /// The output the cursor is on.
-    pub cursor_output: OutputId,
+    pub cursor_output: Option<OutputId>,
     /// Size the window asks for, decorations included: that of a dialog.
     pub preferred_size: Option<Size>,
     /// The window is a dialog of this one: it floats over it when it is
@@ -64,7 +67,17 @@ pub struct OpenRequest {
 impl OpenRequest {
     pub const fn at(cursor_output: OutputId) -> Self {
         Self {
-            cursor_output,
+            cursor_output: Some(cursor_output),
+            preferred_size: None,
+            parent: None,
+            dialog: false,
+        }
+    }
+
+    /// There is no live output. Keep the window until one becomes available.
+    pub const fn headless() -> Self {
+        Self {
+            cursor_output: None,
             preferred_size: None,
             parent: None,
             dialog: false,
@@ -97,6 +110,7 @@ pub struct WindowRecord {
     pub title: String,
     /// The client draws its own title bar, so the shell adds none.
     pub own_titlebar: bool,
+    parent: Option<WindowId>,
 }
 
 /// Where a floating window stood when the user took hold of it, to put it
@@ -189,7 +203,7 @@ impl Desk {
 
     /// Creates a desk from `outputs`, rejecting duplicate ids or roles.
     pub fn try_new(outputs: Vec<OutputInfo>, metrics: Metrics) -> Result<Self, ModelError> {
-        let mut seen_ids = Vec::with_capacity(outputs.len());
+        let mut seen_ids = vec![PARKED];
         let mut seen_roles = Vec::with_capacity(outputs.len());
         for info in &outputs {
             if seen_ids.contains(&info.id) {
@@ -201,9 +215,17 @@ impl Desk {
             seen_ids.push(info.id);
             seen_roles.push(info.role);
         }
+        let mut screens: Vec<_> = outputs.into_iter().map(Screen::new).collect();
+        let mut parked = Screen::new(OutputInfo::new(
+            PARKED,
+            OutputRole::Center,
+            Size::new(1280, 720),
+        ));
+        parked.set_available(false);
+        screens.push(parked);
         Ok(Self {
             metrics,
-            screens: outputs.into_iter().map(Screen::new).collect(),
+            screens,
             windows: BTreeMap::new(),
             focus_order: Vec::new(),
             minimized: Vec::new(),
@@ -220,11 +242,11 @@ impl Desk {
     }
 
     pub fn screens(&self) -> &[Screen] {
-        &self.screens
+        &self.screens[..self.screens.len() - 1]
     }
 
     pub fn screen(&self, output: OutputId) -> Option<&Screen> {
-        self.screens.iter().find(|screen| screen.id() == output)
+        self.screens().iter().find(|screen| screen.id() == output)
     }
 
     pub fn window(&self, id: WindowId) -> Option<&WindowRecord> {
@@ -244,8 +266,15 @@ impl Desk {
     /// minimized nor under a fullscreen window. It is always the one its
     /// screen shows.
     pub fn focused(&self) -> Option<WindowId> {
-        let shown = |id: &&WindowId| !self.minimized.contains(id) && !self.under_a_game(**id);
+        let shown = |id: &&WindowId| {
+            self.window_has_output(**id) && !self.minimized.contains(id) && !self.under_a_game(**id)
+        };
         self.focus_order.iter().rev().find(shown).copied()
+    }
+
+    pub fn window_has_output(&self, id: WindowId) -> bool {
+        self.locate(id)
+            .is_some_and(|(index, _)| self.screens[index].is_available())
     }
 
     /// The window `output` shows over its whole area: the one of its own
@@ -256,6 +285,9 @@ impl Desk {
     }
 
     fn shown_on(&self, screen: &Screen) -> Option<WindowId> {
+        if !screen.is_available() {
+            return None;
+        }
         let can_show = |id: &&WindowId| {
             screen.windows().contains(id)
                 && !self.minimized.contains(id)
@@ -278,9 +310,8 @@ impl Desk {
     /// fullscreen: on a lone screen there is nowhere else to show it.
     /// Clicking the game puts the game back in front.
     pub fn bring(&mut self, id: WindowId) -> Result<(), ModelError> {
-        if !self.windows.contains_key(&id) {
-            return Err(ModelError::UnknownWindow(id));
-        }
+        let (index, _) = self.locate(id).ok_or(ModelError::UnknownWindow(id))?;
+        self.available_index(self.screens[index].id())?;
         if self.under_a_game(id) {
             self.over_game.push(id);
         }
@@ -310,7 +341,14 @@ impl Desk {
         if self.windows.contains_key(&id) {
             return Err(ModelError::DuplicateWindow(id));
         }
-        let cursor = self.screen_index(request.cursor_output)?;
+        let cursor = match request.cursor_output {
+            Some(output) => self.available_index(output)?,
+            None => self
+                .screens()
+                .iter()
+                .position(Screen::is_available)
+                .unwrap_or(self.screens.len() - 1),
+        };
         let game = self.game_in_play().and_then(|_| self.focused());
 
         // A screen asked for this window comes first, then the center for a
@@ -320,16 +358,21 @@ impl Desk {
             let index = self.asked.iter().position(|(names, _)| is_named(names))?;
             Some(self.asked.remove(index).1)
         });
-        let asked = asked.and_then(|output| self.screen_index(output).ok());
+        let asked = asked.and_then(|output| self.available_index(output).ok());
         let is_game = app.as_ref().is_some_and(|app| self.is_game(app));
         let center = || {
-            let is_center = |screen: &Screen| screen.role() == OutputRole::Center;
+            let is_center =
+                |screen: &Screen| screen.is_available() && screen.role() == OutputRole::Center;
             self.screens.iter().position(is_center)
         };
         // A window the game being played opens itself (a web page of a
         // gacha, a launcher's news) belongs to it: it floats over the game,
         // on its screen, instead of being sent to a side screen.
-        let anchors = |window: WindowId| self.screens.iter().any(|s| s.anchored() == Some(window));
+        let anchors = |window: WindowId| {
+            self.screens()
+                .iter()
+                .any(|s| s.is_available() && s.anchored() == Some(window))
+        };
         let companion = match (&app, asked, request.parent) {
             (_, _, Some(parent)) => Some(parent).filter(|parent| anchors(*parent)),
             (Some(app), None, None) => self.anchoring_window_of(app),
@@ -372,6 +415,7 @@ impl Desk {
                 app,
                 title: String::new(),
                 own_titlebar: false,
+                parent: request.parent,
             },
         );
         let game = game.filter(|_| companion.is_none());
@@ -389,7 +433,7 @@ impl Desk {
     pub fn open_next_on(&mut self, names: Vec<AppKey>, output: OutputId) -> Result<(), ModelError> {
         /// Applications asked for that never showed up are not kept for ever.
         const KEPT: usize = 8;
-        self.screen_index(output)?;
+        self.available_index(output)?;
         let overlaps = |known: &Vec<AppKey>| {
             known
                 .iter()
@@ -465,7 +509,7 @@ impl Desk {
         if !matches!(spot, Spot::Floating(_)) {
             return Err(ModelError::NotFloating(id));
         }
-        let to = self.screen_index(output)?;
+        let to = self.available_index(output)?;
         self.ensure_not_anchored(from)?;
         self.ensure_not_anchored(to)?;
 
@@ -527,58 +571,112 @@ impl Desk {
         if self.screens.iter().any(|screen| screen.id() == info.id) {
             return Err(ModelError::DuplicateOutput(info.id));
         }
-        if self.screens.iter().any(|screen| screen.role() == info.role) {
+        if self
+            .screens()
+            .iter()
+            .any(|screen| screen.role() == info.role)
+        {
             return Err(ModelError::DuplicateRole(info.role));
         }
-        self.screens.push(Screen::new(info));
+        let index = self.screens.len() - 1;
+        self.screens.insert(index, Screen::new(info));
+        self.restore_parked(index);
         Ok(())
     }
 
-    /// Removes a disconnected output, moving its windows onto another output
-    /// and returning that fallback output's id. Refuses to remove the last output.
-    pub fn remove_output(&mut self, output: OutputId) -> Result<OutputId, ModelError> {
+    /// Hides an interrupted output without moving its windows or releasing its game.
+    pub fn set_output_available(
+        &mut self,
+        output: OutputId,
+        available: bool,
+    ) -> Result<(), ModelError> {
         let index = self.screen_index(output)?;
-        if self.screens.len() <= 1 {
-            return Err(ModelError::LastOutput(output));
+        if self.screens[index].is_available() == available {
+            return Ok(());
         }
-        let remaining = |i: usize| i != index;
-        let pick = |pred: &dyn Fn(&Screen) -> bool| {
-            self.screens
-                .iter()
-                .enumerate()
-                .find(|&(i, screen)| remaining(i) && pred(screen))
-                .map(|(_, screen)| screen.id())
-        };
-        let is_free = |screen: &Screen| screen.anchored().is_none();
-        let fallback = pick(&|s| is_free(s) && s.role() == OutputRole::Center)
-            .or_else(|| pick(&|s| is_free(s) && Some(s.id()) == self.last_side))
-            .or_else(|| pick(&is_free))
-            .or_else(|| pick(&|s| s.role() == OutputRole::Center))
-            .or_else(|| pick(&|_| true))
-            .ok_or(ModelError::LastOutput(output))?;
+        let game = self.game_in_play().and_then(|_| self.focused());
+        self.screens[index].set_available(available);
+        if available {
+            self.restore_parked(index);
+            self.keep_game_focused(game);
+        } else {
+            self.asked.retain(|(_, asked_out)| *asked_out != output);
+        }
+        Ok(())
+    }
 
+    /// Removes an output, releasing its anchor and moving its windows. With
+    /// no surviving output they wait off screen for the next one.
+    pub fn remove_output(&mut self, output: OutputId) -> Result<Option<OutputId>, ModelError> {
+        let index = self.screen_index(output)?;
+        let game = self.game_in_play().and_then(|_| self.focused());
         let removed = self.screens.remove(index);
-        let dst_idx = self.screen_index(fallback)?;
-        let area = self.screens[dst_idx].floating_area(&self.metrics);
-        for &id in removed.windows() {
-            self.screens[dst_idx].push(id);
-        }
-        for window in removed.floating() {
-            self.screens[dst_idx].push_floating(window.id, window.rect.clamped_to(area));
-        }
+        self.over_game.retain(|id| !removed.contains(*id));
+        // Prefer a free center, then the last-used free side, then any free
+        // screen. If only games remain, the migrated windows wait behind one.
+        let fallback = self
+            .screens()
+            .iter()
+            .enumerate()
+            .filter(|(_, screen)| screen.is_available())
+            .min_by_key(|(_, screen)| {
+                (
+                    screen.anchored().is_some(),
+                    screen.role() != OutputRole::Center,
+                    Some(screen.id()) != self.last_side,
+                )
+            })
+            .map(|(index, _)| index);
+        self.migrate(removed, fallback.unwrap_or(self.screens.len() - 1));
         if self.last_side == Some(output) {
             self.last_side = None;
         }
         self.asked.retain(|(_, asked_out)| *asked_out != output);
         self.forget_over_game();
-        Ok(fallback)
+        self.keep_game_focused(game);
+        Ok(fallback.map(|index| self.screens[index].id()))
+    }
+
+    fn restore_parked(&mut self, target: usize) {
+        let parked = self.screens.last_mut().expect("the desk has parking space");
+        let mut empty = Screen::new(*parked.info());
+        empty.set_available(false);
+        let parked = std::mem::replace(parked, empty);
+        self.migrate(parked, target);
+    }
+
+    fn migrate(&mut self, from: Screen, target: usize) {
+        for &id in from.windows() {
+            self.screens[target].push(id);
+        }
+        for window in from.floating() {
+            let parent_output = self.windows[&window.id]
+                .parent
+                .and_then(|parent| self.locate(parent))
+                .map(|(index, _)| index)
+                .filter(|index| self.screens[*index].is_available());
+            let screen = &mut self.screens[parent_output.unwrap_or(target)];
+            let rect = if screen.is_available() {
+                window.rect.clamped_to(screen.floating_area(&self.metrics))
+            } else {
+                window.rect
+            };
+            screen.push_floating(window.id, rect);
+        }
+    }
+
+    fn keep_game_focused(&mut self, game: Option<WindowId>) {
+        if let Some(game) = game.filter(|id| self.window_has_output(*id)) {
+            self.focus_order.retain(|id| *id != game);
+            self.focus_order.push(game);
+        }
     }
 
     /// Reassigns each output's role (for instance when `[outputs]` is
     /// reloaded at runtime). Keeps every window on its output.
     pub fn set_output_roles(&mut self, roles: &[(OutputId, OutputRole)]) -> Result<(), ModelError> {
         let mut seen_ids = Vec::with_capacity(roles.len());
-        let mut next_roles: Vec<OutputRole> = self.screens.iter().map(Screen::role).collect();
+        let mut next_roles: Vec<OutputRole> = self.screens().iter().map(Screen::role).collect();
         for &(output, role) in roles {
             let index = self.screen_index(output)?;
             if seen_ids.contains(&output) {
@@ -614,9 +712,8 @@ impl Desk {
 
     /// Gives the focus to a window, showing it on its screen or raising it.
     pub fn focus(&mut self, id: WindowId) -> Result<(), ModelError> {
-        if !self.windows.contains_key(&id) {
-            return Err(ModelError::UnknownWindow(id));
-        }
+        let (index, _) = self.locate(id).ok_or(ModelError::UnknownWindow(id))?;
+        self.available_index(self.screens[index].id())?;
         self.mark_focused(id);
         Ok(())
     }
@@ -626,9 +723,8 @@ impl Desk {
     /// another, and takes the focus. While a game is being played, the game
     /// keeps it, and the window is next in line, as one that opens then.
     pub fn activate(&mut self, id: WindowId) -> Result<(), ModelError> {
-        if !self.windows.contains_key(&id) {
-            return Err(ModelError::UnknownWindow(id));
-        }
+        let (index, _) = self.locate(id).ok_or(ModelError::UnknownWindow(id))?;
+        self.available_index(self.screens[index].id())?;
         let game = self.game_in_play().and_then(|_| self.focused());
         self.mark_focused(id);
         if let Some(game) = game.filter(|game| *game != id) {
@@ -643,7 +739,7 @@ impl Desk {
     pub fn note_output_used(&mut self, output: OutputId) {
         if self
             .screen(output)
-            .is_some_and(|screen| screen.role().is_side())
+            .is_some_and(|screen| screen.is_available() && screen.role().is_side())
         {
             self.last_side = Some(output);
         }
@@ -657,7 +753,7 @@ impl Desk {
     /// floating.
     pub fn move_to_screen(&mut self, id: WindowId, target: OutputId) -> Result<(), ModelError> {
         let (src_idx, spot) = self.locate(id).ok_or(ModelError::UnknownWindow(id))?;
-        let dst_idx = self.screen_index(target)?;
+        let dst_idx = self.available_index(target)?;
         if src_idx == dst_idx {
             return self.bring(id);
         }
@@ -698,7 +794,11 @@ impl Desk {
 
     /// Brings back the window minimized last, focused, where it was.
     pub fn restore_last(&mut self) -> Option<WindowId> {
-        let id = self.minimized.pop()?;
+        let index = self
+            .minimized
+            .iter()
+            .rposition(|id| self.window_has_output(*id))?;
+        let id = self.minimized.remove(index);
         self.mark_focused(id);
         Some(id)
     }
@@ -740,8 +840,9 @@ impl Desk {
         output: Option<OutputId>,
     ) -> Result<(), ModelError> {
         let (from, spot) = self.locate(id).ok_or(ModelError::UnknownWindow(id))?;
+        self.available_index(self.screens[from].id())?;
         let to = match output {
-            Some(output) => self.screen_index(output)?,
+            Some(output) => self.available_index(output)?,
             None => from,
         };
         // A window of the game (a web page it opens) never takes its screen
@@ -782,7 +883,7 @@ impl Desk {
     /// back in a window: the focused one, else the one of the screen the
     /// pointer is on, else the first one found, center first.
     pub fn game_to_release(&self, cursor: OutputId) -> Option<WindowId> {
-        let anchors = |screen: &Screen| screen.anchored();
+        let anchors = |screen: &Screen| screen.is_available().then(|| screen.anchored()).flatten();
         let focused = self.focused().filter(|id| {
             self.screens
                 .iter()
@@ -825,7 +926,9 @@ impl Desk {
         let src_output = self.screens[src_idx].id();
         self.screens
             .iter()
-            .filter(|screen| screen.id() != src_output && screen.anchored().is_none())
+            .filter(|screen| {
+                screen.is_available() && screen.id() != src_output && screen.anchored().is_none()
+            })
             .map(|screen| ScreenDropZone {
                 output: screen.id(),
                 rect: screen.info().usable(),
@@ -907,10 +1010,11 @@ impl Desk {
             frame,
             titlebar,
             client,
-            visible: anchored
-                || (shown
-                    && !minimized
-                    && (screen.anchored().is_none() || self.over_game.contains(&id))),
+            visible: screen.is_available()
+                && (anchored
+                    || (shown
+                        && !minimized
+                        && (screen.anchored().is_none() || self.over_game.contains(&id)))),
             focused: focused == Some(id),
             floating,
             maximized: !anchored && !floating,
@@ -920,10 +1024,21 @@ impl Desk {
     }
 
     fn screen_index(&self, output: OutputId) -> Result<usize, ModelError> {
-        self.screens
+        self.screens()
             .iter()
             .position(|screen| screen.id() == output)
             .ok_or(ModelError::UnknownOutput(output))
+    }
+
+    fn available_index(&self, output: OutputId) -> Result<usize, ModelError> {
+        if output == PARKED {
+            return Err(ModelError::UnavailableOutput(output));
+        }
+        let index = self.screen_index(output)?;
+        self.screens[index]
+            .is_available()
+            .then_some(index)
+            .ok_or(ModelError::UnavailableOutput(output))
     }
 
     fn locate(&self, id: WindowId) -> Option<(usize, Spot)> {
@@ -962,6 +1077,7 @@ impl Desk {
     fn anchoring_window_of(&self, app: &AppKey) -> Option<WindowId> {
         self.screens
             .iter()
+            .filter(|screen| screen.is_available())
             .filter_map(Screen::anchored)
             .find(|game| {
                 let record = self.windows.get(game);
@@ -983,18 +1099,20 @@ impl Desk {
     /// polkit): the one a window would open on, never in front of a game
     /// while another screen is free (rule 7).
     pub fn opening_screen(&self, cursor: OutputId) -> Result<OutputId, ModelError> {
-        let cursor = self.screen_index(cursor)?;
+        let cursor = self.available_index(cursor)?;
         Ok(self.screens[self.opening_screen_index(cursor)].id())
     }
 
     /// The screen a window opens on: the cursor's, or, while a game holds
     /// the center or the cursor's screen, the side screen used last (rule 7).
     fn opening_screen_index(&self, cursor: usize) -> usize {
-        let is_free = |screen: &Screen| screen.anchored().is_none();
-        let game_at_center = self
-            .screens
-            .iter()
-            .any(|screen| screen.role() == OutputRole::Center && !is_free(screen));
+        let is_free = |screen: &Screen| screen.is_available() && screen.anchored().is_none();
+        if self.screens[cursor].id() == PARKED {
+            return cursor;
+        }
+        let game_at_center = self.screens.iter().any(|screen| {
+            screen.role() == OutputRole::Center && screen.is_available() && !is_free(screen)
+        });
         if !game_at_center && is_free(&self.screens[cursor]) {
             return cursor;
         }
@@ -1096,7 +1214,7 @@ impl Desk {
             if let Spot::Floating(_) = spot {
                 screen.raise(id);
             }
-            if screen.role().is_side() {
+            if screen.is_available() && screen.role().is_side() {
                 self.last_side = Some(screen.id());
             }
         }
@@ -1112,14 +1230,16 @@ impl Desk {
             if seen_outputs.contains(&output) {
                 return Err(format!("duplicate output {output:?}"));
             }
-            if seen_roles.contains(&screen.role()) {
+            if output != PARKED && seen_roles.contains(&screen.role()) {
                 return Err(format!("duplicate role {:?}", screen.role()));
             }
             seen_outputs.push(output);
             seen_roles.push(screen.role());
             let area = screen.floating_area(&self.metrics);
             for window in screen.floating() {
-                if window.rect.is_empty() || window.rect != window.rect.clamped_to(area) {
+                if window.rect.is_empty()
+                    || (output != PARKED && window.rect != window.rect.clamped_to(area))
+                {
                     return Err(format!("{:?} floats outside {output:?}", window.id));
                 }
             }
@@ -1173,7 +1293,9 @@ impl Desk {
             }
         }
         let focused: Vec<_> = arrangement.iter().filter(|g| g.focused).collect();
-        let hidden = |id: &WindowId| self.minimized.contains(id) || self.under_a_game(*id);
+        let hidden = |id: &WindowId| {
+            !self.window_has_output(*id) || self.minimized.contains(id) || self.under_a_game(*id)
+        };
         match focused.as_slice() {
             [] if self.windows.keys().all(hidden) => {}
             [one] => {

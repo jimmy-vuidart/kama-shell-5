@@ -2,8 +2,8 @@
 //! libinput, and the seat (who may use them) through libseat.
 //!
 //! One GPU drives everything: the one the firmware booted on, which is where
-//! the screens are plugged. Screens are assigned roles once, at start-up;
-//! known connectors that power off and come back are recovered in place.
+//! the screens are plugged. Connectors are matched to roles at start-up and
+//! as the set of connected screens changes.
 //!
 //! `setup` takes the hardware, `render` draws the screens that are due (the
 //! pacing decisions are pure, in `backend::pacing`), `connectors` follows
@@ -17,7 +17,6 @@ mod render;
 mod session;
 mod setup;
 
-use setup::{connector_name, init_surface};
 pub use setup::{init, probe};
 
 use std::os::fd::OwnedFd;
@@ -25,7 +24,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow};
-use coquille_model::{OutputId, Rect, Size as ModelSize};
+use coquille_model::{OutputId, OutputRole, Rect, Size as ModelSize};
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::allocator::gbm::{GbmAllocator, GbmBufferFlags, GbmDevice};
 use smithay::backend::drm::compositor::{FrameFlags, PrimaryPlaneElement};
@@ -62,14 +61,11 @@ use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::compositor::{TraversalAction, with_surface_tree_downward};
 use smithay::wayland::dmabuf::{DmabufFeedback, DmabufFeedbackBuilder, SurfaceDmabufFeedbackState};
 use smithay::wayland::drm_syncobj::{DrmSyncobjState, supports_syncobj_eventfd};
-use smithay_drm_extras::drm_scanner::{DrmScanEvent, DrmScanner};
+use smithay_drm_extras::drm_scanner::DrmScanner;
 use tracing::{debug, error, info, warn};
 
 use super::Backend;
-use super::hotplug::{
-    Connection, ConnectorEvent, HotplugAction, RECOVERY_RETRY_DELAY, decide_event,
-    needs_recovery_retry, next_recovery_failure, should_draw_screen,
-};
+use super::hotplug::{Connection, should_draw_screen};
 
 use super::pacing::{FramePacer, Outcome};
 use crate::config::{GameConfig, MouseConfig, ScaleConfig, TouchpadClick, TouchpadConfig};
@@ -115,8 +111,6 @@ struct Screen {
     frame_timer: Option<RegistrationToken>,
     /// Active timer telling clients a frame went by on a game's screen.
     callback_timer: Option<RegistrationToken>,
-    /// Active delayed retry timer after a failed reconnect mode set.
-    recovery_timer: Option<RegistrationToken>,
     /// Duration of one refresh.
     frame: Duration,
     /// A frame was shown on it already: the first one is logged, to time the
@@ -202,6 +196,10 @@ pub struct Udev {
     /// Tracks connector plug/unplug transitions on the active GPU.
     scanner: DrmScanner,
     screens: Vec<Screen>,
+    connector_timer: Option<RegistrationToken>,
+    next_output_id: u32,
+    roles: RoleConfig,
+    scales: ScaleConfig,
     /// False while another virtual terminal is shown.
     active: bool,
     /// False while screens are powered off via DPMS (idle sleep).

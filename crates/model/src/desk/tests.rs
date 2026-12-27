@@ -1824,10 +1824,6 @@ fn add_and_remove_output_migrate_windows_and_keep_invariants() {
     open(&mut desk, 1, "kitty", CENTER);
 
     assert_eq!(
-        desk.remove_output(CENTER),
-        Err(ModelError::LastOutput(CENTER))
-    );
-    assert_eq!(
         desk.add_output(OutputInfo::new(
             LEFT,
             OutputRole::Center,
@@ -1865,12 +1861,97 @@ fn add_and_remove_output_migrate_windows_and_keep_invariants() {
         .unwrap();
 
     let fallback = desk.remove_output(RIGHT).unwrap();
-    assert_eq!(fallback, CENTER);
+    assert_eq!(fallback, Some(CENTER));
     assert!(desk.screen(RIGHT).is_none());
     assert!(!desk.is_over_game(WindowId(1)));
     assert_eq!(place(&desk, 1), Placement::Maximized(CENTER));
     assert_eq!(place(&desk, 2), Placement::Maximized(CENTER));
     assert_eq!(floating_output(place(&desk, 3)), CENTER);
     assert_eq!(desk.screen(CENTER).unwrap().anchored(), None);
+    desk.check_invariants().unwrap();
+}
+
+#[test]
+fn an_interrupted_screen_keeps_its_windows_but_is_not_a_desktop_target() {
+    let mut desk = desk();
+    open(&mut desk, 1, "game", CENTER);
+    desk.set_fullscreen(WindowId(1), None).unwrap();
+    open(&mut desk, 2, "editor", LEFT);
+    desk.note_output_used(LEFT);
+    desk.open_next_on(vec![AppKey::new("files")], LEFT).unwrap();
+    desk.set_output_available(LEFT, false).unwrap();
+
+    assert_eq!(desk.focused(), Some(WindowId(1)));
+    assert_eq!(desk.opening_screen(CENTER), Ok(RIGHT));
+    assert_eq!(
+        desk.bring(WindowId(2)),
+        Err(ModelError::UnavailableOutput(LEFT))
+    );
+    assert_eq!(place(&desk, 2), Placement::Maximized(LEFT));
+    assert!(!geo(&desk, 2).visible);
+    open(&mut desk, 3, "files", CENTER);
+    assert_eq!(place(&desk, 3), Placement::Maximized(RIGHT));
+
+    desk.set_output_available(LEFT, true).unwrap();
+    assert!(geo(&desk, 2).visible);
+    assert_eq!(desk.focused(), Some(WindowId(1)));
+    assert_eq!(desk.game_in_play(), Some(CENTER));
+    desk.check_invariants().unwrap();
+}
+
+#[test]
+fn losing_the_last_output_parks_windows_and_releases_the_game() {
+    let mut desk = laptop();
+    open(&mut desk, 1, "game", CENTER);
+    desk.set_fullscreen(WindowId(1), None).unwrap();
+    open_dialog(&mut desk, 2, 1, Size::new(700, 500), CENTER);
+    desk.set_output_available(CENTER, false).unwrap();
+    assert_eq!(desk.focused(), None);
+    assert_eq!(desk.game_to_release(CENTER), None);
+    assert!(geo(&desk, 1).anchored);
+    assert_eq!(desk.remove_output(CENTER), Ok(None));
+    assert!(desk.screens().is_empty());
+    assert!(!geo(&desk, 1).anchored);
+
+    desk.open_window(WindowId(3), None, OpenRequest::headless())
+        .unwrap();
+    assert_eq!(desk.focused(), None);
+    assert!(desk.arrangement().iter().all(|window| !window.visible));
+    desk.check_invariants().unwrap();
+
+    desk.add_output(OutputInfo::new(
+        LEFT,
+        OutputRole::Center,
+        Size::new(500, 300),
+    ))
+    .unwrap();
+    assert_eq!(place(&desk, 1), Placement::Maximized(LEFT));
+    assert_eq!(place(&desk, 3), Placement::Maximized(LEFT));
+    let Placement::Floating { output, rect } = place(&desk, 2) else {
+        panic!("dialog should still float");
+    };
+    assert_eq!(output, LEFT);
+    assert_eq!(
+        rect,
+        rect.clamped_to(desk.screen(LEFT).unwrap().floating_area(desk.metrics()))
+    );
+    assert_eq!(desk.focused(), Some(WindowId(3)));
+    desk.check_invariants().unwrap();
+}
+
+#[test]
+fn a_game_keeps_its_anchor_through_a_brief_loss_of_the_only_output() {
+    let mut desk = laptop();
+    anchor_game(&mut desk, 1);
+    desk.set_output_available(CENTER, false).unwrap();
+    desk.open_window(WindowId(2), None, OpenRequest::headless())
+        .unwrap();
+    assert_eq!(desk.focused(), None);
+    assert!(!geo(&desk, 1).visible);
+    desk.set_output_available(CENTER, true).unwrap();
+    assert_eq!(desk.screen(CENTER).unwrap().anchored(), Some(WindowId(1)));
+    assert_eq!(desk.game_in_play(), Some(CENTER));
+    assert_eq!(place(&desk, 2), Placement::Maximized(CENTER));
+    assert!(!geo(&desk, 2).visible);
     desk.check_invariants().unwrap();
 }

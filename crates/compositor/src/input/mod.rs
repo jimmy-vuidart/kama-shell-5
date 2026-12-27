@@ -292,6 +292,7 @@ impl State {
             Step::ButtonUp => self.pointer_button(BTN_LEFT, ButtonState::Released, time),
             Step::Press(keycode) => self.key(Keycode::new(keycode), KeyState::Pressed, time),
             Step::Release(keycode) => self.key(Keycode::new(keycode), KeyState::Released, time),
+            Step::Output(role, change) => self.debug_output(role, change),
         }
     }
 }

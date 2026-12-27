@@ -431,10 +431,7 @@ impl State {
         let known = screen.filter(|id| self.shell.screen(*id).is_some());
         let pointer = || self.pointer_screen().map(|screen| screen.id);
         let first = || self.shell.screens.first().map(|screen| screen.id);
-        let Some(output) = known.or_else(pointer).or_else(first) else {
-            warn!("no screen to open a window on");
-            return None;
-        };
+        let output = known.or_else(pointer).or_else(first);
 
         let id = WindowId(self.shell.next_id);
         self.shell.next_id += 1;
@@ -446,7 +443,7 @@ impl State {
         } else {
             self.shell.desk.metrics().titlebar_height
         };
-        let mut request = OpenRequest::at(output);
+        let mut request = output.map_or_else(OpenRequest::headless, OpenRequest::at);
         if let Some(parent) = parent {
             request = request.with_parent(parent);
         } else if dialog {
@@ -495,7 +492,8 @@ impl State {
             motion: Motion::default(),
         });
         // It opens fullscreen: its screen is anchored from the start.
-        if let Some(output) = fullscreen {
+        if let Some(output) = fullscreen.filter(|_| output.is_some()) {
+            let output = output.filter(|id| self.shell.screen(*id).is_some());
             match self.shell.desk.set_fullscreen(id, output) {
                 Ok(()) => info!(?id, "a window opened fullscreen: screen anchored"),
                 Err(error) => warn!(%error, "cannot open the window fullscreen"),
@@ -672,8 +670,10 @@ impl State {
                     managed.window.output_leave(&screen.output);
                 }
             }
+            let live_output = self.shell.screen(geometry.output);
             if let Some(window) = managed.window.x11_surface()
                 && send_now
+                && live_output.is_some()
             {
                 configure_x11(window, managed);
             }
@@ -681,13 +681,9 @@ impl State {
                 continue;
             };
             // X11 windows draw at the scale of XWayland, chosen once.
-            let scale = self
-                .shell
-                .screens
-                .iter()
-                .find(|screen| screen.id == geometry.output)
-                .map_or(Scale::ONE, |screen| screen.scale);
-            crate::scale::tell_scale(toplevel.wl_surface(), scale);
+            if let Some(screen) = live_output {
+                crate::scale::tell_scale(toplevel.wl_surface(), screen.scale);
+            }
             // A floating window has the size its client chooses, unless that
             // is more than the screen offers.
             let imposed = managed.oversized || managed.user_sized;
@@ -761,7 +757,9 @@ impl State {
             return;
         }
         for managed in &self.shell.windows {
-            if let Some(window) = managed.window.x11_surface() {
+            if let Some(window) = managed.window.x11_surface()
+                && self.shell.screen(managed.geometry.output).is_some()
+            {
                 configure_x11(window, managed);
             }
             if let Some(toplevel) = managed.window.toplevel()
