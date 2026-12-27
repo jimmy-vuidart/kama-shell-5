@@ -67,6 +67,8 @@ pub struct Winit {
     /// The window is drawn in one pass: every simulated screen has this
     /// scale.
     pub scale: Scale,
+    /// A redraw requested from the host and still waiting for its callback.
+    redraw_requested: bool,
     /// For the size and scale the window had when it was created.
     damage_tracker: Option<(Frame, OutputDamageTracker)>,
     /// The host window is still the renderer's current surface. Cleared by
@@ -100,6 +102,7 @@ pub fn init(
         shaders,
         simulated,
         scale,
+        redraw_requested: false,
         damage_tracker: None,
         window_is_current: false,
         screenshot: None,
@@ -260,20 +263,32 @@ impl State {
         self.reconfigure_lock_surfaces();
     }
 
-    /// Called at the refresh rate: draws if anything changed.
-    ///
-    /// Frames are paced by this tick rather than by the host's redraw
-    /// requests, which stop coming once a frame brought no change.
+    /// Ask for one host redraw at the simulated refresh rate when dirty.
     pub fn frame_tick(&mut self) {
-        // One pass draws every simulated screen.
-        if self.redraw.any() {
-            self.render_window();
+        if self.redraw.any()
+            && let Some(winit) = self.winit()
+            && !winit.redraw_requested
+        {
+            winit.redraw_requested = true;
+            winit.backend.window().request_redraw();
         }
+    }
+
+    /// On Wayland, Smithay's submit calls pre_present_notify. Winit holds
+    /// redraw events until that host frame callback comes back. Drawing only
+    /// here keeps subsequent EGL calls out of the way while the host stops
+    /// sending callbacks (for example when it minimises the window).
+    pub fn host_redraw(&mut self) {
+        if let Some(winit) = self.winit() {
+            winit.redraw_requested = false;
+        }
+        self.queue_redraw();
+        self.render_window();
     }
 
     /// Draws every simulated screen into the host window, then tells visible
     /// clients they may draw their next frame.
-    pub fn render_window(&mut self) {
+    fn render_window(&mut self) {
         let locked = self.is_locked();
         let scale = self.winit().map_or(Scale::ONE, |winit| winit.scale);
         let cursor = self.cursor(false, scale);

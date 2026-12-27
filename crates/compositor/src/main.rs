@@ -332,6 +332,9 @@ fn main() -> anyhow::Result<()> {
     let mut event_loop: EventLoop<'static, State> = EventLoop::try_new()?;
     let handle = event_loop.handle();
     let _signals = install_shutdown_signals(&handle)?;
+    if let Some(seconds) = cli.exit_after {
+        arm_exit_timer(&handle, Duration::from_secs(seconds))?;
+    }
     let mut display: Display<State> = Display::new()?;
 
     let socket = ListeningSocketSource::new_auto().context("cannot create the Wayland socket")?;
@@ -458,31 +461,11 @@ fn main() -> anyhow::Result<()> {
             .insert_source(timer, move |_, _, state| {
                 if let Backend::Winit(winit) = &mut state.backend {
                     winit.screenshot = Some(path.clone());
+                    state.queue_redraw();
                 }
-                state.render_window();
                 TimeoutAction::Drop
             })
             .map_err(|error| anyhow::anyhow!("cannot arm the screenshot timer: {error}"))?;
-    }
-
-    if let Some(seconds) = cli.exit_after {
-        // Should the event loop itself be stuck, the timer below never fires:
-        // this thread ends the process anyway, and the session with it.
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_secs(seconds + 5));
-            error!("still running after the --exit-after delay: exiting hard");
-            std::process::exit(3);
-        });
-        handle
-            .insert_source(
-                Timer::from_duration(Duration::from_secs(seconds)),
-                |_, _, state| {
-                    info!("quitting: the --exit-after delay is over");
-                    state.loop_signal.stop();
-                    TimeoutAction::Drop
-                },
-            )
-            .map_err(|error| anyhow::anyhow!("cannot arm the exit timer: {error}"))?;
     }
 
     let mut elapsed = Duration::ZERO;
@@ -524,7 +507,7 @@ fn main() -> anyhow::Result<()> {
 
     event_loop.run(None, &mut state, |state| {
         // On real screens, frames start as soon as something changed; the
-        // nested window draws on its own timer.
+        // nested window draws in response to host redraw events.
         state.check_screencast();
         state.redraw_screens();
         state.finish_lock_attempt();
@@ -585,7 +568,7 @@ fn init_nested(
             WinitEvent::Resized { size, .. } => state.resize_window(size),
             WinitEvent::Input(_) if ignore_input => {}
             WinitEvent::Input(event) => state.process_input_event(event),
-            WinitEvent::Redraw => state.queue_redraw(),
+            WinitEvent::Redraw => state.host_redraw(),
             WinitEvent::CloseRequested => state.loop_signal.stop(),
             WinitEvent::Focus(_) => {}
         })
@@ -600,6 +583,29 @@ fn init_nested(
         .map_err(|error| anyhow::anyhow!("cannot arm the frame timer: {error}"))?;
 
     Ok((Backend::Winit(Box::new(winit)), screens))
+}
+
+/// Gives normal shutdown five seconds before forcing a stuck process to exit.
+#[allow(unsafe_code)]
+fn arm_exit_timer(handle: &LoopHandle<'static, State>, delay: Duration) -> anyhow::Result<()> {
+    std::thread::Builder::new()
+        .name("exit-watchdog".into())
+        .spawn(move || {
+            std::thread::sleep(delay.saturating_add(Duration::from_secs(5)));
+            // SAFETY: _exit terminates the whole process from this thread
+            // without logging or running exit handlers. An EGL handler can
+            // otherwise wait for a lock held by the stuck rendering thread.
+            unsafe { libc::_exit(3) }
+        })
+        .context("cannot start the exit watchdog")?;
+    handle
+        .insert_source(Timer::from_duration(delay), |_, _, state| {
+            info!("quitting: the --exit-after delay is over");
+            state.loop_signal.stop();
+            TimeoutAction::Drop
+        })
+        .map_err(|error| anyhow::anyhow!("cannot arm the exit timer: {error}"))?;
+    Ok(())
 }
 
 /// Settings from the command line first, then the configuration file, then
