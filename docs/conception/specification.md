@@ -49,7 +49,7 @@ Un **dialogue** (fenêtre xdg-shell qui a un parent, fenêtre X11 transitoire ou
 - par sa **barre de titre** : la glisser (au-delà de 32 px) montre les autres écrans comme zones de dépôt floutées ; la relâcher sur l'un l'y emmène ; `Échap` annule. Une appli qui dessine sa propre barre se glisse de la même façon ;
 - un dialogue téléporté reste flottant, à sa place.
 
-**Un jeu ne change jamais d'écran par un geste du shell** : ni téléportation, ni dépôt de la barre de titre sur un autre écran, qu'il soit ancré ou fenêtré (Steam, FFXIV et jeux déclarés dans `game.extra_games`). Seul le jeu lui-même peut demander un autre écran pour son plein écran (modèle : `Desk::move_to_screen`, `Desk::screen_drop_zones`).
+**Un jeu ne change jamais d'écran par un geste du shell** : ni téléportation, ni dépôt de la barre de titre sur un autre écran, qu'il soit ancré ou fenêtré (Steam, FFXIV, Factorio et jeux déclarés dans `game.extra_games`). Seul le jeu lui-même peut demander un autre écran pour son plein écran (modèle : `Desk::move_to_screen`, `Desk::screen_drop_zones`).
 
 ### Règle 7 : jamais devant un jeu
 

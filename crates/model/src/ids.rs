@@ -36,6 +36,7 @@ impl AppKey {
     /// Built-in game identifiers, independent of the user's extra games.
     pub fn is_game(&self) -> bool {
         self.0.eq_ignore_ascii_case("ffxiv_dx11.exe")
+            || self.0.eq_ignore_ascii_case("com.factorio.Factorio")
             || self
                 .0
                 .strip_prefix("steam_app_")
@@ -57,6 +58,12 @@ mod game_tests {
     fn a_window_of_a_steam_title_is_a_game() {
         assert!(AppKey::new("steam_app_1245620").is_game());
         assert!(AppKey::new("steam_app_default").is_game());
+    }
+
+    #[test]
+    fn built_in_non_steam_titles_are_games() {
+        assert!(AppKey::new("ffxiv_dx11.exe").is_game());
+        assert!(AppKey::new("com.factorio.Factorio").is_game());
     }
 
     #[test]
