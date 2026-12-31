@@ -172,6 +172,7 @@ impl Dock {
             self.snapshot
                 .screens
                 .iter()
+                .filter(|screen| !self.settling_outputs.contains(&screen.name))
                 .filter(|screen| launcher::shows_home(&self.snapshot, screen.role))
                 .map(|screen| {
                     (

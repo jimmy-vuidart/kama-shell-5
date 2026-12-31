@@ -62,6 +62,11 @@ impl Dock {
             }
             Message::Window(_, _) => Task::none(),
             Message::SurfacePressed(id, captured) => self.surface_pressed(id, captured),
+            Message::OutputsSettled => {
+                self.settling_outputs.clear();
+                let stale = self.drop_stale_bars();
+                Task::batch([stale, self.show_bars(), self.sync_homes()])
+            }
             Message::Closed(id) => {
                 surfaces::on_surface_closed(id);
                 self.closing_popups.retain(|(closing, _)| *closing != id);
@@ -345,6 +350,27 @@ impl Dock {
                     .iter()
                     .find(|w| w.active && !w.minimized)
                     .map(|w| w.id);
+                // An output plugged back in reaches the dock over IPC before
+                // layer-shell learns its name: wait before opening on it.
+                let settle = if self.snapshot.screens.is_empty() {
+                    Task::none()
+                } else {
+                    let fresh: Vec<String> = snapshot
+                        .screens
+                        .iter()
+                        .filter(|new| !self.snapshot.screens.iter().any(|old| old.name == new.name))
+                        .map(|new| new.name.clone())
+                        .filter(|name| !self.settling_outputs.contains(name))
+                        .collect();
+                    if fresh.is_empty() {
+                        Task::none()
+                    } else {
+                        self.settling_outputs.extend(fresh);
+                        Task::perform(tokio::time::sleep(Duration::from_millis(500)), |()| {
+                            Message::OutputsSettled
+                        })
+                    }
+                };
                 self.snapshot = snapshot;
                 // Mark notifications read when an app's window gains focus.
                 if let Some(focused) = self
@@ -359,7 +385,7 @@ impl Dock {
                 }
                 // The screens are known: each gets its bar.
                 let stale = self.drop_stale_bars();
-                let show = Task::batch([stale, self.show_bars(), self.sync_homes()]);
+                let show = Task::batch([stale, self.show_bars(), self.sync_homes(), settle]);
                 self.rebuild_entries();
                 // A game took the screen of the launcher: the launcher goes.
                 let screen = self.launcher.as_ref().map(|open| open.screen);

@@ -320,6 +320,8 @@ pub enum Message {
     AppMenu(window::Id, OutputRole, String),
     /// Guard timeout clearing a stuck popup from `closing_popups` if `Closed` is lost.
     PopupCloseTimeout(window::Id),
+    /// Outputs that just appeared are now named on the Wayland side too.
+    OutputsSettled,
     /// Toggle a « Vie quotidienne » task of the launcher.
     DailyTaskToggle(String),
     /// Start inline editing of a game's personal comment on `target` launcher.
@@ -439,6 +441,10 @@ pub struct Dock {
     pub tray_menu: Option<(window::Id, window::Id, String)>,
     /// Popups whose close was requested and whose `Closed` event has not arrived yet.
     closing_popups: Vec<(window::Id, Instant)>,
+    /// Outputs the compositor announced over IPC whose `wl_output` name the
+    /// layer-shell client may not know yet: a surface asked for by that name
+    /// would land on the pointer's screen instead.
+    settling_outputs: Vec<String>,
     /// Next popup to open once every closing popup has been destroyed.
     pending_popup: Option<PendingPopup>,
     pub launcher: Option<Launcher>,
@@ -598,6 +604,7 @@ impl Dock {
             },
             tray_menu: None,
             closing_popups: Vec::new(),
+            settling_outputs: Vec::new(),
             pending_popup: None,
             options,
             config,
@@ -843,7 +850,7 @@ impl Dock {
         self.snapshot
             .screens
             .iter()
-            .find(|screen| screen.role == role)
+            .find(|screen| screen.role == role && !self.settling_outputs.contains(&screen.name))
     }
 
     /// What the bars show: the same applications on every screen.
@@ -1062,6 +1069,7 @@ impl Dock {
             | Message::IconsLoaded { .. }
             | Message::Window { .. }
             | Message::Closed { .. }
+            | Message::OutputsSettled
             | Message::SurfacePressed { .. }) => self.handle_lifecycle(message),
             message @ (Message::EntryHover { .. }
             | Message::EntryPress { .. }
