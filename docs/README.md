@@ -1,6 +1,6 @@
 # Documentation
 
-`CLAUDE.md`, à la racine, ne garde que les consignes stables pour les agents.
+`AGENTS.md`, à la racine, ne garde que les consignes stables pour les agents.
 Tout le reste est ici. **Le code fait foi** : un document qui le contredit est
 à corriger.
 

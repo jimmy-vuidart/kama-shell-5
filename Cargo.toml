@@ -62,7 +62,7 @@ smithay = { path = "vendor/smithay" }
 unsafe_code = "deny"
 
 [workspace.lints.clippy]
-# Every `unsafe` block carries a `// SAFETY:` comment (see CLAUDE.md).
+# Every `unsafe` block carries a `// SAFETY:` comment (see AGENTS.md).
 undocumented_unsafe_blocks = "warn"
 
 [profile.release]

@@ -99,7 +99,7 @@ gros morceau (la capture pour le partage d'écran) ensuite.
         15 décembre 2026, à essayer sur le matériel. Le trousseau n'a plus
         besoin de PAM.
         Ne rien changer sans l'accord de Jimmy (voir « Sécurité » dans
-        `CLAUDE.md`).
+        `AGENTS.md`).
       - [x] Pont des icônes X11 : fait, le dock est la zone de notification
         XEmbed (`dock/src/backend/xembed.rs`), `xembedsniproxy` n'est plus
         lancé.
