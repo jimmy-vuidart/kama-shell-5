@@ -5,6 +5,7 @@ members = [
     "crates/ipc",
     "crates/apps",
     "crates/config",
+    "crates/services",
     "crates/theme",
     "crates/ui",
     "crates/compositor",
@@ -30,6 +31,7 @@ coquille-model = { path = "crates/model" }
 coquille-ipc = { path = "crates/ipc" }
 coquille-apps = { path = "crates/apps" }
 coquille-config = { path = "crates/config" }
+coquille-services = { path = "crates/services" }
 coquille-theme = { path = "crates/theme" }
 coquille-ui = { path = "crates/ui" }
 coquille-login-core = { path = "crates/login-core" }

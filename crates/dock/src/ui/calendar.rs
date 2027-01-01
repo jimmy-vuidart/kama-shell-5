@@ -11,7 +11,9 @@ use crate::app::{Dock, Message};
 use crate::model::calendar::{
     self, WEEKDAY_INITIALS, event_days, month_grid, month_name, upcoming_in_month, weekday_name,
 };
-use crate::model::widgets::{CalendarEvent, CalendarStatus};
+use coquille_services::events::CalendarEvent;
+
+use crate::model::calendar::CalendarStatus;
 
 /// Side of a day cell of the grid.
 const CELL: f32 = 36.0;
@@ -28,7 +30,7 @@ pub fn calendar<'a>(dock: &'a Dock, month: NaiveDate, palette: Palette) -> Eleme
     let month_view = month_block(today, month, events, palette);
     if upcoming.is_empty() {
         if events.is_empty()
-            && let CalendarStatus::Error(err) = &dock.widgets.calendar_status
+            && let CalendarStatus::Error(err) = &dock.calendar_status
         {
             return column![
                 month_view,

@@ -146,7 +146,7 @@ pub enum Message {
     AudioNickSubmit(String),
     /// What `pactl` said about the audio outputs, queried off the UI thread.
     AudioSinksLoaded(model::PactlSinks),
-    /// API token of the « Vie quotidienne » card of the launcher.
+    /// API token for Kama-Home calendar events and daily tasks.
     TasksTokenChanged(String),
     TasksTokenSubmit,
     TasksTokenToggleVisible,
@@ -227,11 +227,11 @@ pub struct App {
     pub tokens: Tokens,
     /// Whether the first async token load has finished.
     tokens_loaded: bool,
-    /// Draft API token of the « Vie quotidienne » card.
+    /// Draft Kama-Home API token.
     pub tasks_token_input: String,
     /// Whether the API token field is shown in clear text.
     pub tasks_token_visible: bool,
-    /// Draft API token of the « Tâches des projets » card (Kama-Foundry).
+    /// Draft Kama-Foundry API token.
     pub foundry_token_input: String,
     /// Whether the Kama-Foundry API token field is shown in clear text.
     pub foundry_token_visible: bool,

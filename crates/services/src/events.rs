@@ -1,5 +1,4 @@
-//! HTTP client for the Kama-Home events API feeding the « Agenda · 7 jours »
-//! card of the launcher and the month calendar popover.
+//! HTTP client for the Kama-Home calendar events API.
 //!
 //! Uses `GET /api/kama/public/events` authenticated with `X-API-Key: <token>`
 //! (the same base URL and key as `tasks.rs`).
@@ -14,7 +13,78 @@ use chrono::{
 use serde::Deserialize;
 use tracing::warn;
 
-use crate::model::widgets::CalendarEvent;
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CalendarEvent {
+    pub id: String,
+    /// First local calendar date covered by the event (UTC date for `all_day`).
+    pub start_date: NaiveDate,
+    /// Last local calendar date covered by the event (inclusive; `>= start_date`).
+    pub end_date: NaiveDate,
+    /// Exact start instant (UTC epoch seconds) for timed events; `None` for `all_day` or mock events.
+    pub start_timestamp: Option<i64>,
+    /// Exact end instant (UTC epoch seconds) for timed events with an `endDate`.
+    pub end_timestamp: Option<i64>,
+    /// All-day event (stored as UTC midnight with exclusive `endDate` on the API).
+    pub all_day: bool,
+    /// Formatted start time (`"HH:MM"`) or `"Journée"` for all-day events.
+    pub time: String,
+    pub title: String,
+    /// Resolved `#rrggbb` stripe color, or empty string to fall back to `palette.accent`.
+    pub accent_hex: String,
+}
+
+impl CalendarEvent {
+    /// Whether the event is still upcoming (or currently ongoing) at
+    /// explicit local date `today` and UTC epoch seconds `now_ts`.
+    pub fn is_upcoming_at(&self, today: NaiveDate, now_ts: i64) -> bool {
+        if self.all_day {
+            self.end_date >= today
+        } else if let Some(end_ts) = self.end_timestamp {
+            end_ts > now_ts
+        } else if let Some(start_ts) = self.start_timestamp {
+            start_ts >= now_ts
+        } else {
+            self.end_date >= today
+        }
+    }
+
+    /// Time label shown on `display_date` in the calendar.
+    pub fn time_label(&self, display_date: NaiveDate) -> String {
+        if self.all_day {
+            if self.end_date > display_date {
+                format!(
+                    "→ {} {}",
+                    self.end_date.day(),
+                    french_month(self.end_date.month())
+                )
+            } else {
+                "Journée".to_owned()
+            }
+        } else if self.start_date < display_date {
+            "En cours".to_owned()
+        } else {
+            self.time.clone()
+        }
+    }
+}
+
+fn french_month(month: u32) -> &'static str {
+    match month {
+        1 => "jan",
+        2 => "fév",
+        3 => "mars",
+        4 => "avr",
+        5 => "mai",
+        6 => "juin",
+        7 => "juil",
+        8 => "août",
+        9 => "sep",
+        10 => "oct",
+        11 => "nov",
+        12 => "déc",
+        _ => "",
+    }
+}
 
 /// Endpoint returning the user's calendar events and enabled calendars.
 pub const EVENTS_ENDPOINT: &str = "https://home.vuidart.com/api/kama/public/events";
@@ -39,7 +109,7 @@ pub enum EventsError {
 }
 
 impl EventsError {
-    /// Short user-facing French label shown inside the card and calendar popover.
+    /// Short user-facing French label shown in the calendar.
     pub fn user_message(&self) -> &'static str {
         match self {
             Self::Unauthorized => "Token API invalide ou expiré. Vérifiez-le dans Paramètres.",
@@ -289,6 +359,99 @@ fn resolve_color(token: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn calendar_event_upcoming_and_time_labels() {
+        let d = |y, m, day| NaiveDate::from_ymd_opt(y, m, day).unwrap();
+        let today = d(2026, 12, 24);
+        let now_ts = 1_000;
+
+        let single_all_day = CalendarEvent {
+            id: "a".into(),
+            start_date: today,
+            end_date: today,
+            start_timestamp: None,
+            end_timestamp: None,
+            all_day: true,
+            time: "Journée".into(),
+            title: "Veille".into(),
+            accent_hex: String::new(),
+        };
+        assert!(single_all_day.is_upcoming_at(today, now_ts));
+        assert!(!single_all_day.is_upcoming_at(d(2026, 12, 25), now_ts));
+        assert_eq!(single_all_day.time_label(today), "Journée");
+
+        let multi_all_day = CalendarEvent {
+            id: "b".into(),
+            start_date: d(2026, 12, 23),
+            end_date: d(2026, 12, 26),
+            start_timestamp: None,
+            end_timestamp: None,
+            all_day: true,
+            time: "Journée".into(),
+            title: "Voyage".into(),
+            accent_hex: String::new(),
+        };
+        assert!(multi_all_day.is_upcoming_at(today, now_ts));
+        assert_eq!(multi_all_day.time_label(today), "→ 26 déc");
+        assert_eq!(multi_all_day.time_label(d(2026, 12, 26)), "Journée");
+
+        let finished_timed = CalendarEvent {
+            id: "c".into(),
+            start_date: today,
+            end_date: today,
+            start_timestamp: Some(500),
+            end_timestamp: Some(900),
+            all_day: false,
+            time: "09:00".into(),
+            title: "Fini".into(),
+            accent_hex: String::new(),
+        };
+        assert!(!finished_timed.is_upcoming_at(today, now_ts));
+
+        let ongoing_overnight = CalendarEvent {
+            id: "d".into(),
+            start_date: d(2026, 12, 23),
+            end_date: today,
+            start_timestamp: Some(500),
+            end_timestamp: Some(1_500),
+            all_day: false,
+            time: "22:00".into(),
+            title: "Nuit".into(),
+            accent_hex: String::new(),
+        };
+        assert!(ongoing_overnight.is_upcoming_at(today, now_ts));
+        assert_eq!(ongoing_overnight.time_label(d(2026, 12, 23)), "22:00");
+        assert_eq!(ongoing_overnight.time_label(today), "En cours");
+
+        let no_end_timed = CalendarEvent {
+            id: "e".into(),
+            start_date: today,
+            end_date: today,
+            start_timestamp: Some(1_000),
+            end_timestamp: None,
+            all_day: false,
+            time: "14:00".into(),
+            title: "Exact".into(),
+            accent_hex: String::new(),
+        };
+        assert!(no_end_timed.is_upcoming_at(today, 1_000));
+        assert!(!no_end_timed.is_upcoming_at(today, 1_001));
+
+        let mock_event = CalendarEvent {
+            id: "m".into(),
+            start_date: today,
+            end_date: today,
+            start_timestamp: None,
+            end_timestamp: None,
+            all_day: false,
+            time: "15:00".into(),
+            title: "Mock".into(),
+            accent_hex: String::new(),
+        };
+        assert!(mock_event.is_upcoming_at(today, now_ts));
+        assert!(!mock_event.is_upcoming_at(d(2026, 12, 25), now_ts));
+    }
 
     fn d(y: i32, m: u32, day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, day).unwrap()

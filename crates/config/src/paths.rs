@@ -23,7 +23,7 @@ pub fn state_dir() -> Option<PathBuf> {
     state_dir_with(|k| std::env::var_os(k))
 }
 
-/// Directory holding persistent user data (`game_notes.json`, etc.).
+/// Directory holding persistent user data (such as saved audio volumes).
 pub fn data_dir() -> Option<PathBuf> {
     data_dir_with(|k| std::env::var_os(k))
 }

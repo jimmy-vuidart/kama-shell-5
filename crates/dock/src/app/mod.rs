@@ -2,10 +2,10 @@
 //! menus, the launchers, the popovers, the notifications), and everything
 //! that changes it. `handle` passes each message to the module of its
 //! part: `lifecycle`, `bars`, `sound`, `session`, `notices`, `popovers`,
-//! `launchers` and `cards`, which also hold the helpers they use.
+//! `launchers` and `calendar`, which also hold the helpers they use.
 
 mod bars;
-mod cards;
+mod calendar;
 mod launchers;
 mod lifecycle;
 mod notices;
@@ -16,7 +16,6 @@ mod sound;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, NaiveDate};
@@ -33,15 +32,12 @@ use tracing::{debug, info, warn};
 use crate::surfaces::{self, OutputTarget, PopupSpec, SurfaceRole, SurfaceSpec};
 
 use crate::backend::{
-    self, Audio, Backend, Request, SessionAction, Switch, compositor,
-    events::{self, EventsError},
-    foundry::{self, FoundryError},
-    mock, services,
-    tasks::{self, TasksError},
+    self, Audio, Backend, Request, SessionAction, Switch, compositor, mock, services,
 };
 use crate::config::{self, Config};
 use crate::model::bar::{self, Click, Entry, MenuAction};
 use crate::model::battery::{self, Alert, Battery, Charge};
+use crate::model::calendar::{CalendarStatus, mock_events};
 use crate::model::gdrive::{Gdrive, GdriveState};
 use crate::model::launcher;
 use crate::model::mixer::{self, Volumes};
@@ -52,20 +48,17 @@ use crate::model::notify::{
 use crate::model::osd::{self, Osd, Reading};
 use crate::model::syncthing::Syncthing;
 use crate::model::tray::TrayItem;
-use crate::model::widgets::{
-    CalendarEvent, CalendarStatus, DailyTask, DailyTasksStatus, GameNotes, ProjectTask,
-    ProjectTasksStatus, StartedGame, WidgetsState,
-};
 use crate::model::{Identity, Side, identify, identify_with_game, index_games, steam_app_id};
-use crate::steam::{self, Game};
 use crate::ui;
 use crate::ui::icons::{self, IconStyle, Icons};
 use crate::ui::style::{Palette, parse_color};
+use coquille_apps::steam::{self, Game};
 use coquille_apps::{App, Catalog};
+use coquille_services::events::{self, CalendarEvent, EventsError};
 
-/// How often the cards of the launcher are fetched again: checked at each
+/// How often events are fetched while the calendar is open: checked at each
 /// tick of the clock, once a minute, which may come a hair early.
-const WIDGETS_REFRESH: Duration = Duration::from_secs(59);
+const CALENDAR_REFRESH: Duration = Duration::from_secs(59);
 
 /// Upper bound on cached window/favorite `Identity` lookups between reloads.
 const MAX_IDENTITY_CACHE: usize = 512;
@@ -206,15 +199,13 @@ pub enum Toggle {
     NightLight,
 }
 
-/// Catalog, Steam library, playtimes, and persisted dock state read off the UI
+/// Catalog, Steam metadata, and persisted dock state read off the UI
 /// thread during startup so bars and `coquille-home` open without waiting on disk.
 #[derive(Debug, Clone)]
 pub struct StartupData {
     installed: u64,
     catalog: Catalog,
     games: Vec<Game>,
-    playtimes: HashMap<u64, u32>,
-    game_notes: GameNotes,
     volumes: Volumes,
 }
 
@@ -312,8 +303,6 @@ pub enum Message {
     TurnPage(Option<OutputRole>, bool),
     /// The wheel or the touchpad scrolled over the grid.
     ScrollPages(Option<OutputRole>, launcher::Scroll),
-    /// Show a page of the « Jeux » or « Agenda » card of the launcher.
-    CardPage(crate::ui::cards::CardKind, usize),
     /// Start or bring an application from the grid onto a screen.
     LaunchApp(OutputRole, String),
     /// The menu of an application of the grid.
@@ -322,24 +311,6 @@ pub enum Message {
     PopupCloseTimeout(window::Id),
     /// Outputs that just appeared are now named on the Wayland side too.
     OutputsSettled,
-    /// Toggle a « Vie quotidienne » task of the launcher.
-    DailyTaskToggle(String),
-    /// Start inline editing of a game's personal comment on `target` launcher.
-    GameNoteEdit(Option<OutputRole>, String, String),
-    /// Update draft text while editing a game's personal comment.
-    GameNoteDraft(String),
-    /// Commit and persist the edited game comment.
-    GameNoteSave,
-    /// Cancel inline editing of a game comment.
-    GameNoteCancel,
-    /// Launch a game from its card in the launcher.
-    LaunchGame(String),
-    /// Refresh daily tasks from the remote API.
-    RefreshDailyTasks,
-    /// Result of fetching daily tasks from the remote API.
-    DailyTasksLoaded(u64, Result<Vec<DailyTask>, TasksError>),
-    /// Refresh calendar events from Kama-Home.
-    RefreshCalendarEvents,
     /// Result of fetching calendar events for a date range.
     CalendarEventsLoaded(
         u64,
@@ -349,16 +320,8 @@ pub enum Message {
     ),
     /// Result of fetching calendar events for a month outside the baseline range.
     CalendarMonthLoaded(u64, NaiveDate, Result<Vec<CalendarEvent>, EventsError>),
-    /// Refresh project tickets from Kama-Foundry.
-    RefreshProjectTasks,
-    /// Result of fetching project tickets from Kama-Foundry.
-    ProjectTasksLoaded(u64, Result<Vec<ProjectTask>, FoundryError>),
     /// External-service API tokens loaded from the platform secret store.
     TokensLoaded(coquille_ui::secrets::Tokens),
-    /// Open a Kama-Foundry ticket URL in the default browser.
-    OpenProjectTask(String),
-    /// Open an external URL in the default browser.
-    OpenExternalUrl(String),
     /// Open the local Syncthing Web UI in the default browser.
     OpenSyncthing,
     /// Mount Google Drive if unmounted, or open its mount point in the file manager.
@@ -411,8 +374,6 @@ pub struct Dock {
     games_by_id: HashMap<u64, usize>,
     /// Memoized [`Self::identify`] lookups, cleared when installed apps or games change.
     identities: RefCell<HashMap<String, Identity>>,
-    /// Cached « Jeux » card entries for the current UTC minute.
-    started_games_cache: RefCell<Option<(i64, Rc<Vec<StartedGame>>)>>,
     /// What was installed when `catalog` and `games` were read, summed up.
     installed: u64,
     /// Whether the initial asynchronous [`StartupData`] load has completed.
@@ -475,21 +436,12 @@ pub struct Dock {
     pub do_not_disturb: bool,
     pub night_light: bool,
     pub notify: NotifyState,
-    pub playtimes: HashMap<u64, u32>,
-    pub widgets: WidgetsState,
-    /// Inline game note editor: `(game_key, draft_text)`.
-    pub editing_game: Option<(Option<OutputRole>, String, String)>,
-    /// Current page of the « Jeux » card.
-    pub games_page: usize,
+    calendar_events: Vec<CalendarEvent>,
+    pub calendar_status: CalendarStatus,
     /// What the wheel scrolled over the grid of applications.
     wheel: launcher::Wheel,
-    /// Current page of the « Agenda » card.
-    pub calendar_page: usize,
     pub popover: Option<Popover>,
     pub homes: Vec<Home>,
-    pub tasks_fetching: bool,
-    tasks_fetch_seq: u64,
-    last_tasks_fetch: Option<Instant>,
     pub events_fetching: bool,
     events_fetch_seq: u64,
     last_events_fetch: Option<Instant>,
@@ -497,20 +449,15 @@ pub struct Dock {
     calendar_extra_month: Option<(NaiveDate, Vec<CalendarEvent>)>,
     calendar_extra_fetch_seq: u64,
     calendar_extra_fetching: Option<NaiveDate>,
-    pub foundry_fetching: bool,
-    foundry_fetch_seq: u64,
-    last_foundry_fetch: Option<Instant>,
     ticks: u64,
 }
 
 impl Dock {
     pub fn new(options: Options) -> (Self, Task<Message>) {
-        // Start with an empty catalog/library so layer surfaces open right away;
-        // `.desktop` entries, Steam manifests, `localconfig.vdf`, notes, and
-        // saved volumes are loaded asynchronously in `load_startup`.
+        // Open layer surfaces before loading the catalogs from disk.
+        // Desktop entries, Steam manifests, and saved volumes load asynchronously.
         let catalog = Catalog::default();
         let games = Vec::new();
-        let playtimes = HashMap::new();
         let mut config = read_config(&options.config, &catalog, &games);
         let real_compositor = options.is_real(Backend::Compositor);
         let legacy_tokens = coquille_ui::secrets::Tokens {
@@ -523,27 +470,16 @@ impl Dock {
             config.foundry_token = None;
         }
         let now = Local::now();
-        let mut widgets = WidgetsState::mock_default(GameNotes::default(), now.date_naive());
-        if real_compositor {
-            widgets.daily_tasks.clear();
-            widgets.daily_tasks_status = if legacy_tokens.tasks.is_some() {
-                DailyTasksStatus::Loading
-            } else {
-                DailyTasksStatus::MissingToken
-            };
-            widgets.calendar_events.clear();
-            widgets.calendar_status = if legacy_tokens.tasks.is_some() {
+        let (calendar_events, calendar_status) = if real_compositor {
+            let status = if legacy_tokens.tasks.is_some() {
                 CalendarStatus::Loading
             } else {
                 CalendarStatus::MissingToken
             };
-            widgets.project_tasks.clear();
-            widgets.project_tasks_status = if legacy_tokens.foundry.is_some() {
-                ProjectTasksStatus::Loading
-            } else {
-                ProjectTasksStatus::MissingToken
-            };
-        }
+            (Vec::new(), status)
+        } else {
+            (mock_events(now.date_naive()), CalendarStatus::Ready)
+        };
         let apps = Vec::new();
         let apps_folded = Vec::new();
         let games_by_id = HashMap::new();
@@ -614,7 +550,6 @@ impl Dock {
             games,
             games_by_id,
             identities: RefCell::new(HashMap::new()),
-            started_games_cache: RefCell::new(None),
             installed: 0,
             startup_loaded: false,
             pending_installed: None,
@@ -640,17 +575,11 @@ impl Dock {
             do_not_disturb: false,
             night_light: false,
             notify: NotifyState::new(),
-            playtimes,
-            widgets,
-            editing_game: None,
-            games_page: 0,
+            calendar_events,
+            calendar_status,
             wheel: launcher::Wheel::default(),
-            calendar_page: 0,
             popover: None,
             homes: Vec::new(),
-            tasks_fetching: false,
-            tasks_fetch_seq: 0,
-            last_tasks_fetch: None,
             events_fetching: false,
             events_fetch_seq: 0,
             last_events_fetch: None,
@@ -658,9 +587,6 @@ impl Dock {
             calendar_extra_month: None,
             calendar_extra_fetch_seq: 0,
             calendar_extra_fetching: None,
-            foundry_fetching: false,
-            foundry_fetch_seq: 0,
-            last_foundry_fetch: None,
             ticks: 0,
         };
         let startup = Task::perform(
@@ -671,8 +597,6 @@ impl Dock {
                         installed: 0,
                         catalog: Catalog::default(),
                         games: Vec::new(),
-                        playtimes: HashMap::new(),
-                        game_notes: GameNotes::default(),
                         volumes: Volumes::default(),
                     })
             },
@@ -713,24 +637,6 @@ impl Dock {
 
     pub fn filtered_apps(&self, query: &str) -> Vec<&App> {
         launcher::filter_apps_indexed(&self.apps, &self.apps_folded, query)
-    }
-
-    pub fn started_games(&self) -> Rc<Vec<StartedGame>> {
-        let now_secs = self.now.timestamp();
-        let minute = now_secs.div_euclid(60);
-        if let Some((cached_minute, games)) = self.started_games_cache.borrow().as_ref()
-            && *cached_minute == minute
-        {
-            return Rc::clone(games);
-        }
-        let computed = Rc::new(self.widgets.started_games(
-            &self.games,
-            &self.playtimes,
-            now_secs,
-            self.use_mock_widgets(),
-        ));
-        *self.started_games_cache.borrow_mut() = Some((minute, Rc::clone(&computed)));
-        computed
     }
 
     pub fn identify(&self, name: &str) -> Identity {
@@ -801,11 +707,6 @@ impl Dock {
         overlay || !launcher::screen_has_visible_window(&self.snapshot.windows, screen)
     }
 
-    /// Whether launcher widgets should show synthetic placeholder data (`--mock` only).
-    pub fn use_mock_widgets(&self) -> bool {
-        !self.options.is_real(Backend::Compositor)
-    }
-
     /// Calendar events available for displaying the 42-day grid of `month`.
     pub fn events_for_month(&self, month: NaiveDate) -> &[CalendarEvent] {
         let month = crate::model::calendar::month_start(month);
@@ -814,13 +715,13 @@ impl Dock {
             .calendar_fetched_range
             .is_some_and(|range| crate::model::calendar::range_covers(range, wanted))
         {
-            &self.widgets.calendar_events
+            &self.calendar_events
         } else if let Some((cached, items)) = &self.calendar_extra_month
             && *cached == month
         {
             items.as_slice()
         } else {
-            &self.widgets.calendar_events
+            &self.calendar_events
         }
     }
 
@@ -1109,45 +1010,24 @@ impl Dock {
             message @ (Message::PopoverToggle { .. }
             | Message::ClosePopover
             | Message::CalendarMonth { .. }
+            | Message::OpenSyncthing
+            | Message::OpenGdrive
             | Message::ToggleQwerty) => self.handle_popovers(message),
             message @ (Message::Query { .. }
             | Message::Page { .. }
-            | Message::CardPage { .. }
             | Message::TurnPage { .. }
             | Message::ScrollPages { .. }
             | Message::Submit { .. }
             | Message::LaunchApp { .. }
             | Message::AppMenu { .. }
             | Message::PopupCloseTimeout { .. }) => self.handle_launchers(message),
-            message @ (Message::DailyTaskToggle { .. }
-            | Message::GameNoteEdit { .. }
-            | Message::GameNoteDraft { .. }
-            | Message::GameNoteSave
-            | Message::GameNoteCancel
-            | Message::LaunchGame { .. }
-            | Message::RefreshDailyTasks
-            | Message::DailyTasksLoaded { .. }
-            | Message::RefreshCalendarEvents
-            | Message::CalendarEventsLoaded { .. }
+            message @ (Message::CalendarEventsLoaded { .. }
             | Message::CalendarMonthLoaded { .. }
-            | Message::RefreshProjectTasks
-            | Message::ProjectTasksLoaded { .. }
-            | Message::TokensLoaded { .. }
-            | Message::OpenProjectTask { .. }
-            | Message::OpenExternalUrl { .. }
-            | Message::OpenSyncthing
-            | Message::OpenGdrive) => self.handle_cards(message),
+            | Message::TokensLoaded { .. }) => self.handle_calendar(message),
             Message::Key(event) => self.key(event),
             Message::CloseLauncher => match self.launcher.take() {
                 Some(open) => {
                     self.forget_launcher_pointer(open.screen);
-                    if self
-                        .editing_game
-                        .as_ref()
-                        .is_some_and(|(target, ..)| target.is_none())
-                    {
-                        self.editing_game = None;
-                    }
                     // Close only menus belonging to the closing launcher (or
                     // the bar it covered), never a menu opened on another screen.
                     let menu_here = self.menu.as_ref().is_some_and(|(_, parent, ..)| {
@@ -1226,7 +1106,7 @@ impl Dock {
                 _ => None,
             }));
         }
-        if self.launcher.is_some() || self.popover.is_some() || self.editing_game.is_some() {
+        if self.launcher.is_some() || self.popover.is_some() {
             // Every key, the ones the search field used too: Escape closes
             // the launcher even while typing.
             subscriptions.push(iced::event::listen_with(|event, _, _| match event {
@@ -1356,7 +1236,7 @@ impl Dock {
 }
 
 /// The applications of the launcher, from A to Z. Steam writes a desktop
-/// file for each game: those are listed with the games, not here.
+/// file for each game. The application grid skips those shortcuts.
 fn launcher_apps(catalog: &Catalog) -> Vec<App> {
     let mut apps = catalog.apps().to_vec();
     apps.retain(|app| steam::game_of_command(&app.command).is_none());
@@ -1451,31 +1331,13 @@ fn load_startup(state_dir: PathBuf) -> StartupData {
     let installed = backend::installed::fingerprint();
     let catalog = Catalog::load();
     let games = steam::load();
-    let playtimes = steam::load_playtimes();
-    let game_notes = GameNotes::load(&state_dir);
     let volumes = Volumes::load(&state_dir.join("volumes.json"));
     StartupData {
         installed,
         catalog,
         games,
-        playtimes,
-        game_notes,
         volumes,
     }
-}
-
-/// Pure rule for [`Dock::should_poll_widgets`]: pauses remote card polling
-/// whenever every launcher is hidden or any screen is anchored by a game.
-fn widgets_poll_allowed(snapshot: &Snapshot, overlay_open: bool, homes_open: bool) -> bool {
-    if snapshot.screens.iter().any(|screen| screen.anchored) {
-        return false;
-    }
-    overlay_open
-        || homes_open
-        || snapshot
-            .screens
-            .iter()
-            .any(|screen| launcher::shows_home(snapshot, screen.role))
 }
 
 /// Time left until `deadline`, rounded up to the millisecond (so that the
@@ -1527,42 +1389,6 @@ mod tests {
 
         assert!(command.contains("coquille-files"));
         assert!(command.ends_with(" '/mnt/google-drive'"));
-    }
-
-    #[test]
-    fn widgets_polling_requires_visible_launcher_and_no_anchored_game() {
-        let mut snapshot = Snapshot::default();
-        assert!(!widgets_poll_allowed(&snapshot, false, false));
-        assert!(widgets_poll_allowed(&snapshot, true, false));
-        assert!(widgets_poll_allowed(&snapshot, false, true));
-
-        snapshot.screens.push(coquille_ipc::Screen {
-            name: "DP-3".into(),
-            role: OutputRole::Center,
-            x: 0,
-            y: 0,
-            width: 3440,
-            height: 1440,
-            anchored: false,
-            scale: coquille_model::Scale::ONE,
-            pixel_width: 3440,
-            pixel_height: 1440,
-        });
-        assert!(widgets_poll_allowed(&snapshot, false, false));
-
-        snapshot.windows.push(coquille_ipc::Window {
-            id: 1,
-            app: "firefox".into(),
-            title: String::new(),
-            screen: OutputRole::Center,
-            active: true,
-            minimized: false,
-        });
-        assert!(!widgets_poll_allowed(&snapshot, false, false));
-        assert!(widgets_poll_allowed(&snapshot, true, false));
-
-        snapshot.screens[0].anchored = true;
-        assert!(!widgets_poll_allowed(&snapshot, true, true));
     }
 
     fn test_dock() -> Dock {
@@ -1642,6 +1468,70 @@ mod tests {
             },
         ];
         dock
+    }
+
+    #[test]
+    fn launcher_grid_excludes_steam_game_shortcuts() {
+        let catalog = Catalog::new(vec![
+            App {
+                id: "steam".into(),
+                name: "Steam".into(),
+                command: "steam %U".into(),
+                ..App::default()
+            },
+            App {
+                id: "factorio".into(),
+                name: "Factorio".into(),
+                command: "steam steam://rungameid/427520".into(),
+                ..App::default()
+            },
+        ]);
+        let shown = launcher_apps(&catalog);
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].id, "steam");
+    }
+
+    #[test]
+    fn calendar_fetches_only_while_open_and_no_game_holds_a_screen() {
+        let mut dock = test_dock();
+        dock.options.real.push(Backend::Compositor);
+        dock.config.tasks_token = Some("test".into());
+
+        let _ = dock.update(Message::Launcher(Some(OutputRole::Center)));
+        assert!(dock.launcher.is_some());
+        let _ = dock.update(Message::Tick);
+        assert_eq!(dock.events_fetch_seq, 0);
+
+        dock.snapshot.windows.clear();
+        let _ = dock.update(Message::CloseLauncher);
+        let _ = dock.update(Message::Launcher(Some(OutputRole::Left)));
+        let _ = dock.update(Message::Tick);
+        assert_eq!(dock.events_fetch_seq, 0);
+
+        dock.snapshot.screens[1].anchored = true;
+        let _ = dock.update(Message::PopoverToggle(
+            OutputRole::Left,
+            PopoverKind::Calendar,
+        ));
+        let _ = dock.update(Message::Tick);
+        assert_eq!(dock.events_fetch_seq, 0);
+
+        dock.snapshot.screens[1].anchored = false;
+        let _ = dock.update(Message::Tick);
+        assert_eq!(dock.events_fetch_seq, 1);
+        assert!(dock.events_fetching);
+        assert!(dock.calendar_extra_fetching.is_none());
+
+        let _ = dock.update(Message::ClosePopover);
+        dock.events_fetching = false;
+        let _ = dock.update(Message::Tick);
+        assert_eq!(dock.events_fetch_seq, 1);
+
+        let _ = dock.update(Message::PopoverToggle(
+            OutputRole::Left,
+            PopoverKind::Calendar,
+        ));
+        assert_eq!(dock.events_fetch_seq, 2);
     }
 
     #[test]
@@ -1813,8 +1703,8 @@ mod tests {
             Ok(vec![ev.clone()]),
         ));
         assert!(!dock.events_fetching);
-        assert_eq!(dock.widgets.calendar_events, vec![ev.clone()]);
-        assert_eq!(dock.widgets.calendar_status, CalendarStatus::Ready);
+        assert_eq!(dock.calendar_events, vec![ev.clone()]);
+        assert_eq!(dock.calendar_status, CalendarStatus::Ready);
         assert_eq!(dock.calendar_fetched_range, Some((from, to)));
 
         // Transient failure keeps cached events and range.
@@ -1825,12 +1715,9 @@ mod tests {
             to,
             Err(EventsError::Failed("HTTP 500".into())),
         ));
-        assert_eq!(dock.widgets.calendar_events, vec![ev.clone()]);
+        assert_eq!(dock.calendar_events, vec![ev.clone()]);
         assert_eq!(dock.calendar_fetched_range, Some((from, to)));
-        assert!(matches!(
-            dock.widgets.calendar_status,
-            CalendarStatus::Error(_)
-        ));
+        assert!(matches!(dock.calendar_status, CalendarStatus::Error(_)));
 
         // 403 Forbidden clears cached events, baseline range, and extra month cache.
         let march = NaiveDate::from_ymd_opt(2027, 3, 1).unwrap();
@@ -1842,16 +1729,16 @@ mod tests {
             to,
             Err(EventsError::Forbidden),
         ));
-        assert!(dock.widgets.calendar_events.is_empty());
+        assert!(dock.calendar_events.is_empty());
         assert_eq!(dock.calendar_fetched_range, None);
         assert_eq!(dock.calendar_extra_month, None);
         assert_eq!(
-            dock.widgets.calendar_status,
+            dock.calendar_status,
             CalendarStatus::Error(EventsError::Forbidden.user_message().to_owned())
         );
 
         // 401 Unauthorized also clears cached events and caches.
-        dock.widgets.calendar_events = vec![ev];
+        dock.calendar_events = vec![ev];
         dock.calendar_fetched_range = Some((from, to));
         dock.calendar_extra_month = Some((march, vec![sample_event("m", march)]));
         dock.events_fetch_seq = 5;
@@ -1861,11 +1748,11 @@ mod tests {
             to,
             Err(EventsError::Unauthorized),
         ));
-        assert!(dock.widgets.calendar_events.is_empty());
+        assert!(dock.calendar_events.is_empty());
         assert_eq!(dock.calendar_fetched_range, None);
         assert_eq!(dock.calendar_extra_month, None);
         assert_eq!(
-            dock.widgets.calendar_status,
+            dock.calendar_status,
             CalendarStatus::Error(EventsError::Unauthorized.user_message().to_owned())
         );
     }
@@ -1879,7 +1766,7 @@ mod tests {
         let base_ev = sample_event("base", NaiveDate::from_ymd_opt(2026, 12, 10).unwrap());
         let march_ev = sample_event("march", NaiveDate::from_ymd_opt(2027, 3, 15).unwrap());
 
-        dock.widgets.calendar_events = vec![base_ev.clone()];
+        dock.calendar_events = vec![base_ev.clone()];
         dock.calendar_fetched_range = Some((from, to));
         dock.calendar_extra_month = Some((march, vec![march_ev.clone()]));
 

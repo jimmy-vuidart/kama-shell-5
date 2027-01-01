@@ -768,6 +768,7 @@ dependencies = [
  "coquille-config",
  "coquille-ipc",
  "coquille-model",
+ "coquille-services",
  "coquille-theme",
  "coquille-ui",
  "iced",
@@ -897,6 +898,18 @@ dependencies = [
  "tracing",
  "zbus",
  "zeroize",
+]
+
+[[package]]
+name = "coquille-services"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "coquille-theme",
+ "serde",
+ "serde_json",
+ "tracing",
+ "ureq",
 ]
 
 [[package]]

@@ -5,7 +5,7 @@ coquille est d'abord un compositeur Wayland pour Linux, mais son **compagnon Win
 ## Crates et binaires Windows
 
 - **`crates/win`** (compilé en stubs sous Linux) : remplace le compositeur Wayland par un gestionnaire de fenêtres Win32.
-  - `coquille-win` (`src/main.rs`) : serveur IPC sur pipe nommé (`\\.\pipe\coquille`), suivi des moniteurs et AppBars (`monitors.rs`, `appbar.rs`), gestion des fenêtres (`manager.rs`, `win32.rs`), bascule `Super` (`keyboard.rs`), masquage/restauration de la barre des tâches Windows (`taskbar.rs`), ludothèque Steam (`steam.rs`, sur `coquille_apps::steam`).
+  - `coquille-win` (`src/main.rs`) : serveur IPC sur pipe nommé (`\\.\pipe\coquille`), suivi des moniteurs et AppBars (`monitors.rs`, `appbar.rs`), gestion des fenêtres (`manager.rs`, `win32.rs`), bascule `Super` (`keyboard.rs`), masquage/restauration de la barre des tâches Windows (`taskbar.rs`), reconnaissance des jeux Steam (`steam.rs`, sur `coquille_apps::steam`).
   - `coquille-win-supervisor` (`src/bin/supervisor.rs`) : supervise le lancement et veille à restaurer la barre des tâches Windows en cas de chute.
   - `coquille-win-glass` (`src/bin/glass_poc.rs`) : prototype expérimental de transparence / verre.
 - **`crates/dock`** : remplace `iced_layershell` par une façade de surfaces Win32 (`src/surfaces.rs`) et utilise les backends Windows (`audio_win.rs`, `services_win.rs`, etc.).

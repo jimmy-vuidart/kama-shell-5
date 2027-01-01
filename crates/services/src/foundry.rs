@@ -1,5 +1,4 @@
-//! HTTP client for the Kama-Foundry project tickets API of the « Tâches des
-//! projets » card of the launcher.
+//! HTTP client for the Kama-Foundry project tickets API.
 //!
 //! Fetches projects and active tickets from `https://foundry.vuidart.com/api/v1`
 //! authenticated with `Authorization: Bearer <token>`.
@@ -11,7 +10,74 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
-use crate::model::widgets::{ProjectStatus, ProjectTask};
+/// Ticket status in Kama-Foundry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProjectStatus {
+    WaitingHuman,
+    Failed,
+    InProgress,
+    Review,
+    Queued,
+    Todo,
+    Backlog,
+    Done,
+    Other(String),
+}
+
+impl ProjectStatus {
+    pub fn from_api(value: &str) -> Self {
+        match value {
+            "waiting_human" => Self::WaitingHuman,
+            "failed" => Self::Failed,
+            "in_progress" => Self::InProgress,
+            "review" => Self::Review,
+            "queued" => Self::Queued,
+            "todo" => Self::Todo,
+            "backlog" => Self::Backlog,
+            "done" => Self::Done,
+            other => Self::Other(other.to_owned()),
+        }
+    }
+
+    pub fn label(&self) -> &str {
+        match self {
+            Self::WaitingHuman => "Attente",
+            Self::Failed => "Échec",
+            Self::InProgress => "En cours",
+            Self::Review => "Revue",
+            Self::Queued => "En file",
+            Self::Todo => "À faire",
+            Self::Backlog => "Backlog",
+            Self::Done => "Terminé",
+            Self::Other(label) => label.as_str(),
+        }
+    }
+
+    /// Priority order for active tickets (attention-needing items first).
+    pub fn sort_rank(&self) -> u8 {
+        match self {
+            Self::WaitingHuman => 0,
+            Self::Failed => 1,
+            Self::InProgress => 2,
+            Self::Review => 3,
+            Self::Queued => 4,
+            Self::Todo => 5,
+            Self::Backlog => 6,
+            Self::Other(_) => 7,
+            Self::Done => 8,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectTask {
+    pub id: String,
+    pub project: String,
+    pub title: String,
+    pub status: ProjectStatus,
+    pub assigned_agent: Option<String>,
+    pub url: Option<String>,
+}
 
 /// Web platform URL for Kama-Foundry.
 pub const PLATFORM_URL: &str = "https://foundry.vuidart.com";
@@ -19,7 +85,7 @@ pub const PLATFORM_URL: &str = "https://foundry.vuidart.com";
 /// Base URL of the Kama-Foundry v1 API.
 pub const API_BASE: &str = "https://foundry.vuidart.com/api/v1";
 
-/// Active statuses fetched for the « Tâches des projets » card.
+/// Active statuses requested from the ticket API.
 ///
 /// Must only hold statuses the API accepts: it rejects the whole request with
 /// HTTP 400 as soon as one value is unknown to it.
@@ -53,7 +119,7 @@ pub enum FoundryError {
 }
 
 impl FoundryError {
-    /// Short user-facing French label shown inside the card.
+    /// Short user-facing French label for an API error.
     pub fn user_message(&self) -> &'static str {
         match self {
             Self::Unauthorized => {

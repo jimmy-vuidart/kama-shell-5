@@ -240,7 +240,7 @@ pub struct Settings {
     pub wallpaper_definition: Option<WallpaperDefinition>,
     pub audio_hidden: Vec<String>,
     pub audio_nicks: BTreeMap<String, String>,
-    /// API token for the « Vie quotidienne » card of the launcher
+    /// API token for Kama-Home calendar events and daily tasks
     /// (`[spatial] tasks_token`).
     pub tasks_token: Option<String>,
     /// API token for Kama-Foundry project tickets (`[spatial] foundry_token`).

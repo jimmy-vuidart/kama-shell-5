@@ -9,8 +9,6 @@ pub mod backlight;
 pub mod battery;
 pub mod clock;
 pub mod compositor;
-pub mod events;
-pub mod foundry;
 pub mod gdrive;
 pub mod installed;
 pub mod mock;
@@ -20,7 +18,6 @@ pub mod services;
 #[cfg(windows)]
 mod services_win;
 pub mod syncthing;
-pub mod tasks;
 #[cfg(target_os = "linux")]
 pub mod tray;
 #[cfg(target_os = "linux")]

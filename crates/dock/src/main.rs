@@ -5,7 +5,6 @@ mod app;
 mod backend;
 mod config;
 mod model;
-mod steam;
 mod surfaces;
 mod ui;
 

@@ -58,25 +58,21 @@ mesures (`ui/sidebar.rs`, `model/launcher.rs`).
   s'ouvre jamais sur l'écran d'un jeu, sauf si des jeux tiennent tous les écrans.
 - **Recherche** au centre, en haut (insensible à la casse et aux accents :
   nom, nom générique, mots-clés, identifiant ; Entrée lance le premier).
-- **Quatre cartes** de verre liquide, sur deux colonnes quand l'écran est
-  assez large : « Vie quotidienne » (tâches de l'API `home.vuidart.com`),
-  « Tâches des projets » (tickets Kama-Foundry sur `foundry.vuidart.com`) — leurs
-  jetons sont réglés dans Paramètres → Services externes et stockés dans
-  `coquille-keyring` sous Linux (ou `[spatial]` dans `config.toml` sous Windows) —,
-  « Jeux » (ludothèque Steam,
-  temps de jeu lu dans `localconfig.vdf`, notes éditables gardées dans
-  `~/.local/state/coquille/game_notes.json`), « Agenda · 7 jours » (événements
-  de l'API `home.vuidart.com`, même jeton Kama-Home que « Vie quotidienne »,
-  partagés avec le calendrier du mois ouvert depuis l'horloge).
-- **Grille des applications**, de A à Z, paginée (pas de défilement) : 4, 6
-  ou 8 colonnes et 1 à 5 lignes selon la place ; boutons de pages,
-  molette et `Page préc. / suiv.`.
+- **Grille des applications**, de A à Z, paginée sur tout l'espace sous la
+  recherche. Le nombre de colonnes et de lignes suit la taille logique du
+  lanceur, avec les mêmes dimensions de tuiles dans les deux modes. Les
+  boutons de pages, la molette et `Page préc. / suiv.` changent de page.
+  Les raccourcis de jeux créés par Steam sont exclus de cette grille.
 
 ## Popovers
 
 À côté de la barre, sur tout l'écran derrière un voile (`coquille-controls`,
 clavier exclusif) ; un clic à côté, sur un autre écran ou `Échap` les ferme.
 
+- **Calendrier** : le mois navigable s’ouvre depuis l’horloge. Les événements
+  de Kama-Home sont chargés à l’ouverture et actualisés pendant l’affichage.
+  L’actualisation est suspendue pendant qu’un écran est ancré par un jeu.
+  La clé API se règle dans Paramètres → Services externes.
 - **Notifications** : une carte par notification encore ouverte, la plus
   récente en haut (icône, résumé, application et ancienneté, deux lignes du
   corps, actions, croix), « Tout effacer », défilement ; une cloche quand il

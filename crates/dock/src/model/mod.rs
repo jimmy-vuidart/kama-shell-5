@@ -11,11 +11,10 @@ pub mod notify;
 pub mod osd;
 pub mod syncthing;
 pub mod tray;
-pub mod widgets;
 
 use std::collections::HashMap;
 
-use crate::steam::Game;
+use coquille_apps::steam::Game;
 
 /// The edge of its screen the side bar stands on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -104,7 +103,7 @@ pub fn identify_with_game(catalog: &Catalog, game: Option<&Game>, name: &str) ->
     };
     // The shortcut Steam wrote for a game: its windows will bear the number
     // of the game, and it opens at the center like any game.
-    if let Some(number) = crate::steam::game_of_command(&app.command) {
+    if let Some(number) = coquille_apps::steam::game_of_command(&app.command) {
         let class = format!("steam_app_{number}");
         return Identity {
             key: class.clone(),
@@ -226,7 +225,6 @@ mod tests {
         let games = [Game {
             id: 42,
             name: "Cendres d'Aube".into(),
-            last_played: 0,
             cover: None,
         }];
 

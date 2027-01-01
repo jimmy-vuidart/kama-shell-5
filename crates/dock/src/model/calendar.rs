@@ -5,7 +5,51 @@ use std::collections::HashSet;
 
 use chrono::{DateTime, Datelike, Duration, Local, Months, NaiveDate};
 
-use super::widgets::CalendarEvent;
+use coquille_services::events::CalendarEvent;
+
+/// Loading state of the sidebar calendar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CalendarStatus {
+    /// No Kama-Home API token configured (shared with « Vie quotidienne »).
+    MissingToken,
+    /// Initial fetch in flight.
+    Loading,
+    /// Loaded from the API (or mock defaults).
+    Ready,
+    /// Last fetch failed with a short French explanation.
+    Error(String),
+}
+
+pub fn mock_events(today: NaiveDate) -> Vec<CalendarEvent> {
+    let mock_event = |id: &str, offset: i64, time: &str, title: &str, accent_hex: &str| {
+        let date = today + Duration::days(offset);
+        CalendarEvent {
+            id: id.into(),
+            start_date: date,
+            end_date: date,
+            start_timestamp: None,
+            end_timestamp: None,
+            all_day: false,
+            time: time.into(),
+            title: title.into(),
+            accent_hex: accent_hex.into(),
+        }
+    };
+    vec![
+        mock_event("cal_1", 0, "14:00", "Point synchro coquille", "#5b63e6"),
+        mock_event("cal_2", 0, "20:30", "Raid MMO avec la guilde", "#e07a5f"),
+        mock_event(
+            "cal_3",
+            1,
+            "10:00",
+            "Revue d'architecture Wayland",
+            "#3d9970",
+        ),
+        mock_event("cal_4", 2, "16:30", "Livraison colis", "#d99b26"),
+        mock_event("cal_5", 4, "11:00", "Déjeuner d'équipe", "#5b63e6"),
+        mock_event("cal_6", 5, "18:00", "Session Factorio coop", "#3d9970"),
+    ]
+}
 
 /// Six weeks always: the grid keeps its height from one month to the next.
 pub const GRID_DAYS: usize = 42;
@@ -34,9 +78,8 @@ pub fn month_grid_bounds(month: NaiveDate) -> (NaiveDate, NaiveDate) {
     (start, start + Duration::days(GRID_DAYS as i64 - 1))
 }
 
-/// Default range fetched for the launcher and calendar popover: covers the
-/// whole 42-day grid of `today`'s month (including `today..=today+6`) and the
-/// whole 42-day grid of the next month.
+/// Default range for the calendar: the complete grids of the current and
+/// next months.
 pub fn baseline_fetch_range(today: NaiveDate) -> (NaiveDate, NaiveDate) {
     (
         month_grid_bounds(today).0,

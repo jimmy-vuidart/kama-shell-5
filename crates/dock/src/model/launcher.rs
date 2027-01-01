@@ -1,60 +1,58 @@
 //! The launcher: always there on a screen without window, over the
-//! window of its screen when asked for. How it lays out its cards and its
-//! grid of applications, and how the applications are sorted, paged and
+//! window of its screen when asked for. How it lays out its
+//! application grid, and how the applications are sorted, paged and
 //! searched.
 
 use coquille_apps::App;
 use coquille_ipc::{Snapshot, Window};
 use coquille_model::OutputRole;
 
-pub const MAX_CONTENT_WIDTH: f32 = 1440.0;
-pub const MAX_APPS_WIDTH: f32 = 1140.0;
 pub const SEARCH_MAX_WIDTH: f32 = 460.0;
-/// Fixed height of one application tile in the grid.
+pub const PADDING_TOP: f32 = 20.0;
+pub const PADDING_BOTTOM: f32 = 18.0;
+pub const SEARCH_HEIGHT: f32 = 44.0;
+pub const SEARCH_GAP: f32 = 18.0;
+pub const GRID_HEADER_HEIGHT: f32 = 32.0;
+pub const GRID_HEADER_GAP: f32 = 10.0;
 pub const APP_TILE_HEIGHT: f32 = 104.0;
-/// Vertical gap between application grid rows.
-pub const APP_ROW_GAP: f32 = 10.0;
+pub const APP_GRID_GAP: f32 = 10.0;
+const APP_TILE_MIN_WIDTH: f32 = 132.0;
 
-/// Responsive column/row counts and horizontal padding of the launcher.
+/// Grid dimensions in logical pixels, shared by rendering and pagination.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Layout {
-    pub two_columns: bool,
-    pub game_columns: usize,
-    pub calendar_columns: usize,
     pub app_columns: usize,
     pub app_rows: usize,
     pub padding_x: f32,
 }
 
 impl Layout {
-    pub fn for_size(usable_width: f32, usable_height: f32) -> Self {
-        let two_columns = usable_width >= 1080.0;
-        let overhead = if two_columns { 668.0 } else { 980.0 };
-        let avail = (usable_height - overhead).max(0.0);
-        let rows = if avail >= APP_TILE_HEIGHT {
-            1 + ((avail - APP_TILE_HEIGHT) / (APP_TILE_HEIGHT + APP_ROW_GAP)).floor() as usize
-        } else {
-            1
+    pub fn for_size(width: f32, height: f32) -> Self {
+        let padding_x = 20.0 + ((width - 1000.0) / 10.0).clamp(0.0, 20.0);
+        let grid_width = width - 2.0 * padding_x;
+        let grid_height = height
+            - PADDING_TOP
+            - PADDING_BOTTOM
+            - SEARCH_HEIGHT
+            - SEARCH_GAP
+            - GRID_HEADER_HEIGHT
+            - GRID_HEADER_GAP;
+        let count = |available: f32, tile: f32| {
+            (((available + APP_GRID_GAP) / (tile + APP_GRID_GAP)) as usize).max(1)
         };
         Self {
-            two_columns,
-            game_columns: if usable_width >= 720.0 { 3 } else { 1 },
-            calendar_columns: if usable_width >= 720.0 { 2 } else { 1 },
-            app_columns: if usable_width >= 1120.0 {
-                8
-            } else if usable_width >= 740.0 {
-                6
-            } else {
-                4
-            },
-            app_rows: rows.clamp(1, 5),
-            padding_x: if usable_width >= 1200.0 { 40.0 } else { 20.0 },
+            app_columns: count(grid_width, APP_TILE_MIN_WIDTH),
+            app_rows: count(grid_height, APP_TILE_HEIGHT),
+            padding_x,
         }
     }
 
-    /// Number of application tiles displayed on a single page.
     pub fn page_size(&self) -> usize {
-        self.app_columns.max(1) * self.app_rows.max(1)
+        self.app_columns * self.app_rows
+    }
+
+    pub fn grid_height(&self) -> f32 {
+        self.app_rows as f32 * APP_TILE_HEIGHT + (self.app_rows - 1) as f32 * APP_GRID_GAP
     }
 }
 
@@ -420,42 +418,30 @@ mod tests {
     }
 
     #[test]
-    fn the_layout_adapts_to_screen_widths() {
-        let ultrawide = Layout::for_size(3440.0, 1080.0);
-        assert!(ultrawide.two_columns);
-        assert_eq!(ultrawide.game_columns, 3);
-        assert_eq!(ultrawide.calendar_columns, 2);
-        assert_eq!(ultrawide.app_columns, 8);
-        assert_eq!(ultrawide.padding_x, 40.0);
+    fn layout_uses_the_logical_surface_without_a_row_or_column_cap() {
+        let ultrawide = Layout::for_size(3440.0, 1440.0);
+        assert_eq!((ultrawide.app_columns, ultrawide.app_rows), (23, 11));
+        assert_eq!(ultrawide.page_size(), 253);
 
         let full_hd = Layout::for_size(1920.0, 1080.0);
-        assert_eq!(full_hd, ultrawide);
+        assert_eq!((full_hd.app_columns, full_hd.app_rows), (13, 8));
 
-        let laptop = Layout::for_size(1280.0, 1080.0);
-        assert!(laptop.two_columns);
-        assert_eq!(laptop.game_columns, 3);
-        assert_eq!(laptop.calendar_columns, 2);
-        assert_eq!(laptop.app_columns, 8);
-        assert_eq!(laptop.padding_x, 40.0);
+        let laptop = Layout::for_size(1280.0, 720.0);
+        assert_eq!((laptop.app_columns, laptop.app_rows), (8, 5));
 
-        let medium = Layout::for_size(960.0, 1080.0);
-        assert!(!medium.two_columns);
-        assert_eq!(medium.game_columns, 3);
-        assert_eq!(medium.calendar_columns, 2);
-        assert_eq!(medium.app_columns, 6);
-        assert_eq!(medium.padding_x, 20.0);
+        let narrow = Layout::for_size(640.0, 480.0);
+        assert_eq!((narrow.app_columns, narrow.app_rows), (4, 3));
+        assert_eq!(narrow.grid_height(), 332.0);
 
-        let narrow = Layout::for_size(640.0, 1080.0);
-        assert!(!narrow.two_columns);
-        assert_eq!(narrow.game_columns, 1);
-        assert_eq!(narrow.calendar_columns, 1);
-        assert_eq!(narrow.app_columns, 4);
-        assert_eq!(narrow.padding_x, 20.0);
+        assert_eq!(Layout::for_size(150.0, 200.0).page_size(), 1);
+    }
 
-        assert_eq!(Layout::for_size(1600.0, 900.0).app_rows, 2);
-        assert_eq!(Layout::for_size(1920.0, 1080.0).app_rows, 3);
-        assert_eq!(Layout::for_size(3440.0, 1440.0).app_rows, 5);
-        assert_eq!(Layout::for_size(1280.0, 720.0).app_rows, 1);
+    #[test]
+    fn layout_adds_a_row_and_a_column_when_their_tile_and_gap_fit() {
+        let smaller = Layout::for_size(313.0, 359.0);
+        assert_eq!((smaller.app_columns, smaller.app_rows), (1, 1));
+        let larger = Layout::for_size(314.0, 360.0);
+        assert_eq!((larger.app_columns, larger.app_rows), (2, 2));
     }
 
     #[test]

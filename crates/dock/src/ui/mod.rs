@@ -1,7 +1,6 @@
 //! What the dock draws.
 
 pub mod calendar;
-pub mod cards;
 pub mod controls;
 pub mod icons;
 pub mod launcher;

@@ -15,7 +15,7 @@ use std::path::PathBuf;
 
 use zeroize::Zeroize;
 
-/// Identifies one of the launcher's external-service API tokens.
+/// Identifies an external-service API token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Token {
     /// Kama-Home (`Vie quotidienne` and `Agenda`).

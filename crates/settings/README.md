@@ -50,7 +50,7 @@ Sans `--config`, les trois programmes lisent et écrivent le vrai fichier.
 | Raccourcis clavier | raccourcis clavier et gestes du shell | lecture seule |
 | Applications par défaut | navigateur, messagerie, éditeur, gestionnaire de fichiers, terminal, etc. (`mimeapps.list`, chargé en arrière-plan) | aussitôt |
 | Démarrage (Linux) | ce qui se lance tout seul : applications (`autostart` XDG, avec les règles du générateur de systemd), composants de coquille, unités systemd activées de la session et du système (`startup.rs`, chargé à l'ouverture de la page) | lecture seule |
-| Services externes | clés d'accès des cartes « Vie quotidienne » (Kama-Home) et « Tâches des projets » (Kama-Foundry) du lanceur — stockées dans `coquille-keyring` sous Linux (bandeau d'erreur si le trousseau est injoignable, sans repli en clair) et dans `[spatial]` de `config.toml` sous Windows | aussitôt |
+| Services externes | clés d’accès à Kama-Home (calendrier et tâches de Vie quotidienne) et à Kama-Foundry (tickets des projets) — stockées dans `coquille-keyring` sous Linux (bandeau d'erreur si le trousseau est injoignable, sans repli en clair) et dans `[spatial]` de `config.toml` sous Windows | aussitôt |
 | Système | disposition et variante du clavier, terminal, connexion automatique (`coquille-login-core` / `pkexec`) | aussitôt |
 | | applications X11 (XWayland) | **au prochain démarrage** |
 

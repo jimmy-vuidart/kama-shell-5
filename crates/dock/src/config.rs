@@ -32,7 +32,7 @@ pub struct Config {
     pub audio_nicks: BTreeMap<String, String>,
     /// Whether the dock moves (`[animations] enabled`), as the compositor.
     pub animations: bool,
-    /// API token for the « Vie quotidienne » card (`[spatial] tasks_token`).
+    /// API token for Kama-Home calendar events and daily tasks (`[spatial] tasks_token`).
     pub tasks_token: Option<String>,
     /// API token for Kama-Foundry project tickets (`[spatial] foundry_token`).
     pub foundry_token: Option<String>,

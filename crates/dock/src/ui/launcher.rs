@@ -12,11 +12,10 @@ use iced::widget::{
 };
 use iced::{Alignment, Border, Color, Element, Length, Padding, Size, window};
 
-use super::cards;
 use crate::app::{Dock, Message};
 use crate::model::launcher::{
-    self, APP_ROW_GAP, APP_TILE_HEIGHT, Layout, MAX_APPS_WIDTH, MAX_CONTENT_WIDTH,
-    SEARCH_MAX_WIDTH, Scroll,
+    self, APP_GRID_GAP, APP_TILE_HEIGHT, GRID_HEADER_GAP, GRID_HEADER_HEIGHT, Layout,
+    PADDING_BOTTOM, PADDING_TOP, SEARCH_GAP, SEARCH_HEIGHT, SEARCH_MAX_WIDTH, Scroll,
 };
 use crate::ui::icons::{self, Glyph};
 use crate::ui::style::{self, Palette};
@@ -73,8 +72,7 @@ fn app_presence(
     }
 }
 
-/// Renders the launcher: centered search bar, 2-column Liquid Glass
-/// dashboard, and paginated GNOME-style floating application grid (no scroll).
+/// Renders the centered search bar and paginated application grid.
 #[allow(clippy::too_many_arguments)]
 pub fn view<'a>(
     dock: &'a Dock,
@@ -86,29 +84,19 @@ pub fn view<'a>(
     mode: LauncherMode,
     palette: Palette,
 ) -> Element<'a, Message> {
-    let fallback_screen = dock.snapshot.screens.iter().find(|s| s.role == screen);
-    let usable_width = surface_size
-        .map(|size| size.width)
-        .or_else(|| fallback_screen.map(|s| s.width as f32))
-        .unwrap_or(1920.0);
-    let usable_height = surface_size
-        .map(|size| size.height)
-        .or_else(|| fallback_screen.map(|s| s.height as f32))
-        .unwrap_or(1080.0);
-    let layout = Layout::for_size(usable_width, usable_height);
+    let layout = dock.launcher_layout(screen, surface_size);
     let target = match mode {
         LauncherMode::Overlay => None,
         LauncherMode::Home => Some(screen),
     };
 
     let search = search_bar(query, target, palette);
-    let dashboard = dashboard_section(dock, target, &layout, palette);
     let apps_grid = apps_section(
         dock, surface_id, screen, target, query, page, &layout, palette,
     );
 
-    let content = column![search, dashboard, apps_grid]
-        .spacing(18)
+    let content = column![search, apps_grid]
+        .spacing(SEARCH_GAP)
         .width(Length::Fill)
         .align_x(Alignment::Center);
 
@@ -116,9 +104,9 @@ pub fn view<'a>(
         .width(Length::Fill)
         .height(Length::Fill)
         .padding(Padding {
-            top: 20.0,
+            top: PADDING_TOP,
             right: layout.padding_x,
-            bottom: 18.0,
+            bottom: PADDING_BOTTOM,
             left: layout.padding_x,
         });
 
@@ -139,7 +127,7 @@ fn search_bar<'a>(
     target: Option<OutputRole>,
     palette: Palette,
 ) -> Element<'a, Message> {
-    let field = text_input("Rechercher une application ou un jeu…", query)
+    let field = text_input("Rechercher une application…", query)
         .id(search_id(target))
         .on_input(move |q| Message::Query(target, q))
         .on_submit(Message::Submit(target))
@@ -171,73 +159,14 @@ fn search_bar<'a>(
         container(line)
             .width(Length::Fill)
             .max_width(SEARCH_MAX_WIDTH)
+            .height(SEARCH_HEIGHT)
+            .align_y(Alignment::Center)
             .padding(Padding::from([10.0, 14.0]))
             .style(move |_| style::outlined(palette.glass, palette.rim, 16.0)),
         palette,
         16.0,
     )
     .into()
-}
-
-const ROW_1_HEIGHT: f32 = 248.0;
-const ROW_2_HEIGHT: f32 = 274.0;
-
-fn dashboard_section<'a>(
-    dock: &'a Dock,
-    target: Option<OutputRole>,
-    layout: &Layout,
-    palette: Palette,
-) -> Element<'a, Message> {
-    let body: Element<'a, Message> = if layout.two_columns {
-        let top_row = row![
-            container(cards::daily_tasks_card(dock, true, palette))
-                .width(Length::FillPortion(5))
-                .height(Length::Fill),
-            container(cards::games_card(
-                dock,
-                target,
-                layout.game_columns,
-                true,
-                palette
-            ))
-            .width(Length::FillPortion(7))
-            .height(Length::Fill),
-        ]
-        .spacing(18)
-        .height(ROW_1_HEIGHT);
-
-        let bottom_row = row![
-            container(cards::project_tasks_card(dock, true, palette))
-                .width(Length::FillPortion(5))
-                .height(Length::Fill),
-            container(cards::calendar_card(
-                dock,
-                layout.calendar_columns,
-                true,
-                palette
-            ))
-            .width(Length::FillPortion(7))
-            .height(Length::Fill),
-        ]
-        .spacing(18)
-        .height(ROW_2_HEIGHT);
-
-        column![top_row, bottom_row].spacing(14).into()
-    } else {
-        column![
-            cards::daily_tasks_card(dock, false, palette),
-            cards::project_tasks_card(dock, false, palette),
-            cards::games_card(dock, target, layout.game_columns, false, palette),
-            cards::calendar_card(dock, layout.calendar_columns, false, palette),
-        ]
-        .spacing(14)
-        .into()
-    };
-
-    container(body)
-        .width(Length::Fill)
-        .max_width(MAX_CONTENT_WIDTH)
-        .into()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -337,10 +266,10 @@ fn apps_section<'a>(
             .style(move |_| style::outlined(palette.glass, palette.rim, 12.0)),
     ]
     .spacing(12)
+    .height(GRID_HEADER_HEIGHT)
     .align_y(Alignment::Center);
 
-    let grid_height = layout.app_rows as f32 * APP_TILE_HEIGHT
-        + layout.app_rows.saturating_sub(1) as f32 * APP_ROW_GAP;
+    let grid_height = layout.grid_height();
 
     let body: Element<'a, Message> = if filtered.is_empty() {
         container(
@@ -364,11 +293,11 @@ fn apps_section<'a>(
             })
             .collect();
 
-        let mut rows: Column<'_, Message> = column![].spacing(APP_ROW_GAP);
-        let cols = layout.app_columns.max(1);
+        let mut rows: Column<'_, Message> = column![].spacing(APP_GRID_GAP);
+        let cols = layout.app_columns;
         let mut iter = cells.into_iter().peekable();
         while iter.peek().is_some() {
-            let mut line: Row<'_, Message> = row![].spacing(10);
+            let mut line: Row<'_, Message> = row![].spacing(APP_GRID_GAP);
             for _ in 0..cols {
                 line = line.push(match iter.next() {
                     Some(cell) => cell,
@@ -397,9 +326,8 @@ fn apps_section<'a>(
             .into()
     };
 
-    container(column![header, body].spacing(10))
+    container(column![header, body].spacing(GRID_HEADER_GAP))
         .width(Length::Fill)
-        .max_width(MAX_APPS_WIDTH)
         .into()
 }
 

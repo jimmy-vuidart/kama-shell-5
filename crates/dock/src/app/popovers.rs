@@ -33,6 +33,39 @@ impl Dock {
                     .chain(self.close_menu())
                     .chain(self.close_tray_menu())
             }
+            Message::OpenSyncthing => {
+                let Some(url) = &self.syncthing.web_url else {
+                    return Task::none();
+                };
+                if let Err(error) = coquille_apps::open_url(url) {
+                    warn!(%url, %error, "failed to open Syncthing");
+                }
+                self.dismiss_overlays()
+            }
+            Message::OpenGdrive => {
+                if !self.options.is_real(Backend::Gdrive) {
+                    if self.gdrive.mounted {
+                        self.gdrive.mounted = false;
+                        self.gdrive.state = GdriveState::Unmounted;
+                        self.gdrive.detail = None;
+                    } else {
+                        self.gdrive.mounted = true;
+                        self.gdrive.state = GdriveState::Idle;
+                        self.gdrive.detail = None;
+                    }
+                    return Task::none();
+                }
+                if self.gdrive.mounted {
+                    if let Some(path) = self.gdrive.mount_point.clone() {
+                        spawn(&files_command(&path));
+                        let close_pop = self.close_popover();
+                        return close_pop.chain(self.update(Message::CloseLauncher));
+                    }
+                } else if self.gdrive.mount_point.is_some() {
+                    self.request(Request::GdriveMount);
+                }
+                Task::none()
+            }
             _ => Task::none(),
         }
     }
@@ -67,11 +100,7 @@ impl Dock {
             popover.note = None;
             popover.month = crate::model::calendar::month_start(self.now.date_naive());
             self.request(Request::Levels(false));
-            let fetch = if kind == PopoverKind::Calendar && !self.any_anchored() {
-                self.fetch_calendar_events_if_due(Duration::from_secs(10))
-            } else {
-                Task::none()
-            };
+            let fetch = self.poll_calendar(Duration::from_secs(10));
             return close_launcher
                 .chain(close_menus)
                 .chain(self.sync_toasts())
@@ -99,11 +128,7 @@ impl Dock {
             note: None,
             month: crate::model::calendar::month_start(self.now.date_naive()),
         });
-        let fetch = if kind == PopoverKind::Calendar && !self.any_anchored() {
-            self.fetch_calendar_events_if_due(Duration::from_secs(10))
-        } else {
-            Task::none()
-        };
+        let fetch = self.poll_calendar(Duration::from_secs(10));
         close_launcher
             .chain(close_menus)
             .chain(close_prev)

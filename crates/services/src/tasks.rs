@@ -1,5 +1,4 @@
-//! HTTP client for the daily tasks API of the « Vie quotidienne » card of
-//! the launcher.
+//! HTTP client for the « Vie quotidienne » daily tasks API.
 //!
 //! Currently only `GET /api/kama/public/tasks` is implemented on the server,
 //! authenticated with `X-API-Key: <token>`.
@@ -8,7 +7,15 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use crate::model::widgets::DailyTask;
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DailyTask {
+    pub id: String,
+    pub title: String,
+    pub meta: String,
+    pub done: bool,
+    /// Remote tasks are read-only while only `GET` is available.
+    pub read_only: bool,
+}
 
 /// Web platform URL for the « Vie quotidienne » service.
 pub const PLATFORM_URL: &str = "https://home.vuidart.com";
@@ -28,7 +35,7 @@ pub enum TasksError {
 }
 
 impl TasksError {
-    /// Short user-facing French label shown inside the card.
+    /// Short user-facing French label for an API error.
     pub fn user_message(&self) -> &'static str {
         match self {
             Self::Unauthorized => "Token API invalide ou expiré. Vérifiez-le dans Paramètres.",

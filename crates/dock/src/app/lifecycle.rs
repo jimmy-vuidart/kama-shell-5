@@ -15,8 +15,8 @@ impl Dock {
                     self.levels = mock::levels(&self.audio, self.ticks).into_iter().collect();
                 }
                 // Ticks come once a minute: a little less than a minute
-                // keeps the cards of the launcher fetched each minute.
-                self.fetch_widgets_if_due(WIDGETS_REFRESH)
+                // keeps an open calendar refreshed each minute.
+                self.poll_calendar(CALENDAR_REFRESH)
             }
             Message::Compositor(update) => self.compositor(update),
             Message::Backend(update) => self.backend(update),
@@ -38,10 +38,12 @@ impl Dock {
                 }
                 if let Some(home) = self.homes.iter_mut().find(|home| home.id == id) {
                     home.surface = Some(size);
+                    self.clamp_launcher_pages();
                     return Task::none();
                 }
                 if let Some(open) = self.launcher.as_mut().filter(|open| open.id == id) {
                     open.surface = Some(size);
+                    self.clamp_launcher_pages();
                     return operation::focus(ui::launcher::search_id(None));
                 }
                 Task::none()
@@ -53,10 +55,12 @@ impl Dock {
                 }
                 if let Some(home) = self.homes.iter_mut().find(|home| home.id == id) {
                     home.surface = Some(size);
+                    self.clamp_launcher_pages();
                     return Task::none();
                 }
                 if let Some(open) = self.launcher.as_mut().filter(|open| open.id == id) {
                     open.surface = Some(size);
+                    self.clamp_launcher_pages();
                 }
                 Task::none()
             }
@@ -160,11 +164,6 @@ impl Dock {
         self.apps = launcher_apps(&self.catalog);
         self.apps_folded = launcher::fold_apps(&self.apps);
         self.identities.borrow_mut().clear();
-        self.invalidate_started_games();
-    }
-
-    pub(super) fn invalidate_started_games(&self) {
-        *self.started_games_cache.borrow_mut() = None;
     }
 
     pub(super) fn save_config(&self, change: impl Fn(&str) -> Option<String>) {
@@ -187,7 +186,7 @@ impl Dock {
             foundry: config.foundry_token.take(),
         };
         // Keep the tokens already loaded from the keyring until the async
-        // refresh returns so unrelated edits never flicker cards to MissingToken.
+        // refresh returns so unrelated edits never change the calendar status.
         config.tasks_token = self.config.tasks_token.clone();
         config.foundry_token = self.config.foundry_token.clone();
         let token_task = (refresh_tokens && real_compositor).then(|| self.load_tokens(legacy));
@@ -234,12 +233,10 @@ impl Dock {
     }
 
     /// Applies the initial asynchronous load of desktop entries, Steam library,
-    /// playtimes, notes, and saved volumes.
+    /// and saved volumes.
     pub(super) fn apply_startup(&mut self, data: StartupData) -> Task<Message> {
         self.startup_loaded = true;
         self.installed = data.installed;
-        self.playtimes = data.playtimes;
-        self.widgets.game_notes.merge_missing(data.game_notes);
         self.set_installed(data.catalog, data.games);
         let restored: Vec<_> = self
             .audio
@@ -276,8 +273,7 @@ impl Dock {
         Task::batch(tasks)
     }
 
-    /// The applications and the games, as they are now: the launchers list
-    /// them, the bars name and draw them so.
+    /// Updates the application grid and the metadata used by the side bars.
     pub(super) fn installed_read(
         &mut self,
         installed: u64,
@@ -343,7 +339,7 @@ impl Dock {
                 } else {
                     Task::none()
                 };
-                let could_poll = self.should_poll_widgets();
+                let could_poll = self.should_poll_calendar();
                 let prev_focused = self
                     .snapshot
                     .windows
@@ -408,8 +404,8 @@ impl Dock {
                 };
                 let icons = self.follow_icon_style();
                 let toasts = self.sync_toasts();
-                let widgets = if !could_poll && self.should_poll_widgets() {
-                    self.fetch_widgets_if_due(WIDGETS_REFRESH)
+                let calendar = if !could_poll && self.should_poll_calendar() {
+                    self.poll_calendar(CALENDAR_REFRESH)
                 } else {
                     Task::none()
                 };
@@ -419,7 +415,7 @@ impl Dock {
                     show,
                     icons,
                     toasts,
-                    widgets,
+                    calendar,
                     close_for_lock,
                 ])
             }
@@ -508,16 +504,13 @@ impl Dock {
         let keyboard::Key::Named(named) = key else {
             return Task::none();
         };
-        if named == Named::Escape {
-            if self.editing_game.is_some() {
-                return self.update(Message::GameNoteCancel);
+        if named == Named::Escape
+            && let Some(popover) = &self.popover
+        {
+            if popover.confirm.is_some() {
+                return self.update(Message::Confirm(false));
             }
-            if let Some(popover) = &self.popover {
-                if popover.confirm.is_some() {
-                    return self.update(Message::Confirm(false));
-                }
-                return self.update(Message::ClosePopover);
-            }
+            return self.update(Message::ClosePopover);
         }
         if self.launcher.is_none() {
             return Task::none();

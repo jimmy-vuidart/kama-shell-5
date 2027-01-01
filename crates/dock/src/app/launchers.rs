@@ -1,5 +1,5 @@
 //! The launcher and the home pages: opening and closing them, search,
-//! pages, and starting applications and games.
+//! pages, and starting applications.
 
 use super::*;
 
@@ -22,14 +22,6 @@ impl Dock {
                 if let Some((_, shown)) = self.search_of(target) {
                     *shown = page;
                 }
-                Task::none()
-            }
-            Message::CardPage(card, page) => {
-                match card {
-                    crate::ui::cards::CardKind::Games => self.games_page = page,
-                    crate::ui::cards::CardKind::Calendar => self.calendar_page = page,
-                }
-                self.editing_game = None;
                 Task::none()
             }
             Message::TurnPage(target, forward) => {
@@ -225,7 +217,11 @@ impl Dock {
     }
 
     /// How many applications a page of the grid of a launcher holds.
-    pub(super) fn page_size_on(&self, screen: OutputRole, surface: Option<Size>) -> usize {
+    fn page_size_on(&self, screen: OutputRole, surface: Option<Size>) -> usize {
+        self.launcher_layout(screen, surface).page_size()
+    }
+
+    pub fn launcher_layout(&self, screen: OutputRole, surface: Option<Size>) -> launcher::Layout {
         let fallback = self.snapshot.screens.iter().find(|s| s.role == screen);
         let width = surface
             .map(|size| size.width)
@@ -235,7 +231,7 @@ impl Dock {
             .map(|size| size.height)
             .or_else(|| fallback.map(|s| s.height as f32))
             .unwrap_or(1080.0);
-        launcher::Layout::for_size(width, height).page_size()
+        launcher::Layout::for_size(width, height)
     }
 
     pub(super) fn clamp_launcher_pages(&mut self) {
@@ -286,9 +282,7 @@ impl Dock {
     fn open_launcher_on(&mut self, screen: OutputRole) -> Task<Message> {
         let held = self.screen(screen).is_some_and(|s| s.anchored);
         if !launcher::screen_has_visible_window(&self.snapshot.windows, screen) && !held {
-            let focus = operation::focus(ui::launcher::search_id(Some(screen)));
-            let refresh = self.fetch_widgets_if_due(Duration::from_secs(10));
-            return Task::batch([focus, refresh]);
+            return operation::focus(ui::launcher::search_id(Some(screen)));
         }
         let (id, task) = surfaces::open_surface(
             SurfaceSpec {
@@ -307,8 +301,7 @@ impl Dock {
         });
         // The control center shows the notices: no toast over it.
         let toasts = self.sync_toasts();
-        let refresh = self.fetch_widgets_if_due(Duration::from_secs(10));
-        self.close_menu().chain(task).chain(toasts).chain(refresh)
+        self.close_menu().chain(task).chain(toasts)
     }
 
     /// Opens the launcher, or closes it. It opens over the window of the

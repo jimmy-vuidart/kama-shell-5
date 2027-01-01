@@ -18,12 +18,11 @@ fait.
 - **Lanceur** : sur chaque écran sans fenêtre affichée, en permanence
   (`coquille-home`, calque `Bottom`) ; sur un écran qui en montre une,
   `Super` ou le bouton de la barre l'ouvre par-dessus, sur du verre flouté
-  (`coquille-launcher`, calque `Overlay`). Recherche au centre, quatre
-  cartes de verre liquide (« Vie quotidienne », « Tâches des projets »,
-  « Jeux » avec la ludothèque Steam, le temps de jeu lu dans
-  `localconfig.vdf` et des notes gardées dans
-  `~/.local/state/coquille/game_notes.json`, « Agenda · 7 jours ») et la
-  grille paginée des applications.
+  (`coquille-launcher`, calque `Overlay`). La recherche est centrée en haut
+  et la grille paginée des applications occupe le reste de la surface.
+- **Calendrier** : le mois et ses événements Kama-Home s’ouvrent depuis
+  l’horloge. Les événements sont chargés à l’ouverture, puis actualisés
+  pendant l’affichage lorsqu’aucun écran n’est ancré par un jeu.
 
 Il tourne **dans coquille** : il lui faut le protocole layer-shell et, pour
 montrer les vraies fenêtres, le socket du compositeur (`COQUILLE_SOCKET`,
@@ -32,7 +31,7 @@ transmis aux programmes que coquille lance).
 ## Lancer
 
 Tout simulé, dans coquille imbriqué (rien n'est lu ni modifié sur le système,
-hors la liste des applications installées et la ludothèque Steam) :
+hors le catalogue des applications et les métadonnées des jeux Steam) :
 
 ```bash
 cargo build -p coquille -p coquille-dock
@@ -66,7 +65,7 @@ qui le relance s'il tombe (cinq chutes d'affilée et il renonce).
 
 | Option | Effet |
 |---|---|
-| `--mock` | Simule tout : fenêtres, son, réseau, Bluetooth, luminosité, batterie, session. Désactive aussi l'accès au trousseau et les requêtes HTTPS distantes des cartes du lanceur. |
+| `--mock` | Simule tout : fenêtres, son, réseau, Bluetooth, luminosité, batterie, session. Désactive aussi l'accès au trousseau et les requêtes HTTPS du calendrier. |
 | `--backends a,b,…` | Les services réels à utiliser, les autres étant simulés : `compositor`, `audio`, `network`, `bluetooth`, `brightness`, `session`, `tray`, `notifications`, `battery`, `syncthing`, `gdrive`. Sans l'option : tous. |
 | `--output NOM` | L'écran où s'afficher. Par défaut, celui que le compositeur désigne comme écran gauche. |
 | `--config FICHIER` | Fichier de configuration (défaut : `~/.config/coquille/config.toml`). |
@@ -104,11 +103,11 @@ center = "left"
 right = "right"
 ```
 
-Les jetons API des cartes du lanceur (`tasks_token` pour « Vie quotidienne »,
-`foundry_token` pour « Tâches des projets ») se règlent dans **Paramètres →
-Services externes** : sous Linux ils sont enregistrés dans `coquille-keyring`
+La clé Kama-Home (`tasks_token`) pour le calendrier et les tâches de Vie quotidienne,
+et la clé Kama-Foundry (`foundry_token`) pour les tickets se règlent dans **Paramètres →
+Services externes** : sous Linux elles sont enregistrées dans `coquille-keyring`
 (toute ancienne valeur encore présente dans `[spatial]` de `config.toml` est
-migrée automatiquement puis retirée du fichier) ; sous Windows ils restent dans
+migrée automatiquement puis retirée du fichier) ; sous Windows elles restent dans
 la section `[spatial]` de `config.toml`.
 
 Chaque écran a sa barre, à gauche sauf si le fichier dit `right` ; une valeur
@@ -171,13 +170,14 @@ réécrit.
   notifications), sans interface, testées. La crate `coquille-apps` lit les
   fichiers `.desktop` et trouve les icônes, dans le thème Reversal qui va
   avec le thème et l'accent (le compositeur s'en sert aussi, pour ses barres
-  de titre), `steam.rs` lit la ludothèque, `config.rs` lit et réécrit la
+  de titre). `coquille-apps::steam` lit les noms et couvertures des jeux pour
+  les fenêtres et favoris Steam. `config.rs` lit et réécrit la
   configuration. Applis et jeux sont relus quand on en installe ou en retire
   (`backend/installed.rs` : une empreinte des dossiers toutes les 3 s, la
   relecture une fois qu'elle ne bouge plus) ; le compositeur relit les siens
   quand s'ouvre la fenêtre d'une appli qu'il ne connaît pas.
 - `ui/` : les vues, avec [iced](https://iced.rs) et `iced_layershell`
-  (`sidebar.rs`, `launcher.rs` et `cards.rs`, `popover.rs` et `controls.rs`,
+  (`sidebar.rs`, `launcher.rs`, `popover.rs`, `calendar.rs` et `controls.rs`,
   `toasts.rs`).
 - `backend/` : le lien avec le compositeur (crate `coquille-ipc`) et les
   services. Le son passe par `pactl` et `parec` (l'interface PulseAudio de
@@ -186,10 +186,10 @@ réécrit.
   lu dans `/sys/class/backlight`, réglé par logind avec `busctl`, relu toutes
   les deux secondes) sinon par `ddcutil`, la batterie par `upower`
   (`backend/battery.rs` : relue à chaque ligne de `upower --monitor` et
-  chaque minute). Un outil absent laisse sa commande grisée. Les cartes du
-  lanceur lisent `backend/tasks.rs` et `backend/events.rs` (Kama-Home, même
-  jeton pour « Vie quotidienne », « Agenda · 7 jours » et le calendrier de la
-  barre) et `backend/foundry.rs` (Kama-Foundry).
+  chaque minute). Un outil absent laisse sa commande grisée.
+- `coquille-services` contient les clients HTTP et modèles de données des
+  événements, des tâches de Vie quotidienne et des tickets Kama-Foundry.
+  Le dock appelle uniquement le client d’événements pour le calendrier.
 - **Batterie** (portable seulement) : dans la pilule de la barre et dans le
   centre de contrôle, avec le temps restant. À 10 % puis 5 % sur batterie,
   une notification du dock lui-même prévient ; la dernière passe « Ne pas
@@ -274,9 +274,9 @@ Le dock sert `org.freedesktop.Notifications` sur le bus de session
   fenêtre, puis les redonne au dock relancé mais laisse cette fenêtre
   affichée, vide (défaut de Wine) : la fermer suffit.
 - **Messages non lus** : seule la simulation en montre.
-- **Jeux** : la ludothèque Steam seulement. Un jeu est reconnu par la classe
-  de ses fenêtres (`steam_app_…`) ; un jeu natif lancé hors de la carte « Jeux »
-  s'ouvre comme une application ordinaire.
+- **Jeux** : le dock reconnaît les fenêtres Steam par leur classe
+  (`steam_app_…`) et conserve leurs noms et couvertures dans la barre. Les
+  raccourcis de jeux créés par Steam sont exclus de la grille du lanceur.
 - **Niveaux du mixeur** : un petit `parec` par application tant que le mixeur
   est ouvert ; rien ne tourne quand il est fermé.
 - Le son d'un jeu lancé par Proton porte le nom de son exécutable, pas

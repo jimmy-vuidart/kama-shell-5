@@ -11,7 +11,7 @@ use iced::futures::channel::mpsc::Sender;
 use iced::futures::{SinkExt, Stream};
 
 use super::Update;
-use crate::steam;
+use coquille_apps::steam;
 
 /// Quiet period after a change before telling the dock to reload.
 const DEBOUNCE: Duration = Duration::from_secs(2);

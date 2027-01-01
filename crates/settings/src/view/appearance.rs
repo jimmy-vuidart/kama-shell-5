@@ -1,5 +1,5 @@
 //! The « Apparence » page: theme, accent, font and wallpaper, and the API
-//! tokens of the launcher cards.
+//! tokens of the external services.
 
 use super::*;
 use iced::widget::column;
@@ -521,7 +521,7 @@ pub(super) fn external_services<'a>(app: &'a App, palette: Palette) -> Element<'
 
     let home_card = service_token_section(
         "Kama-Home",
-        "Clé d'accès pour les cartes « Vie quotidienne » et « Agenda » (Entrée pour valider).",
+        "Clé d’accès au calendrier de l’horloge et aux tâches de Vie quotidienne (Entrée pour valider).",
         "kama_…",
         &app.tasks_token_input,
         app.tokens.as_deref(Token::Tasks).unwrap_or(""),
@@ -534,7 +534,7 @@ pub(super) fn external_services<'a>(app: &'a App, palette: Palette) -> Element<'
     );
     let foundry_card = service_token_section(
         "Kama-Foundry",
-        "Clé d'accès pour la carte « Tâches des projets » (Entrée pour valider).",
+        "Clé d’accès aux tickets des projets (Entrée pour valider).",
         "kma_…",
         &app.foundry_token_input,
         app.tokens.as_deref(Token::Foundry).unwrap_or(""),

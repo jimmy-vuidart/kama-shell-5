@@ -2,16 +2,16 @@
 
 - **Priorité :** faible
 - **Nature :** évolution
-- **Zone :** `crates/model` (règle « jeux au centre »), `crates/dock` (carte « Jeux » du lanceur)
+- **Zone :** `crates/model` (règle « jeux au centre »), `crates/dock` et `crates/win` (reconnaissance Steam)
 - **Se vérifie :** par tests
 - **Certitude :** décision de la phase 4, jugée insuffisante par Jimmy et
   acceptée « pour le moment » (12 octobre 2026)
 
 ## Constat
 
-Un jeu s'ouvre au centre s'il a la classe `steam_app_*` ou s'il est lancé
-depuis la carte « Jeux » du lanceur. Un jeu natif, Lutris, Heroic ou un
-exécutable Wine lancé autrement s'ouvre comme une appli ordinaire, sur
+Un jeu Steam dont la fenêtre a la classe `steam_app_*` s’ouvre au centre.
+Un jeu natif, Lutris, Heroic ou un exécutable Wine s’ouvre comme une
+appli ordinaire, sur
 l'écran du pointeur : il faut l'envoyer au centre à la main (barre
 latérale, ou en glissant sa barre de titre).
 
