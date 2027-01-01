@@ -311,8 +311,17 @@ fn copy_staged(
     let stage_meta = fs::set_permissions(stage.path(), private_mode())
         .and_then(|()| fs::metadata(stage.path()))
         .map_err(|e| format!("Copie temporaire inaccessible : {e}"))?;
-    if stage_meta.mode() & 0o777 != 0o700 {
-        return Err("Le volume ne permet pas de créer une copie temporaire privée.".to_owned());
+    // Volumes with synthetic modes (CIFS `nounix`, FAT, exFAT…) accept chmod
+    // but ignore it. Their access control lives elsewhere (mount options,
+    // server ACLs), so a private stage cannot be expressed locally anyway:
+    // copy without enforcing or verifying modes instead of refusing.
+    let modes_honored = stage_meta.mode() & 0o777 == 0o700;
+    if !modes_honored {
+        tracing::info!(
+            parent = %parent.display(),
+            mode = format_args!("{:o}", stage_meta.mode() & 0o777),
+            "destination volume ignores permission bits; copying without mode checks"
+        );
     }
     let payload = stage.path().join("entry");
     let mut directory_modes = Vec::new();
@@ -346,7 +355,7 @@ fn copy_staged(
             fs::set_permissions(dir, mode.clone())
                 .and_then(|()| fs::metadata(dir))
                 .and_then(|m| {
-                    if (m.mode() ^ mode.mode()) & 0o7777 == 0 {
+                    if !modes_honored || (m.mode() ^ mode.mode()) & 0o7777 == 0 {
                         Ok(())
                     } else {
                         Err(io::Error::other(
